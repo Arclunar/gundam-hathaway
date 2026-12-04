@@ -116,6 +116,7 @@ static func draw(h) -> void:
 	_compass(h, v)
 	_reticle(h, c)
 	_tape(h, g["speed"], h.display_speed(h.player.airspeed_kmh()), "速度", false)
+	_gear(h, g["speed"])
 	_tape(h, g["alt"], h.player.global_position.y * h.ALT_DISPLAY_SCALE, "高度", true)
 	_health(h, g["ap"])
 	_energy(h, g["energy"])
@@ -239,6 +240,27 @@ static func _reticle(h, c: Vector2) -> void:
 		_line(h, a, a + Vector2(0, 5).rotated(motion.bank), DIM)
 		var index := c + Vector2(side * 209, 0)
 		_line(h, index, index + Vector2(side * 8, 0), FAINT)
+
+## Simulation gear strip under the speed readout: R H 1 2 3, active cell outlined, plus target vs actual.
+## Functional version in the tape's thin-line language; ART-003 replaces the styling.
+static func _gear(h, r: Rect2) -> void:
+	var p = h.player
+	if not p.has_method("initialize_simulation"): return
+	var gear: int = p.input_adapter.gear
+	var mid := r.get_center().y
+	var x := r.position.x + 46
+	var y := mid + 22
+	var names := ["R", "H", "1", "2", "3"]
+	for i in names.size():
+		var cell := Rect2(x + i * 22, y, 18, 16)
+		var active := i == gear + 1
+		if active:
+			_line(h, cell.position, cell.position + Vector2(cell.size.x, 0), WHITE, 1.2)
+			_line(h, cell.position + Vector2(0, cell.size.y), cell.end, WHITE, 1.2)
+		_text(h, cell.position + Vector2(5, 13), names[i], 12, WHITE if active else DIM)
+	var target_ms: float = p.dynamics.config.cruise_ratio[gear + 1] * p.dynamics.config.top_speed
+	var actual_ms: float = p.dynamics.linear_velocity.dot(-p.global_basis.z)
+	_text(h, Vector2(x, y + 32), "TGT %d  ACT %d" % [int(h.display_speed(target_ms * 3.6)), int(h.display_speed(actual_ms * 3.6))], 11, DIM)
 
 static func _tape(h, r: Rect2, value: float, title: String, right: bool) -> void:
 	var mid := r.get_center().y

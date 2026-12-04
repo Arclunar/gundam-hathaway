@@ -116,6 +116,8 @@ var saber_volume := 1.0
 var rifle_volume := 1.0
 var funnel_volume := 1.0
 var alarm_volume := 1.0
+## Console mute key (CON-ALM): mutes the whole ALARM bus (lock/missile/critical/cockpit warning voice).
+var alarm_muted := false
 var engine_volume := 1.0
 
 # ============================================================ 镜头（第十四轮 A4）
@@ -624,6 +626,18 @@ func apply_audio() -> void:
 	_ensure_buses()
 	for bus_name: String in BUS_ORDER:
 		_apply_volume(bus_name, volume(bus_name))
+	_apply_alarm_mute()
+
+
+func set_alarm_muted(muted: bool) -> void:
+	alarm_muted = muted
+	_apply_alarm_mute()
+	save_config()
+
+func _apply_alarm_mute() -> void:
+	_ensure_buses()
+	var idx := AudioServer.get_bus_index(BUS_ALARM)
+	if idx >= 0: AudioServer.set_bus_mute(idx, alarm_muted)
 
 
 ## 应用窗口尺寸 / 全屏。
@@ -742,6 +756,7 @@ const PERSISTED_VARS := [
 	# 玩家自己拖过的值 ⇒ 「默认 100%」这类断言在别人机器上红。
 	"vulcan_volume", "saber_volume", "rifle_volume",
 	"funnel_volume", "alarm_volume", "engine_volume",
+	"alarm_muted",
 ]
 
 ## 进入隔离前的玩家真值（只在最外层记一次）。
@@ -807,6 +822,7 @@ func save_config() -> void:
 	cfg.set_value("audio", "rifle_volume", rifle_volume)
 	cfg.set_value("audio", "funnel_volume", funnel_volume)
 	cfg.set_value("audio", "alarm_volume", alarm_volume)
+	cfg.set_value("audio", "alarm_muted", alarm_muted)
 	cfg.set_value("audio", "engine_volume", engine_volume)
 	cfg.set_value("camera", "roll_index", cam_roll_index)
 	cfg.set_value("camera", "shake_index", cam_shake_index)
@@ -854,6 +870,7 @@ func load_config() -> void:
 	for bus_name: String in BUS_ORDER:
 		var vol_key := str(BUS_VAR[bus_name])
 		set(vol_key, clampf(float(cfg.get_value("audio", vol_key, get(vol_key))), 0.0, 1.0))
+	alarm_muted = bool(cfg.get_value("audio", "alarm_muted", alarm_muted))
 	resolution_index = clampi(resolution_index, 0, RESOLUTIONS.size() - 1)
 	# 镜头：**索引必须夹取**，否则老存档里没有这几项、或以后档位数量变了，
 	# 会直接越界（`CAM_ROLL_STEPS[i]` 崩在这里，而设置页一进去就崩）

@@ -220,6 +220,7 @@ const SUITES := [
 	# ⚠️ 第 3、4 列都必须是 true：要 host（造机体与相机进树）且套件里有 await
 	#    （相机必须进树才读得到 global_transform，见套件头部的说明）。
 	["res://tests/suite_fpv.gd", "FPV", true, true],
+	["res://tests/suite_xi_cinema_cockpit.gd", "XiCinemaCockpit", true, true],
 	# ---- **特效形态与细节**（烟 / 尾焰 / 爆炸 / 收口时机）----
 	# 按主题命名，不占轮次编号（本仓库有并行会话，两边都按轮次占号时撞过一次文件）。
 	# ⚠️ 第 3、4 列都必须是 true：要 host（造机体进树）且套件里有 await（真跑物理帧）。

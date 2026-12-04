@@ -20,6 +20,17 @@ static func layout(view_size: Vector2) -> Dictionary:
 		"contacts":Rect2(view_size.x-margin-292,26,292,222)}
 
 func readout_layout(h) -> Dictionary:
+	if h._xi_cinema_cockpit():
+		# Leave the perspective instruments clear; auxiliary combat info stays usable.
+		var v: Vector2 = h.size
+		var k := minf(v.x/1600.0, v.y/900.0)
+		var w := 170.0*k
+		var margin := 20.0*k
+		return {"speed":Rect2(margin,v.y*0.43,w,110),
+			"alt":Rect2(v.x-margin-w,v.y*0.43,w,110),
+			"health":Rect2(margin,v.y-118,w,100),
+			"weapons":Rect2(v.x-margin-w,v.y-222,w,198),
+			"contacts":Rect2(v.x-314,26,292,222)}
 	if h.player.profile.id == SuitProfile.Id.FULL_ARMOR_TB:
 		var v: Vector2 = h.size
 		return {"speed":Rect2(v*Vector2(.045,.45),v*Vector2(.18,.15)),

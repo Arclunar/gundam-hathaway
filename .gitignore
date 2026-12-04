@@ -21,3 +21,8 @@ __pycache__/
 .env
 .env.*
 !.env.example
+
+# Local film reference (copyrighted, multi-GB) - never commit
+assets/arts/visual/
+# Film audio clips (copyrighted reference) - never commit
+assets/arts/sound/原声/

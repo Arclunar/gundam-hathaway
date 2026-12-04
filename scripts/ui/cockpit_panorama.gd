@@ -16,7 +16,7 @@ static func sphere_dir(azimuth: float, elevation: float) -> Vector3:
 	var e := deg_to_rad(elevation)
 	return Vector3(sin(a)*cos(e),sin(e),-cos(a)*cos(e))
 
-func sync(hud: Control, enabled: bool, cabin_roll := 0.0) -> void:
+func sync(hud: Control, enabled: bool, cabin_roll := 0.0, body_fixed := false) -> void:
 	enabled = enabled and is_instance_valid(hud.camera) and is_instance_valid(hud.player)
 	visible = enabled
 	if not enabled:
@@ -34,6 +34,7 @@ func sync(hud: Control, enabled: bool, cabin_roll := 0.0) -> void:
 	# Hull seams live in camera space, while horizon rails stay in world space.
 	# Never stabilize the gameplay camera: the exterior must show the full maneuver.
 	body.basis=eye.basis*Basis(Vector3.BACK,cabin_roll)
+	if body_fixed: body.basis = hud.player.global_basis.orthonormalized()
 	var next_family: int = preload("res://scripts/ui/cockpit_3d.gd").cockpit_family(hud.player.profile.id)
 	var next_no_graduations: bool = hud.player.profile.id in [SuitProfile.Id.NU_GUNDAM,SuitProfile.Id.SAZABI]
 	horizon.visible = next_family != 2 and not next_no_graduations

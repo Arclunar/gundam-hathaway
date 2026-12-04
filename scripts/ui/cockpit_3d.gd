@@ -1,6 +1,7 @@
 extends Control
 ## Camera-space instruments: isolated world, stable orthographic projection.
 var messer: Control
+var xi_cinema: Control
 var panorama: Control
 var hud: Control
 var view: SubViewport
@@ -66,6 +67,9 @@ func setup(source: Control) -> void:
 	messer = preload("res://scripts/ui/messer_cockpit.gd").new()
 	add_child(messer)
 	messer.hide()
+	xi_cinema = preload("res://scripts/ui/xi_cinema_cockpit.gd").new()
+	add_child(xi_cinema)
+	xi_cinema.hide()
 	set_process(true)
 
 func _process(delta: float) -> void:
@@ -80,7 +84,14 @@ func _process(delta: float) -> void:
 	surface_view.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	var use_messer: bool = enabled and preload("res://scripts/ui/messer_cockpit.gd").supports(hud.player.profile.id)
 	messer.sync(hud,use_messer,delta)
-	texture_rect.visible = not use_messer
+	var use_xi: bool = enabled and preload("res://scripts/ui/xi_cinema_cockpit.gd").supports(hud.player.profile.id)
+	xi_cinema.sync(hud,use_xi,delta)
+	texture_rect.visible = not use_messer and not use_xi
+	if use_xi:
+		# Opaque cabin solids must occlude exterior target/attitude projections.
+		z_index = 0
+		panorama.sync(hud,true,0.0,true)
+		return
 	if use_messer:
 		z_index = -1
 		panorama.sync(hud,false)

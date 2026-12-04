@@ -979,6 +979,11 @@ var _warn_held := ""
 ## ⚠️ `_warn_voice_last` 与 `_warn_held` 不同：它**不随告警消失而清空**。
 ## 它是节流的时间基准，清掉就等于把抖动保护关掉（预言高度在 420 m 上下抖 → 语音变电报机）。
 var _warn_voice_last := ""
+## Legacy voice-only switch (kept, unused): CON-ALM mutes the whole ALARM bus via Settings.alarm_muted.
+var warn_voice_muted := false
+const ALARM_MUTED_TAG := preload("res://assets/ui/simulation/hud/alarm_muted_tag.png")
+var _alarm_tag_alpha := 0.0
+var _alarm_flash_left := 0.0 # 0.4 s: two amber blinks when a warning fires while muted
 var _warn_voice_since := 999.0
 ## 拉起告警用的**预测高度**（米），画在告警文字里。
 ## 状态字典里只放 bool（那样才好逐条断言），要显示的量另放一处。
@@ -1305,6 +1310,7 @@ func _draw() -> void:
 	if not can_draw():
 		return
 	preload("res://scripts/ui/psycho_combat_overlay.gd").draw(self)
+	_draw_alarm_muted_tag()
 	if uses_third_person_hud():
 		_draw_third_person()
 		return
@@ -1792,6 +1798,9 @@ func _compact_cockpit() -> bool:
 
 func _messer_cockpit() -> bool:
 	return _compact_cockpit() and preload("res://scripts/ui/messer_cockpit.gd").supports(player.profile.id)
+
+func _xi_cinema_cockpit() -> bool:
+	return _compact_cockpit() and preload("res://scripts/ui/xi_cinema_cockpit.gd").supports(player.profile.id)
 
 func _draw_reticle() -> void:
 	if _messer_cockpit():
@@ -3029,6 +3038,7 @@ static func intermission_timer_text(left: float, operating: bool) -> String:
 
 func _draw_model_tag() -> void:
 	if _messer_cockpit(): return
+	if _xi_cinema_cockpit(): return # Already printed on the body-fixed center display.
 	if _compact_cockpit() and player.profile.id in [SuitProfile.Id.SAZABI,SuitProfile.Id.FULL_ARMOR_TB]: return
 	if _compact_cockpit() and player.profile.id == SuitProfile.Id.NEUE_ZIEL:
 		_text(Vector2(24.0,size.y*0.275),player.profile.model_name,11,HUD_DIM)
@@ -3591,7 +3601,10 @@ const PAD_GLYPH := {
 
 ## 按当前设备挑键位文案。键盘列走 `InputSetup.bind_label(action)`：
 ## 用户重绑之后右下角跟着变 —— 键位列从此和实际绑定同源（§4.8.6 的精神）。
+## Simulation has its own key map; the testbed turns Classic InputMap hints off there.
+static var classic_key_hints := true
 static func _key(action: String) -> String:
+	if not classic_key_hints: return ""
 	return InputSetup.hint(InputSetup.bind_label(action), str(PAD_GLYPH.get(action, "")))
 
 
@@ -4432,6 +4445,7 @@ func _tick_warnings(delta: float) -> void:
 	if picked == "":
 		return
 	_warn_voice_last = picked
+	if Settings.alarm_muted: _alarm_flash_left = 0.4
 	_warn_voice_since = 0.0
 	if Game.phase == Game.Phase.FIGHT:
 		_play_warn_voice(picked)
@@ -4439,7 +4453,20 @@ func _tick_warnings(delta: float) -> void:
 
 ## 播一条告警语音。**素材缺失时自动降级成合成音效**（§4.3.2）——
 ## 所以"语音还没录"不会变成"告警没了"：字幕照旧闪，耳朵也照样有动静。
+## spec §2.6b: top-left tag while the ALARM bus is muted; fades 150 ms; amber double blink on new warnings.
+func _draw_alarm_muted_tag() -> void:
+	var dt := get_process_delta_time()
+	_alarm_tag_alpha = move_toward(_alarm_tag_alpha, 1.0 if Settings.alarm_muted else 0.0, dt / 0.15)
+	_alarm_flash_left = maxf(_alarm_flash_left - dt, 0.0)
+	if _alarm_tag_alpha <= 0.0: return
+	var h := size.y * 0.026
+	var w := h * float(ALARM_MUTED_TAG.get_width()) / float(ALARM_MUTED_TAG.get_height())
+	var blink_on := _alarm_flash_left > 0.0 and fmod(0.4 - _alarm_flash_left, 0.2) < 0.1
+	var tint := Color(1.0, 0.72, 0.3, _alarm_tag_alpha) if blink_on else Color(1, 1, 1, _alarm_tag_alpha)
+	draw_texture_rect(ALARM_MUTED_TAG, Rect2(size.x * 0.025, size.y * 0.045, w, h), false, tint)
+
 func _play_warn_voice(key: String) -> void:
+	# Muting is the ALARM bus (Settings.alarm_muted); subtitles/visuals always continue.
 	var voice := str(VOICE_FOR.get(key, ""))
 	if voice == "":
 		return
