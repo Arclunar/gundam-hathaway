@@ -3,6 +3,7 @@ extends RefCounted
 const Math := preload("res://scripts/flight/saber_motion.gd")
 const Sample := preload("res://scripts/flight/gun_motion.gd")
 static var _cache: Dictionary = {}
+const AUTHORED_VERTICAL := ["fly_u","fly_d","dash_u","dash_d"]
 static func supports(p: SuitProfile) -> bool:
 	return p.id not in [SuitProfile.Id.GP03D,SuitProfile.Id.NEUE_ZIEL,SuitProfile.Id.GP03S]
 static func install(anim: ModelAnimator, body) -> bool:
@@ -20,6 +21,8 @@ static func install(anim: ModelAnimator, body) -> bool:
 		var clips: Dictionary={}
 		for action in anim.actions:
 			var n:=str(action)
+			# W0 (a): MOT-002 authored vertical clips play as made; rebuilding would erase their legs.
+			if n in AUTHORED_VERTICAL and body.profile.id in [SuitProfile.Id.XI,SuitProfile.Id.XI_FINAL]: continue
 			if n.begins_with("dash_") or (body.profile.id in [SuitProfile.Id.XI,SuitProfile.Id.XI_FINAL] and (n=="fly" or n.begins_with("fly_") or n.begins_with("turn_"))):
 				clips[n]=build(sk,root,body.profile,anim._track_base(),n,anim.player.get_animation(n))
 		_cache[key]=clips
@@ -129,6 +132,11 @@ static func finish(anim: ModelAnimator,body) -> void:
 	# Right-hand firearm stays safely lowered while the left arm owns melee.
 	var slash:=Sample.build(sk,root,body.profile,anim._track_base(),anim.player.get_animation("slash"),false,weapon,true)
 	library.remove_animation("slash");library.add_animation("slash",slash)
+	# mot007 §A.2: combo stages get the same lowered-rifle guard; *_cruise keeps the cruise right arm (§A.6).
+	for stage_name in ["slash_2","slash_3"]:
+		if not anim.has(stage_name): continue
+		var wrapped:=Sample.build(sk,root,body.profile,anim._track_base(),anim.player.get_animation(stage_name),false,weapon,true)
+		library.remove_animation(stage_name);library.add_animation(stage_name,wrapped)
 	var idle: String=anim.idle_action if not anim.idle_action.is_empty() else str(ModelAnimator.REST_CLIP)
 	var flight:=Sample._sample(sk,anim.player.get_animation(anim.playback_name(idle)),0.0)
 	var saber:=Sample._sample(sk,slash,0.0)

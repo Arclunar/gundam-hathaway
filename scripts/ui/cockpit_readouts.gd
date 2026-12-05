@@ -141,7 +141,9 @@ func weapon_rows(h) -> Array:
 	var slot: String = p.current_slot()
 	var name := "肩甲四炮" if p.profile.id == SuitProfile.Id.NEUE_ZIEL else ("主炮" if p.profile.cannon_only else "步枪")
 	var value := "四炮 · %d轮" % p.rifle_mag if p.profile.id == SuitProfile.Id.NEUE_ZIEL else "枪×%d · %d/%d" % [p.rifle_count,p.rifle_mag,p.profile.rifle_magazine]
-	var col: Color = INK if p.rifle_count>0 and p.rifle_mag>0 else AMBER
+	var combat = p.get("combat")  # Simulation: the real rifle magazine lives in the weapon controller
+	if combat != null: value = "枪 · %d/%d" % [combat.ammo, combat.capacity]
+	var col: Color = INK if (combat.ammo > 0 if combat != null else p.rifle_count>0 and p.rifle_mag>0) else AMBER
 	var progress := -1.0
 	if p.has_infinite_rifle_ammo(): value="∞"
 	if p.rifle_reloading:
@@ -274,8 +276,14 @@ func weapons(h) -> void:
 		return
 	var r: Rect2 = readout_layout(h).weapons
 	var rows := weapon_rows(h)
+	var combat = h.player.get("combat")
+	if combat != null:  # Simulation: §2.11 block replaces the rifle text row
+		rows = rows.filter(func(e): return e.name != "步枪")
 	r.size.y=34+rows.size()*21
 	panel(h,r,"")
+	if combat != null:  # below the rows at 0.7x: the in-cabin right screen is drawn over the HUD left of ~x 0.84
+		var f: float = h.size.y / 2160.0 * 0.7
+		preload("res://scripts/ui/xi_weapon_block.gd").draw(h, h._font, Vector2(r.end.x - 760.0 * f, r.end.y + 12.0), f, combat)
 	var y := r.position.y+40
 	for entry: Dictionary in rows:
 		row(h,r,y,entry.name,entry.value,entry.get("col",INK))

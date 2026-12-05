@@ -18,7 +18,7 @@ Verified (legible in a film frame) / Approximation / Original (game-only feature
 Film frames, the mkv and audio stay local: `assets/arts/visual/` and `work/` are gitignored. Never copy them into committed folders. Committed assets are redrawn originals.
 
 ## Ownership and handoff
-- 美术师 writes only `assets/ui/simulation/` and `docs/references/cockpit/`. `scripts/`, `scenes/`, `tests/` are read-only; 程序员 integrates.
+- 美术师 owns `assets/ui/simulation/`, `assets/vfx/`, `docs/references/cockpit/` and (since 2026-12-05) the visual-layer code: `scripts/ui/{xi_touch_console,cockpit_panorama,cockpit_readouts,third_person_hud,notify_stack,xi_attitude_tapes,hud}.gd`, `scripts/simulation/weapon_hud.gd`, `scripts/world/{fx,missile_ribbon}.gd`, new `tests/test_ui_*.gd`. Other scripts/tests belong to 程序员; ask them for new data fields. `.tscn` shared: notify before editing. Godot lock rule in hathaway-playtest.
 - Deliver: SVG source + PNG (1x/2x for the 3840x2160 main screen; console is 1920x1080), `spec.md` with sizes as % of screen height, line widths, hex colors, alpha, per-state animation duration+curve, and the code location each change maps to.
 - Touch console states for every control: normal, pressed, selected/active, disabled, rejected; dangerous actions need a confirm state.
 - Review against in-game screenshots in `work/xi_testbed/` (see hathaway-playtest), side by side with the film frame.

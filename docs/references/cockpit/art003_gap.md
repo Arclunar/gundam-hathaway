@@ -32,7 +32,7 @@
 | G-11 | 威胁提示（被瞄准 / 被锁定 / 导弹来袭 / 离屏） | `hud.gd:2024 _draw_threat_layer`、`hud.gd:2444 _draw_off_screen_arrow` | 截图里没有原作样式 | `panorama/threat/threat_{aim,lock,missile,offscreen}.svg`，用同一种线条语言加红色强调 | **Original** |
 | G-12 | 亮背景下的可读性 | — | 原作基本都是暗场景；浅色线条在亮天空上会消失（见 bright 效果图） | 全周天图形全部带暗色描边（`#0B0E1A`，不透明度 0.40，比线宽多 3 单位） | **Original**（可读性措施） |
 | G-13 | 速度/高度/武器文字块（屏幕四角，中文） | `cockpit_readouts.gd` 的 speed/altitude/weapons | 原作全周天上**看不到**这类文字块 | 用户决定：精简为速度/挡位、高度、弹药、低 AP 警告四组，改成细线英文；其余移到中控（spec §2.7） | Original |
-| G-15 | 挡位 R/H/1/2/3 与目标速度 | 程序员功能版（UI-1） | 原作没有 | `hud/gear_ladder_*`、`speed_compare`（spec §2.6） | **Original** |
+| G-15 | 驱动状态（巡航/加速/刹车）与速度趋势（v2 取消挡位后替换原挡位梯） | — | 原作没有 | `hud/drive_state_*`、`speed_trend`（spec §2.6） | **Original** |
 | G-14 | 机体状态线稿 | `assets/cockpit_states/xi.jpg` 霓虹蓝 | 风格不符；来源不明 | 不在本轮。建议用 `shaders`（状态贴图材质）把 ink 改为 `#DADBDE`、关掉外发光 | Pending |
 
 ## 2. 触控中控屏（1920×1080）

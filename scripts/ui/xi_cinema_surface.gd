@@ -16,7 +16,7 @@ func _screen_edge_details(rect: Rect2) -> void:
 	draw_rect(Rect2(rect.position+Vector2(12, 7), Vector2(rect.size.x-24, 39)), Color(0.035, 0.032, 0.105))
 	var at := rect.position + Vector2(14, 24)
 	_text(at, "SPD %04d   ALT %05d" % [int(player.airspeed_kmh()*SPEED_DISPLAY_SCALE), int(player.global_position.y*ALT_DISPLAY_SCALE)], 16, NEUTRAL)
-	_text(Vector2(at.x, rect.position.y+42), "AP %d/%d  I-F %d  RFL %d/%d" % [int(player.hp), int(player.max_hp), int(player.ifield_hp), player.rifle_mag, player.profile.rifle_magazine], 13, NEUTRAL)
+	_text(Vector2(at.x, rect.position.y+42), "AP %d/%d  I-F %d  RFL %d/%d" % [int(player.hp), int(player.max_hp), int(player.ifield_hp), player.combat.ammo if player.get("combat") != null else player.rifle_mag, player.combat.capacity if player.get("combat") != null else player.profile.rifle_magazine], 13, NEUTRAL)
 
 func _draw_state_annotations() -> void:
 	# Keep the supplied Xi line art, but do not imply per-part health sensing.

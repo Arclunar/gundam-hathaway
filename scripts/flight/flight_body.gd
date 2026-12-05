@@ -224,6 +224,10 @@ var translate_reverse := false
 ## 点按请求入口：`request_quick_boost()` 置位，`_apply_translate` 消费。
 ## 输入层用 just_pressed 触发 —— 按住不叠加、不重复触发。
 var penelope_cruise_enabled := false
+## >= 0 overrides the boost-driven cruise trigger (Simulation Xi: Z toggle). -1 = original rule.
+var cruise_override := -1.0
+## Player missile-launch sound (Simulation Xi swaps in its own file).
+var funnel_launch_sound := "funnel_fire"
 var _penelope_backflip := false
 var _qb_pending := false
 var _qb_timer := 0.0
@@ -3733,6 +3737,8 @@ func _tick_cruise_morph(delta: float) -> void:
 	var want := 1.0 if (fm.boosting and not fm.hovering) else 0.0
 	if profile.id == SuitProfile.Id.PENELOPE and is_player:
 		want = 1.0 if penelope_cruise_enabled else 0.0
+	if cruise_override >= 0.0:
+		want = cruise_override
 	var secs := profile.cruise_morph_seconds
 	# ---- 轮 34：**左右转身期间把形态压回常态**（飞行翼 / 肩甲收起）----
 	#
@@ -4240,7 +4246,7 @@ func _fire_vulcan_round(target: Node3D = null) -> void:
 	var idx := _gun_cycle % 2
 	var origin := global_transform * _vulcan_muzzle_local(idx)
 	var dir := (aim_point(origin, target, false, SuitProfile.vulcan_speed()) - origin).normalized()
-	dir = (dir + _spread(0.006)).normalized()
+	dir = (dir + _spread(0.006, dir)).normalized()
 	_net_report_fire("gun", origin, dir)
 	Projectile.vulcan(projectile_container, origin, dir, self,
 		profile.vulcan_damage * damage_mult, Color(1.0, 0.62, 0.62, 0.95))
@@ -4387,7 +4393,7 @@ func _lead_point(origin: Vector3, target_pos: Vector3, target_vel: Vector3,
 		maxf(projectile_speed, 1.0))
 
 
-func _spread(amount: float) -> Vector3:
+func _spread(amount: float, _dir := Vector3.ZERO) -> Vector3:
 	if amount <= 0.0:
 		return Vector3.ZERO
 	return Vector3(randf_range(-amount, amount), randf_range(-amount, amount), randf_range(-amount, amount))
@@ -4778,7 +4784,7 @@ func fire_funnel(target: Node3D, salvo_cooldown := -1.0) -> bool:
 				Game.missiles_fired += 1
 	# 音效**一次扳机只响一次**：三发连着放三遍会变成一堵噪音墙
 	if is_player:
-		Audio.play_self("funnel_fire", -3.0)
+		Audio.play_self(funnel_launch_sound, -3.0)
 		Game.funnels_fired += 1
 	else:
 		Audio.play_3d("funnel_fire", global_position, -2.0)

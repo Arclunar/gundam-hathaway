@@ -1411,6 +1411,21 @@ static func xi() -> SuitProfile:
 		"res://assets/models/xi/anim/xi_burst_cruise.glb",
 		"res://assets/models/xi/anim/xi_cruise_on.glb",
 		"res://assets/models/xi/anim/xi_shield.glb",
+		# MOT-006 (V2-08): held shield = shield_up -> shield_hold (looped by re-request) -> shield_down
+		"res://assets/animation/xi/xi_shield_up.glb",
+		"res://assets/animation/xi/xi_shield_hold.glb",
+		"res://assets/animation/xi/xi_shield_down.glb",
+		# MOT-006 §6 (D2): cruise-form shield; shield_down_cruise returns to cruise_idle
+		"res://assets/animation/xi/xi_shield_up_cruise.glb",
+		"res://assets/animation/xi/xi_shield_hold_cruise.glb",
+		"res://assets/animation/xi/xi_shield_down_cruise.glb",
+		# MOT-002 (V2-16): forward lean by speed ratio; authored vertical fly/dash (AceMotion skips them)
+		"res://assets/animation/xi/xi_cruise_lean_mid.glb",
+		"res://assets/animation/xi/xi_cruise_lean_high.glb",
+		"res://assets/animation/xi/xi_fly_u.glb",
+		"res://assets/animation/xi/xi_fly_d.glb",
+		"res://assets/animation/xi/xi_dash_u.glb",
+		"res://assets/animation/xi/xi_dash_d.glb",
 		"res://assets/models/xi/anim/xi_shoot.glb",
 		"res://assets/models/xi/anim/xi_slash.glb",
 		# ---- ★ 巡航形态（3 · N42·二十一 方案 B / N42·二十二 回程）----

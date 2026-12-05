@@ -247,13 +247,21 @@ static func explosion(parent: Node, at: Vector3, scale := 1.0, color := Color(1.
 
 
 ## 命中火花（小一圈的爆点）。
+## Xi beam spec §10: an impact within 150 m of the camera throws fewer, slower streaks
+## (they otherwise fly past the lens as screen-crossing lines). Returns (count, speed) factors.
+static func _near_streaks(parent: Node, at: Vector3) -> Vector2:
+	var cam := parent.get_viewport().get_camera_3d() if parent.is_inside_tree() else null
+	return Vector2(0.3, 0.5) if cam != null and cam.global_position.distance_to(at) < 150.0 else Vector2.ONE
+
 static func hit_spark(parent: Node, at: Vector3, scale := 0.35) -> void:
 	var root := Node3D.new()
 	parent.add_child(root)
 	if not preload("res://scripts/world/transient_fx_budget.gd").track(root,0.8):return
 	root.global_position = at
+	var near := _near_streaks(parent, at)
+	scale *= near.y
 	var p := GPUParticles3D.new()
-	p.amount = 34
+	p.amount = maxi(int(34 * near.x), 4)
 	p.lifetime = 0.35
 	p.one_shot = true
 	p.explosiveness = 1.0
@@ -304,8 +312,9 @@ static func beam_impact(parent: Node, at: Vector3) -> void:
 	tw.tween_property(light, "light_energy", 0.0, 0.20)
 	tw.tween_callback(light.queue_free)
 
+	var near := _near_streaks(parent, at)
 	var p := GPUParticles3D.new()
-	p.amount = 48
+	p.amount = maxi(int(48 * near.x), 4)
 	p.lifetime = 0.4
 	p.one_shot = true
 	p.explosiveness = 1.0
@@ -313,8 +322,8 @@ static func beam_impact(parent: Node, at: Vector3) -> void:
 	var pm := ParticleProcessMaterial.new()
 	pm.direction = Vector3.UP
 	pm.spread = 180.0
-	pm.initial_velocity_min = 14.0
-	pm.initial_velocity_max = 42.0
+	pm.initial_velocity_min = 14.0 * near.y
+	pm.initial_velocity_max = 42.0 * near.y
 	pm.gravity = Vector3(0, -8, 0)
 	pm.scale_min = 0.5
 	pm.scale_max = 1.5

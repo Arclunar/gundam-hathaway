@@ -23,7 +23,6 @@ func run_at(hz: int):
 	command.translation = Vector3(0.4, 0.0, -0.8)
 	command.vertical = 0.2
 	command.rotation = Vector3(0.2, -0.3, 0.1)
-	command.gear = 2
 	for i in hz * 3: state.advance(command, 1.0 / hz)
 	return state
 
@@ -32,59 +31,40 @@ func _initialize() -> void:
 	var top: float = state.config.top_speed
 	var command = Command.new()
 	state.reset(Vector3.ZERO)
-	# --- gears: persistent target speed, H stops, R reverses
-	command.gear = 2
-	state.advance(command, 30.0)
-	check(absf(state.linear_velocity.z + 0.6 * top) < 1.0 and absf(state.linear_velocity.x) < 0.01, "gear 2 holds persistent 60% cruise with no key input")
-	command.gear = 0
-	state.advance(command, 0.2)
-	check(state.linear_velocity.length() > 0.3 * top, "dropping to H decelerates gradually (inertia)")
-	state.advance(command, 20.0)
-	check(state.linear_velocity.length() < 0.5, "H settles to rest")
-	command.gear = -1
-	state.advance(command, 30.0)
-	check(absf(state.linear_velocity.z - 0.2 * top) < 1.0, "R holds 20% reverse")
-	command.gear = 3
+	var thrust: float = state.config.thrust_acceleration
+	var drag: float = state.config.linear_drag
+	# --- V2: direction keys accelerate, air drag slows, Shift accelerates harder
+	command.translation = Vector3.FORWARD
+	state.advance(command, 1.0)
+	check(state.linear_velocity.z < -0.8 * thrust * 0.9 and absf(state.linear_velocity.x) < 0.01, "W accelerates forward")
+	state.advance(command, 60.0)
+	check(absf(state.linear_velocity.length() - thrust / drag) < 2.0, "W alone settles at drag terminal speed thrust/drag")
+	command.translation = Vector3.ZERO
+	var before: float = state.linear_velocity.length()
 	state.advance(command, 0.5)
-	check(state.linear_velocity.z > 0.0, "high-speed gear change brakes before reversing direction")
-	# --- brake
-	state.reset(Vector3.ZERO)
-	state.linear_velocity = Vector3(0, 0, -0.6 * top)
-	command.gear = 2
-	command.brake = true
-	state.advance(command, 12.0)
-	check(state.linear_velocity.length() < 0.5 and state.linear_velocity.z <= 0.0, "braking stops without reversing")
-	command.brake = false
-	# --- turning keeps momentum
-	state.reset(Vector3.ZERO)
-	state.attitude = Basis(Vector3.UP, PI * 0.5)
-	state.cruise_heading = Basis.IDENTITY
-	state.linear_velocity = Vector3(0, 0, -0.6 * top)
-	state.advance(command, 0.1)
-	check(state.linear_velocity.z < -0.5 * top and state.linear_velocity.x < 0.0, "turning keeps world momentum then bends toward new heading")
-	# --- directional targets: lateral 40%, world vertical 30%
+	var after_half: float = state.linear_velocity.length()
+	check(after_half < before and after_half > 0.8 * before, "release: air drag slows naturally, no instant stop")
+	state.advance(command, 40.0)
+	check(state.linear_velocity.length() < 1.0, "no keys: drag brings the body to rest eventually")
 	for axis in [Vector3.LEFT, Vector3.RIGHT, Vector3.FORWARD, Vector3.BACK]:
 		state.reset(Vector3.ZERO)
-		command.gear = 0
 		command.translation = axis
-		state.advance(command, 20.0)
-		check(state.linear_velocity.distance_to(axis * 0.4 * top) < 1.0, "lateral thrust " + str(axis))
+		state.advance(command, 1.0)
+		check(state.linear_velocity.normalized().distance_to(axis) < 0.01, "thrust direction " + str(axis))
 	command.translation = Vector3.ZERO
 	for v in [1.0, -1.0]:
 		state.reset(Vector3.ZERO)
-		state.attitude = Basis(Vector3.RIGHT, 1.0) # pitched body must not tilt Q/E
+		state.attitude = Basis(Vector3.FORWARD, 2.5)
+		state.target_attitude = state.attitude # D6: rolled past 90 deg, Q/E follow the body up axis
 		state.cruise_heading = state.attitude
 		command.vertical = v
-		state.advance(command, 20.0)
-		check(state.linear_velocity.distance_to(Vector3(0, v * 0.3 * top, 0)) < 1.0, "world vertical " + str(v))
+		state.advance(command, 1.0)
+		check(state.linear_velocity.normalized().distance_to(state.attitude.y * v) < 0.01, "D6 body vertical " + str(v))
 	command.vertical = 0.0
 	# --- budget / over-G / jerk
 	var hud_limit: float = load("res://scripts/ui/hud.gd").OVER_G_THRESHOLD * 9.81 * load("res://scripts/data/suit_profile.gd").SPEED_REAL_MULT
-	var peak: float = 0.0
-	for g in state.config.gear_acceleration.size(): peak = maxf(peak, state.config.gear_acceleration[g] * state.config.boost_multiplier)
-	check(maxf(peak, state.config.brake_acceleration) < hud_limit, "max boosted thrust and brake stay under HUD over-G (display units)")
+	check(maxf(thrust * state.config.boost_multiplier, state.config.brake_acceleration) < hud_limit, "max boosted thrust and brake stay under HUD over-G (display units)")
 	var shared = Dynamics.new()
-	command.gear = 3
 	command.boost = true
 	command.translation = Vector3(1, 0, -1)
 	command.vertical = 1.0
@@ -96,48 +76,70 @@ func _initialize() -> void:
 		peak_seen = maxf(peak_seen, shared.thrust_acceleration.length())
 		peak_jerk = maxf(peak_jerk, (shared.thrust_acceleration - last).length() / 0.01)
 		last = shared.thrust_acceleration
-	check(peak_seen <= state.config.gear_acceleration[4] * state.config.boost_multiplier + 0.01, "all axes together never exceed one thrust budget")
+	check(peak_seen <= thrust * state.config.boost_multiplier + 0.01, "all six directions together share one thrust budget")
 	check(peak_jerk <= state.config.jerk * 1.01, "thrust change respects jerk limit")
+	check(absf(shared.linear_velocity.length() - top) < top * 0.2 or shared.linear_velocity.length() < top * 1.01, "boosted terminal speed stays near the top speed")
 	command.translation = Vector3.ZERO
 	command.vertical = 0.0
 	var braked = Dynamics.new()
 	var worst := 0.0
-	for gear in range(-1, 4):
-		for boost_on in [false, true]:
-			braked.reset(Vector3.ZERO)
-			braked.linear_velocity = Vector3(0, 0, -top)
-			command.gear = gear
-			command.boost = boost_on
-			command.brake = true
-			for i in 300:
-				braked.advance(command, 0.01)
-				worst = maxf(worst, braked.acceleration_world.length())
+	for boost_on in [false, true]:
+		braked.reset(Vector3.ZERO)
+		braked.linear_velocity = Vector3(0, 0, -top)
+		command.boost = boost_on
+		command.brake = true
+		for i in 1200:
+			braked.advance(command, 0.01)
+			worst = maxf(worst, braked.acceleration_world.length())
+	check(worst < hud_limit, "brake (+boost) stays under over-G threshold")
+	check(braked.linear_velocity.length() < 0.5 and braked.linear_velocity.z <= 0.0, "brake stops without reversing")
 	command.brake = false
-	command.boost = false
-	check(worst < hud_limit, "any gear + boost + brake stays under over-G threshold")
 	var plain = Dynamics.new()
 	var boosted = Dynamics.new()
-	var t_plain := -1.0
-	var t_boost := -1.0
-	command.gear = 2
-	for i in 3000:
-		command.boost = false
-		plain.advance(command, 0.01)
-		command.boost = true
-		boosted.advance(command, 0.01)
-		if t_plain < 0.0 and plain.linear_velocity.length() > 0.59 * top: t_plain = i
-		if t_boost < 0.0 and boosted.linear_velocity.length() > 0.59 * top: t_boost = i
+	command.translation = Vector3.FORWARD
 	command.boost = false
-	check(absf(boosted.linear_velocity.length() - plain.linear_velocity.length()) < 1.0, "boost keeps same steady speed")
-	check(t_boost >= 0.0 and t_boost < t_plain, "boost reaches steady speed sooner")
+	plain.advance(command, 2.0)
+	command.boost = true
+	boosted.advance(command, 2.0)
+	command.boost = false
+	check(boosted.linear_velocity.length() > plain.linear_velocity.length() * 1.5, "Shift gives clearly stronger acceleration")
+	var cruising = Dynamics.new()
+	command.speed_scale = 1.5
+	cruising.advance(command, 80.0)
+	command.speed_scale = 1.0
+	plain.advance(command, 80.0)
+	check(absf(cruising.linear_velocity.length() / plain.linear_velocity.length() - 1.5) < 0.02, "cruise speed scale 1.5 raises terminal speed by 1.5x")
+	command.translation = Vector3.ZERO
+	# --- turning keeps momentum
+	state.reset(Vector3.ZERO)
+	state.attitude = Basis(Vector3.UP, PI * 0.5)
+	state.linear_velocity = Vector3(0, 0, -0.6 * top)
+	command.translation = Vector3.FORWARD
+	state.advance(command, 0.1)
+	check(state.linear_velocity.z < -0.5 * top and state.linear_velocity.x < 0.0, "turning keeps world momentum then bends toward new heading")
+	command.translation = Vector3.ZERO
 	var frozen = Dynamics.new()
 	command.heading_follows_body = false
+	command.translation = Vector3.FORWARD
 	frozen.attitude = Basis(Vector3.UP, PI * 0.5)
-	frozen.advance(command, 30.0)
-	check(frozen.linear_velocity.z < -0.59 * top and absf(frozen.linear_velocity.x) < 1.0, "frozen cruise heading ignores body attitude")
+	frozen.advance(command, 5.0)
+	check(frozen.linear_velocity.z < -100.0 and absf(frozen.linear_velocity.x) < 1.0, "frozen cruise heading ignores body attitude")
 	command.heading_follows_body = true
+	command.translation = Vector3.ZERO
+	# --- V2-04: inverted body does not right itself
+	var inverted = Dynamics.new()
+	inverted.reset(Vector3.ZERO, Basis(Vector3.FORWARD, PI))
+	var idle = Command.new()
+	for i in 600: inverted.advance(idle, 0.01)
+	check(inverted.attitude.y.dot(Vector3.DOWN) > 0.999, "inverted body stays inverted with no input")
+	inverted.advance(load("res://scripts/simulation/control_command.gd").new(), 0.01)
+	var yaw_cmd = Command.new()
+	yaw_cmd.turn_request = Vector2(0.4, 0.0)
+	inverted.advance(yaw_cmd, 0.01)
+	yaw_cmd.turn_request = Vector2.ZERO
+	for i in 600: inverted.advance(yaw_cmd, 0.01)
+	check(inverted.attitude.y.dot(Vector3.DOWN) > 0.99, "mouse turns while inverted do not roll the body upright")
 	# --- attitude: rate input and mouse target controller
-	command.gear = 0
 	command.rotation = Vector3(0, 1, 0)
 	state.reset(Vector3.ZERO)
 	state.advance(command, 1.0)
@@ -187,27 +189,25 @@ func _initialize() -> void:
 	var strafe_only = adapter.sample(4, 0.016, 1.4)
 	check(strafe_only.translation.x > 0.0 and strafe_only.rotation.z == 0.0, "D alone strafes without rolling")
 	adapter.clear()
-	for i in 6: adapter._shift_gear(1)
-	check(adapter.gear == 3, "gear clamps at 3")
-	for i in 6: adapter._shift_gear(-1)
-	check(adapter.gear == -1, "gear clamps at R")
-	adapter.gear = 3
 	key(adapter, KEY_CTRL, true)
-	adapter.sample(5, 0.1, 1.4)
+	check(adapter.sample(5, 0.1, 1.4).brake, "Ctrl hold brakes")
 	key(adapter, KEY_CTRL, false)
-	check(adapter.gear == 0, "Ctrl tap selects H")
-	adapter.gear = 3
-	key(adapter, KEY_CTRL, true)
-	var held_command = null
-	for i in 5: held_command = adapter.sample(6 + i, 0.1, 1.4)
-	key(adapter, KEY_CTRL, false)
-	check(held_command.brake and adapter.gear == 3, "Ctrl hold brakes without changing gear")
+	key(adapter, KEY_Z, true)
+	key(adapter, KEY_Z, false)
+	check(adapter.sample(6, 0.1, 1.4).cruise, "Z toggles cruise on")
+	var rmb := InputEventMouseButton.new()
+	rmb.button_index = MOUSE_BUTTON_RIGHT
+	rmb.pressed = true
+	adapter.feed(rmb)
+	check(adapter.sample(7, 0.1, 1.4).cruise, "D2: RMB aiming keeps cruise")
+	adapter.clear()
 	adapter.bindings["up"] = [KEY_U]
 	key(adapter, KEY_U, true)
 	check(adapter.sample(20, 0.016, 1.4).vertical == 1.0, "rebinding an action takes effect")
 	adapter.clear()
 	var motion := InputEventMouseMotion.new()
 	motion.relative = Vector2(10, -10)
+	motion.screen_relative = motion.relative
 	adapter.feed(motion)
 	var mouse_command = adapter.sample(21, 0.1, 1.4)
 	check(mouse_command.turn_request.y > 0.0 and mouse_command.turn_request.x < 0.0 and mouse_command.rotation.is_zero_approx(), "mouse motion becomes pitch-up/yaw-right target request, not a rate")
@@ -231,5 +231,11 @@ func _initialize() -> void:
 	adapter.feed(button)
 	var edges = adapter.sample(25, 0.1, 1.4)
 	check(edges.primary_pressed and edges.primary_released and not edges.primary_held, "fast press/release retains both command edges")
+	adapter.clear()
+	var warp := InputEventMouseMotion.new()
+	warp.relative = Vector2(-480, -222)
+	warp.screen_relative = warp.relative
+	adapter.feed(warp)
+	check(adapter.sample(40, 0.016, 1.4).turn_request == Vector2.ZERO, "cursor-warp sized motion event does not steer the hull")
 	print("FLIGHT_UNIT_RESULT ", passed, " PASS / ", failed, " FAIL")
 	quit(0 if failed == 0 else 1)

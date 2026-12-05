@@ -2,7 +2,7 @@ extends RefCounted
 ## Unified console command entry (S3 start). Touch/console UI submits actions here and shows the
 ## returned result; it never writes weapon or HUD fields itself. Routes by the player's real API,
 ## so Classic and Simulation each keep their own state owner.
-static func execute(hud, action: String) -> Dictionary:
+static func execute(hud, action: String, param = null) -> Dictionary:
 	if hud == null or not is_instance_valid(hud.player):
 		return {"ok": false, "action": action, "reason": "no player"}
 	match action:
@@ -16,4 +16,23 @@ static func execute(hud, action: String) -> Dictionary:
 		"switch_weapon":
 			var switched: bool = hud.player.switch_weapon()
 			return {"ok": switched, "action": action, "reason": "" if switched else "no other weapon in this mode"}
+		"select_track":
+			if not hud.player.get("targeting"): return {"ok": false, "action": action, "reason": "no track store in this mode"}
+			var picked: bool = hud.player.targeting.select(hud.player, int(param))
+			return {"ok": picked, "action": action, "track": int(param), "reason": "" if picked else "track gone or not lockable"}
+		"cycle_target":
+			if not hud.player.get("targeting"): return {"ok": false, "action": action, "reason": "no track store in this mode"}
+			var cycled: bool = hud.player.targeting.cycle(hud.player)
+			return {"ok": cycled, "action": action, "reason": "" if cycled else "no other target"}
+		"flare":
+			var fired: bool = hud.player.deploy_flares()
+			return {"ok": fired, "action": action, "reason": "" if fired else ("NONE LEFT" if hud.player.flare_count <= 0 else "COOLDOWN")}
+		"toggle_form":
+			# Simulation: the form key is the cruise toggle (same as Z); Classic keeps FlightBody.toggle_form().
+			if hud.player.get("input_adapter") != null:
+				hud.player.input_adapter.cruise = not hud.player.input_adapter.cruise
+				return {"ok": true, "action": action, "cruise": hud.player.input_adapter.cruise}
+			if hud.player.form_cooldown > 0.0: return {"ok": false, "action": action, "reason": "COOLDOWN %.1fs" % hud.player.form_cooldown}
+			var changed: bool = hud.player.toggle_form()
+			return {"ok": changed, "action": action, "reason": "" if changed else "NO MECHANISM"}
 	return {"ok": false, "action": action, "reason": "unknown command"}

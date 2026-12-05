@@ -26,3 +26,8 @@ __pycache__/
 assets/arts/visual/
 # Film audio clips (copyrighted reference) - never commit
 assets/arts/sound/原声/
+# Film frames pasted into issues (copyrighted reference) - never commit
+docs/issue/img_v3_*
+# Godot import stubs for film-audio clips (source is copyrighted)
+assets/arts/sound/光束发射.wav.import
+assets/arts/sound/导弹发射.wav.import

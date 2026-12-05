@@ -3,7 +3,7 @@
 # Panorama glyphs are authored at 1 unit = 0.02 deg; at 3840x2160 with the 68 deg
 # vertical FOV (chase_camera.gd base_fov) 1 deg ~= 27.9 px, so 1x = 55.8%, 2x = 111.6%.
 cd "$(dirname "$0")/.." || exit 1
-for f in palette.svg console/*.svg console/keys/*.svg; do
+for f in palette.svg console/*.svg console/keys/*.svg console/list/*.svg; do
   magick -background none -density 96 "$f" "${f%.svg}.png"
   magick -background none -density 192 "$f" "${f%.svg}@2x.png"
 done

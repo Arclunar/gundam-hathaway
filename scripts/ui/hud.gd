@@ -962,6 +962,9 @@ var lock: LockOnSystem
 
 var _font: Font
 var _notices: Array = []
+## V2-09: top-right slide-in cards (Simulation Xi); legacy centre notices stay for Classic.
+var notify = preload("res://scripts/ui/notify_stack.gd").new()
+var _guard_result_seen := ""
 var _time := 0.0
 var _flash := 0.0
 var _target_vitals := preload("res://scripts/ui/target_vitals.gd").new()
@@ -1190,12 +1193,15 @@ func setup(p: PlayerController, cam: ChaseCamera, l: LockOnSystem) -> void:
 
 func push_notice(text: String, seconds := 1.4) -> void:
 	_notices.append({"text": text, "t": seconds, "life": seconds})
+	notify.push_text(text, seconds)
 	if _notices.size() > 5:
 		_notices.pop_front()
 
 
 func _process(delta: float) -> void:
 	_time += delta
+	notify.tick(delta)
+	_feed_guard_cards()
 	_flash += delta
 	_target_vitals.tick(lock.target if is_instance_valid(lock) else null, delta)
 	_tick_third_person_motion(delta)
@@ -1311,6 +1317,7 @@ func _draw() -> void:
 		return
 	preload("res://scripts/ui/psycho_combat_overlay.gd").draw(self)
 	_draw_alarm_muted_tag()
+	if _sim_player(): notify.draw(self, size)
 	if uses_third_person_hud():
 		_draw_third_person()
 		return
@@ -1813,8 +1820,11 @@ func _draw_reticle() -> void:
 			_draw_cannon_charge_ring(aim)
 		return
 	if is_instance_valid(_cockpit_3d) and _cockpit_3d.visible:
-		_draw_fpv_pitch_guides()
-		_draw_fpv_compass_marks()
+		if _xi_cinema_cockpit():
+			preload("res://scripts/ui/xi_attitude_tapes.gd").draw(self) # V2-11: live heading / pitch
+		else:
+			_draw_fpv_pitch_guides()
+			_draw_fpv_compass_marks()
 		var aim := _fpv_reticle_position()
 		if aim.is_finite():
 			_draw_panorama_reticle(aim)
@@ -1877,6 +1887,7 @@ func _draw_fpv_pitch_guides() -> void:
 			draw_line(a,b,Color(0.81,0.82,0.88,alpha),UILayout.LINE_STRUCT,true)
 
 func _draw_panorama_reticle(p: Vector2) -> void:
+	if _sim_player(): return  # V2-12: weapon_hud.gd draws the Y / muzzle reticles from the real aim points
 	if player.profile.id == SuitProfile.Id.FULL_ARMOR_TB:
 		preload("res://scripts/ui/full_armor_cockpit_overlay.gd").sight(self,p)
 		return
@@ -2066,6 +2077,9 @@ func _draw_threat_layer() -> void:
 	var engaged: Array = []
 	if player.has_method("threats"):
 		engaged = Interceptor.engaged_targets(player)
+	if _sim_player():  # V2-12: warm-white missile triangles (ART-005 item 3)
+		preload("res://scripts/ui/xi_aim_markers.gd").missiles(self, threat_list, sel)
+		return
 	var me_px := Vector2(size.x * 0.5, size.y * 0.92)
 	if _visible(player.global_position):
 		me_px = _project(player.global_position)
@@ -2164,6 +2178,9 @@ func _draw_flight_path_marker() -> void:
 # ============================================================ 目标
 
 func _draw_target() -> void:
+	if _sim_player():  # V2-12: Simulation markers / lock frame (xi_aim_markers.gd)
+		preload("res://scripts/ui/xi_aim_markers.gd").targets(self)
+		return
 	if _compact_cockpit():
 		_cockpit_readouts.target(self)
 		return
@@ -4542,7 +4559,21 @@ func _draw_warnings() -> void:
 		y += float(st["step"])
 
 
+func _sim_player() -> bool:
+	return is_instance_valid(player) and player.has_method("initialize_simulation")
+
+## Melee-guard states become keyed cards (hit one-shot, saber/slow follow their countdown).
+func _feed_guard_cards() -> void:
+	if not _sim_player() or player.get("melee_guard") == null: return
+	var guard = player.melee_guard
+	if guard.impact_left > 0.0: notify.push("saber", notify.Kind.SABER, "光束军刀受限", "剩余 %.1f s" % guard.impact_left, guard.impact_left)
+	if guard.slow_left > 0.0: notify.push("slow", notify.Kind.SLOW, "减速 90%", "剩余 %.1f s" % guard.slow_left, guard.slow_left)
+	if guard.result != _guard_result_seen:
+		_guard_result_seen = guard.result
+		if guard.result == "被近战命中": notify.push("hit", notify.Kind.HIT, "被近战命中")
+
 func _draw_notices() -> void:
+	if _sim_player(): return # drawn as top-right cards instead
 	var neue := _compact_cockpit() and player.profile.id == SuitProfile.Id.NEUE_ZIEL
 	var y := size.y * (0.60 if neue else 0.66)
 	for i in _notices.size():

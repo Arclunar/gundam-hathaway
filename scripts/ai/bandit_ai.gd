@@ -1044,7 +1044,32 @@ func _drive_escape_throttle() -> void:
 
 
 ## 低空强制拉起 + 出界回中。现在都改成**预判式**的。
+## Min distance kept from the current target (0 = off; the Simulation testbed sets it so a Gustav
+## never fills the cockpit view). Steering blends away inside SEPARATION_SOFT_FACTOR x this distance.
+var min_separation := 0.0
+const SEPARATION_SOFT_FACTOR := 3.0
+
+## Hard floor for min_separation: steering alone can't stop a fast pass, so clamp the position and drop
+## the closing velocity component after the normal FlightBody step.
+func _physics_process(delta: float) -> void:
+	super._physics_process(delta)
+	if min_separation <= 0.0 or not alive or not is_instance_valid(_target): return
+	var offset := global_position - _target.global_position
+	var d := offset.length()
+	if d >= min_separation or d < 0.001: return
+	var out := offset / d
+	global_position = _target.global_position + out * min_separation
+	fm.velocity -= out * minf(fm.velocity.dot(out), 0.0)
+	velocity = fm.velocity
+
 func _blend_safety(desired: Vector3) -> Vector3:
+	if min_separation > 0.0 and is_instance_valid(_target):
+		var offset := global_position - _target.global_position
+		var d := offset.length()
+		var soft := min_separation * SEPARATION_SOFT_FACTOR
+		if d < soft and d > 0.001:
+			var urgency := clampf((soft - d) / (soft - min_separation), 0.0, 1.0)
+			desired = desired.lerp(offset / d, urgency)
 	var predicted := _predicted_altitude()
 	if predicted < SAFE_ALTITUDE:
 		var urgency := clampf((SAFE_ALTITUDE - predicted) / SAFE_ALTITUDE, 0.0, 1.0)

@@ -20,6 +20,9 @@ const SFX := {
 	"beam_saber": "beam_saber.mp3",
 	"vulcan": "vulcan.mp3",
 	"funnel_fire": "funnel_fire.wav",
+	# V2-13 Xi-only replacements (full res:// paths are allowed in this table)
+	"xi_beam_rifle": "res://assets/arts/sound/光束发射.wav",
+	"xi_missile_launch": "res://assets/arts/sound/导弹发射.wav",
 	# ---- 爆炸 ----
 	# 这三条**不是"三档大小"**，而是三种不同的用途（用户指定）：
 	#   boom_m = 远处导弹爆炸    boom_s = 近处导弹爆炸    boom_l = 机体爆炸
@@ -472,6 +475,8 @@ const SFX_BUS := {
 	"saber_impact": "SABER",
 	"beam_rifle": "RIFLE",
 	"funnel_fire": "FUNNEL",
+	"xi_beam_rifle": "RIFLE",
+	"xi_missile_launch": "FUNNEL",
 	# ---- 警报（三种合成告警 + 四条座舱语音；语音缺素材时降级到的也是这三条）----
 	"alarm_lock": "ALARM",
 	"alarm_missile": "ALARM",
@@ -547,7 +552,7 @@ static func sfx_path(name: String) -> String:
 	if f == "":
 		push_warning("[SoundBank] 未知音效：%s" % name)
 		return ""
-	return DIR_SFX + f
+	return f if f.begins_with("res://") else DIR_SFX + f
 
 
 static func bgm_path(name: String) -> String:

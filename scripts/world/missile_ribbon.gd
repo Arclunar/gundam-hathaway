@@ -420,7 +420,17 @@ func rebuild() -> void:
 		var a_head := ALPHA * f_head * global_a
 		var w_tail := HALF_W * (0.55 + 0.45 * f_tail)
 		var w_head := HALF_W * (0.55 + 0.45 * f_head)
-		var c := Color(0.80, 0.80, 0.84)
+		if cam != null:
+			# Xi beam spec §10.1 (film 导弹来袭): a hair-thin line, <=2 px @1080, not drawn within 30 m of the lens.
+			var px_m := 2.0 * tan(deg_to_rad(cam.fov) * 0.5) / 1080.0 # metres per 1080p pixel at 1 m
+			var d0 := cam.global_position.distance_to(p0)
+			var d1 := cam.global_position.distance_to(p1)
+			# 2 px near -> ~1 px and fading out by 3 km ("从近到远线性衰减"), so far trails stop reading as screen-crossing lines.
+			w_tail = minf(w_tail, px_m * d0 * lerpf(1.0, 0.5, clampf(d0 / 3000.0, 0.0, 1.0)))
+			w_head = minf(w_head, px_m * d1 * lerpf(1.0, 0.5, clampf(d1 / 3000.0, 0.0, 1.0)))
+			a_tail *= smoothstep(30.0, 45.0, d0) * clampf(1.0 - d0 / 3000.0, 0.0, 1.0)
+			a_head *= smoothstep(30.0, 45.0, d1) * clampf(1.0 - d1 / 3000.0, 0.0, 1.0)
+		var c := Color("#C8C8D0")
 		var v0 := p0 - side * w_tail
 		var v1 := p0 + side * w_tail
 		var v2 := p1 + side * w_head

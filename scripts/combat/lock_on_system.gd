@@ -587,6 +587,9 @@ func _remove_group_member(fb: FlightBody, reason := "") -> void:
 ## 一架敌机从你的视野里飞出去再回来，那中间的时间不该被算成"你一直在跟它"。
 func _gc_members() -> void:
 	for k in _members.keys():
+		if not is_instance_valid(k): # freed key: casting it would error every frame
+			_members.erase(k)
+			continue
 		var fb := k as FlightBody
 		if fb == null or not is_instance_valid(fb) or not fb.alive \
 				or (not lock_group.has(fb) and not candidates.has(fb)):

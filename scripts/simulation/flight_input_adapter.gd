@@ -1,8 +1,5 @@
 extends RefCounted
 const Command = preload("res://scripts/simulation/control_command.gd")
-const GEAR_MIN := -1 # R
-const GEAR_MAX := 3
-const CTRL_TAP_SECONDS := 0.3
 ## Central action -> physical keycodes. Single customization point for Simulation keys.
 ## shortcut: not yet wired to the global InputSetup/settings UI; connect when Simulation leaves the testbed.
 var bindings := {
@@ -10,12 +7,14 @@ var bindings := {
 	"up": [KEY_E], "down": [KEY_Q], "roll_modifier": [KEY_SPACE],
 	"pitch_up": [KEY_UP], "pitch_down": [KEY_DOWN], "yaw_left": [KEY_LEFT], "yaw_right": [KEY_RIGHT],
 	"boost": [KEY_SHIFT], "brake": [KEY_X], "hold_ctrl": [KEY_CTRL],
-	"gear_up": [KEY_BRACKETRIGHT], "gear_down": [KEY_BRACKETLEFT],
-	"reload": [KEY_R], "toggle_fire_control": [KEY_C], "toggle_mouse_flight": [KEY_F4], "cycle_aim_mode": [KEY_F5],
+	"cruise_toggle": [KEY_Z],
+	"vulcan": [KEY_2], "saber": [KEY_3],
+	"missile": [KEY_F], "cycle_target": [KEY_TAB],
+	"reload": [KEY_R], "toggle_fire_control": [KEY_C], "toggle_mouse_flight": [KEY_F4], "cycle_aim_mode": [KEY_F5], "toggle_spread_debug": [KEY_F3], "toggle_cockpit_body": [KEY_F2],
 }
 var held := {}
 var mouse_delta := Vector2.ZERO
-var gear := 0 # H
+var cruise := false # Z toggles; D2: no other input leaves cruise
 var mouse_flight := true
 var mouse_sensitivity := 0.004
 var primary := false
@@ -27,8 +26,20 @@ var fps_aim := false
 var automatic_fire_control := true
 var aim_delta := Vector2.ZERO
 var aim_mode := 0 # AimController.Mode. shortcut: session-only (F5); persist in the settings page at S6
-var side_held := false # RMB + side button = forced independent aim (side buttons unused elsewhere)
-var _ctrl_time := 0.0
+var side_held := false # RMB + front side button (XBUTTON2) = forced independent aim
+var shield_held := false # back side button (XBUTTON1) held = shield up
+var saber_edge := false
+var wheel_steps := 0 # D7 rifle mode
+var cockpit_show_body := false # D9 F2: show the own hull in the cockpit view (default hidden)
+var spread_debug := false # D5 debug circle, F3 (default hidden)
+var cycle_target_edge := false
+var missile_salvo_edge := false # F tap: 4-missile salvo
+var missile_single_edge := false # Space + F tap: one missile
+var _missile_hold := 0.0 # Space + F held: stream after MISSILE_STREAM_DELAY
+const MISSILE_STREAM_DELAY := 0.25
+## Single motion events larger than this are OS cursor warps (seen: -480,-222 px on window start).
+## shortcut: size threshold; sturdier is dropping the first motion event after focus-in or capture. Switch if fast flicks get swallowed.
+const MAX_MOTION_EVENT_PX := 250.0
 
 func clear() -> void:
 	held.clear()
@@ -40,8 +51,14 @@ func clear() -> void:
 	head_look = false
 	fps_aim = false
 	side_held = false
+	shield_held = false
+	cycle_target_edge = false
+	missile_salvo_edge = false
+	missile_single_edge = false
+	saber_edge = false
+	wheel_steps = 0
+	_missile_hold = 0.0
 	aim_delta = Vector2.ZERO
-	_ctrl_time = 0.0
 
 func is_down(action: String) -> bool:
 	for key in bindings.get(action, []):
@@ -53,22 +70,22 @@ func _action_of(keycode: int) -> String:
 		if keycode in bindings[action]: return action
 	return ""
 
-func _shift_gear(step: int) -> void:
-	gear = clampi(gear + step, GEAR_MIN, GEAR_MAX)
-
 func feed(event: InputEvent) -> void:
 	if event is InputEventKey:
 		if event.echo: return
 		var action := _action_of(event.physical_keycode)
-		var was_ctrl := is_down("hold_ctrl")
 		held[event.physical_keycode] = event.pressed
-		if was_ctrl and not is_down("hold_ctrl"):
-			if _ctrl_time < CTRL_TAP_SECONDS: gear = 0 # tap = H; hold = emergency brake only
-			_ctrl_time = 0.0
 		if event.pressed:
 			match action:
-				"gear_up": _shift_gear(1)
-				"gear_down": _shift_gear(-1)
+				"cruise_toggle": cruise = not cruise
+				"saber": saber_edge = true
+				"toggle_spread_debug": spread_debug = not spread_debug
+				"toggle_cockpit_body": cockpit_show_body = not cockpit_show_body
+				"cycle_target": cycle_target_edge = true
+				"missile":
+					if is_down("roll_modifier"): missile_single_edge = true
+					else: missile_salvo_edge = true
+					_missile_hold = 0.0
 				"toggle_mouse_flight":
 					mouse_flight = not mouse_flight
 					mouse_delta = Vector2.ZERO
@@ -80,10 +97,6 @@ func feed(event: InputEvent) -> void:
 			MOUSE_BUTTON_MIDDLE:
 				head_look = event.pressed
 				mouse_delta = Vector2.ZERO
-			MOUSE_BUTTON_WHEEL_UP:
-				if event.pressed: _shift_gear(1)
-			MOUSE_BUTTON_WHEEL_DOWN:
-				if event.pressed: _shift_gear(-1)
 			MOUSE_BUTTON_LEFT:
 				primary_edge = primary_edge or (event.pressed and not primary)
 				primary_release = primary_release or (not event.pressed and primary)
@@ -92,12 +105,20 @@ func feed(event: InputEvent) -> void:
 				fps_aim = event.pressed
 				mouse_delta = Vector2.ZERO # no leftover flight motion across the ADS boundary
 				aim_delta = Vector2.ZERO
-			MOUSE_BUTTON_XBUTTON1, MOUSE_BUTTON_XBUTTON2:
+			MOUSE_BUTTON_XBUTTON2:
 				side_held = event.pressed
+			MOUSE_BUTTON_XBUTTON1:
+				shield_held = event.pressed
+			MOUSE_BUTTON_WHEEL_DOWN:
+				if event.pressed: wheel_steps += 1
+			MOUSE_BUTTON_WHEEL_UP:
+				if event.pressed: wheel_steps -= 1
+	elif event is InputEventMouseMotion and not fps_aim and event.screen_relative.length() > MAX_MOTION_EVENT_PX:
+		pass # cursor warp (window open / capture / focus), not a hand movement: would yank the hull ~110 deg
 	elif event is InputEventMouseMotion and mouse_flight and not head_look:
 		if fps_aim:
-			aim_delta += Vector2(-event.relative.x, -event.relative.y) * mouse_sensitivity
-		else: mouse_delta += event.relative
+			aim_delta += Vector2(-event.screen_relative.x, -event.screen_relative.y) * mouse_sensitivity
+		else: mouse_delta += event.screen_relative
 
 func axis(positive: String, negative: String) -> float:
 	return float(is_down(positive)) - float(is_down(negative))
@@ -113,10 +134,24 @@ func sample(tick_id: int, delta: float, _maximum_rate: float):
 	command.rotation = Vector3(axis("pitch_down", "pitch_up"), axis("yaw_left", "yaw_right"), axis("left", "right") if rolling else 0.0)
 	if mouse_flight and not head_look:
 		command.turn_request = Vector2(-mouse_delta.x, -mouse_delta.y) * mouse_sensitivity
-	if is_down("hold_ctrl"): _ctrl_time += delta
-	command.gear = gear
+	command.cruise = cruise
+	command.vulcan_held = is_down("vulcan")
+	command.saber_pressed = saber_edge
+	command.rifle_mode_step = wheel_steps
+	wheel_steps = 0
+	saber_edge = false
+	command.cycle_target = cycle_target_edge
+	command.missile_salvo = missile_salvo_edge
+	command.missile_single = missile_single_edge
+	if is_down("missile") and is_down("roll_modifier"): _missile_hold += delta
+	else: _missile_hold = 0.0
+	command.missile_stream = _missile_hold >= MISSILE_STREAM_DELAY
+	command.shield_held = shield_held
+	cycle_target_edge = false
+	missile_salvo_edge = false
+	missile_single_edge = false
 	command.boost = is_down("boost")
-	command.brake = is_down("brake") or (is_down("hold_ctrl") and _ctrl_time >= CTRL_TAP_SECONDS)
+	command.brake = is_down("brake") or is_down("hold_ctrl")
 	command.primary_pressed = primary_edge
 	command.primary_held = primary
 	command.primary_released = primary_release

@@ -14,6 +14,21 @@ var shots: Array[Dictionary] = []
 var last_rejection := ""
 var request_left := 0.0
 var reload_pending := false
+# D7: wheel-selected rifle modes sharing one energy magazine (ammo/capacity).
+enum Mode { BURST, AUTO, CHARGE }
+const MODE_NAMES := ["BURST", "AUTO", "CHARGE"]
+const BURST_ROUNDS := 3
+const BURST_GAP := 0.09 # s between rounds inside a burst
+const HEAT_PER_SHOT := 0.2 # AUTO: 5 back-to-back shots overheat
+const HEAT_COOL := 0.5 # /s while the trigger is not held in AUTO
+const CHARGE_TIME := 1.5 # s to full charge
+const CHARGE_EXTRA_COST := 2 # full charge costs 1 + 2 energy
+var mode := Mode.AUTO # AUTO = the pre-D7 behaviour (tap fires once, hold repeats)
+var heat := 0.0 # 0..1, AUTO only
+var overheated := false # forced reload running because heat hit 1
+var charge := 0.0 # 0..1, CHARGE only; frozen at authorize, reset on commit
+var burst_left := 0
+var _charge_release := false
 
 func request_reload() -> bool:
 	if ammo >= capacity or reload_left > 0.0: return false
@@ -27,20 +42,40 @@ func cancel_requests() -> void:
 func prepare(command, dt: float) -> void:
 	cooldown = maxf(0.0,cooldown-dt)
 	request_left = maxf(0.0,request_left-dt)
+	if command.rifle_mode_step != 0:
+		mode = posmod(mode + command.rifle_mode_step, 3) as Mode
+		charge = 0.0
+		burst_left = 0
+		_charge_release = false
 	if command.primary_pressed: request_left = 0.8
+	if mode != Mode.AUTO or not command.primary_held:
+		if not overheated: heat = maxf(0.0, heat - HEAT_COOL * dt)
 	if (command.reload_requested or reload_pending) and ammo < capacity and reload_left <= 0.0:
 		reload_left = reload_seconds
 		reload_pending = false
 		cancel_requests()
+		burst_left = 0
+		charge = 0.0
+		_charge_release = false
 	if reload_left > 0.0:
 		reload_left = maxf(0.0,reload_left-dt)
-		if reload_left == 0.0: ammo = capacity
+		if reload_left == 0.0:
+			ammo = capacity
+			heat = 0.0
+			overheated = false
 		state = State.RELOADING
 		raise_amount = move_toward(raise_amount,0.0,dt/0.3)
 		wants_fire = false
 		return
-	wants_fire = (command.primary_held or request_left > 0.0) and not command.head_look
-	var aiming: bool = command.fps_aim or wants_fire
+	match mode:
+		Mode.AUTO: wants_fire = command.primary_held or request_left > 0.0
+		Mode.BURST: wants_fire = burst_left > 0 or request_left > 0.0
+		Mode.CHARGE:
+			if command.primary_held and raise_amount >= 1.0: charge = minf(charge + dt / CHARGE_TIME, 1.0)
+			if command.primary_released: _charge_release = true
+			wants_fire = _charge_release
+	wants_fire = wants_fire and not command.head_look
+	var aiming: bool = command.fps_aim or wants_fire or (mode == Mode.CHARGE and command.primary_held)
 	if aiming: hold_left = 0.7
 	else: hold_left = maxf(0.0,hold_left-dt)
 	var up := aiming or hold_left > 0.0
@@ -57,10 +92,27 @@ func authorize(snapshot, tick: int) -> bool:
 	elif not snapshot.authorizes(tick): last_rejection = "muzzle invalid, unreachable, or stale"
 	return last_rejection.is_empty()
 
+## Energy this shot takes from the shared magazine (charge shots cost more, capped by what is left).
+func shot_cost() -> int:
+	return mini(1 + roundi(charge * CHARGE_EXTRA_COST), maxi(ammo, 1)) if mode == Mode.CHARGE else 1
+
 func committed(snapshot) -> void:
 	request_left = 0.0
-	ammo -= 1
+	ammo -= shot_cost()
 	cooldown = interval
+	match mode:
+		Mode.BURST:
+			burst_left = BURST_ROUNDS - 1 if burst_left == 0 else burst_left - 1
+			if burst_left > 0: cooldown = BURST_GAP
+		Mode.AUTO:
+			heat += HEAT_PER_SHOT
+			if heat >= 0.999:
+				heat = 1.0
+				overheated = true
+				reload_pending = true # forced reload
+		Mode.CHARGE:
+			charge = 0.0
+			_charge_release = false
 	state = State.FIRING
 	shots.append({"tick":snapshot.tick_id,"origin":snapshot.transform.origin,"forward":snapshot.forward,"source":snapshot.source})
 	if shots.size() > 128: shots.pop_front()

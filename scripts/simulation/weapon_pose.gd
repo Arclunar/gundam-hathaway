@@ -27,13 +27,22 @@ const HEAD_YAW_LIMIT := deg_to_rad(60.0)
 const HEAD_PITCH_LIMIT := deg_to_rad(40.0)
 var head := -1
 var head_look := Vector2.ZERO
-var _head_before := Quaternion.IDENTITY
-var _head_after := Quaternion.IDENTITY
-var _head_dirty := false
+## V2-05: head follow for third-person free look (yaw-left+, pitch-up+ radians), null = none.
+var look_override = null
+const LOOK_YAW_LIMIT := deg_to_rad(70.0)
+const LOOK_UP_LIMIT := deg_to_rad(50.0)
+const LOOK_DOWN_LIMIT := deg_to_rad(30.0)
 var torso := Vector2.ZERO # applied yaw-left / pitch-up radians
-var _chest_before := Quaternion.IDENTITY
-var _chest_after := Quaternion.IDENTITY
-var _chest_dirty := false
+# Procedural twists on bones without animation tracks persist; each is undone next frame if untouched.
+var _twists := {} # bone -> [before, after]
+var spine := -1
+var shoulder_r := -1
+## V2-08: while slashing the arm IK, torso aim and recoil yield to the slash clip.
+var slashing := false
+# MOT-004 recoil: one envelope x per-bone peaks (degrees), delays in seconds.
+var recoil_t := 1.0
+var recoil_peak := 0.0
+var recoil_env := 0.0 # also read by the first-person camera (not bone-mounted)
 
 func bind(body) -> void:
 	host = body
@@ -45,6 +54,8 @@ func bind(body) -> void:
 	gun = sk.find_bone("Weapon.R")
 	chest = sk.find_bone("Chest") # optional: no torso layer if missing
 	head = sk.find_bone("Head") # optional
+	spine = sk.find_bone("Spine")
+	shoulder_r = sk.find_bone("Shoulder.R")
 	if mini(mini(upper,lower),mini(hand,gun)) < 0: return
 	var geometry: Dictionary = Geometry.weapon_geometry(body)
 	if geometry.is_empty(): return
@@ -69,6 +80,36 @@ func _rotate(bone: int, delta: Quaternion) -> void:
 	sk.set_bone_pose_rotation(bone,(parent_basis.inverse()*wanted).orthonormalized().get_rotation_quaternion())
 	sk.force_update_all_bone_transforms()
 
+static func envelope(t: float) -> float:
+	if t < 0.0 or t > 0.45: return 0.0
+	if t < 0.04: return 1.0 - pow(1.0 - t / 0.04, 2.0)
+	var tau := t - 0.04
+	var omega := 16.0
+	var zeta := 0.65
+	var omega_d := omega * sqrt(1.0 - zeta * zeta)
+	return exp(-zeta * omega * tau) * (cos(omega_d * tau) + zeta * omega / omega_d * sin(omega_d * tau))
+
+func fire_recoil() -> void:
+	recoil_peak = minf(1.3, envelope(recoil_t) * recoil_peak + 1.0) if recoil_t < 0.45 else 1.0
+	recoil_t = 0.0
+
+func _env(delay := 0.0) -> float:
+	return envelope(recoil_t - delay) * recoil_peak
+
+func _twist(bone: int, delta: Quaternion) -> void:
+	if bone < 0: return
+	sk.force_update_all_bone_transforms()
+	var before := sk.get_bone_pose_rotation(bone)
+	if _twists.has(bone): before = _twists[bone][0] # stacked twists keep the original base
+	_rotate(bone, delta)
+	_twists[bone] = [before, sk.get_bone_pose_rotation(bone)]
+
+func _undo_twists() -> void:
+	for bone in _twists:
+		if sk.get_bone_pose_rotation(bone).is_equal_approx(_twists[bone][1]):
+			sk.set_bone_pose_rotation(bone, _twists[bone][0])
+	_twists.clear()
+
 func evaluate(command, raised: float, target: Vector3, dt: float):
 	var result = Snapshot.new()
 	result.tick_id = command.tick_id
@@ -76,37 +117,34 @@ func evaluate(command, raised: float, target: Vector3, dt: float):
 	host.model_anim.player.advance(dt)
 	host._weld_form_bones()
 	host._sync_shoulder_armor()
-	# Chest has no animation track (residual pose persists): undo last frame's twist before re-applying.
-	if _chest_dirty and chest >= 0 and sk.get_bone_pose_rotation(chest).is_equal_approx(_chest_after):
-		sk.set_bone_pose_rotation(chest,_chest_before)
-	_chest_dirty = false
-	if _head_dirty and head >= 0 and sk.get_bone_pose_rotation(head).is_equal_approx(_head_after):
-		sk.set_bone_pose_rotation(head,_head_before)
-	_head_dirty = false
+	_undo_twists()
+	recoil_t += dt
+	recoil_env = 0.0 if slashing else _env()
+	var bx: Vector3 = host.global_basis.x
+	var by: Vector3 = host.global_basis.y
 	if chest >= 0:
 		var local: Vector3 = host.global_basis.inverse()*(target-host.global_position)
 		var wanted := Vector2.ZERO
-		if local.length_squared() > 0.0001:
+		if local.length_squared() > 0.0001 and not slashing:
 			wanted = Vector2(clampf(atan2(-local.x,-local.z)*TORSO_YAW_SHARE,-TORSO_YAW_LIMIT,TORSO_YAW_LIMIT),clampf(asin(clampf(local.normalized().y,-1.0,1.0))*TORSO_PITCH_SHARE,-TORSO_PITCH_LIMIT,TORSO_PITCH_LIMIT))*raised
 		torso = torso.lerp(wanted,1.0-exp(-TORSO_RESPONSE*dt))
-		if torso.length() > 0.0005:
-			sk.force_update_all_bone_transforms()
-			_chest_before = sk.get_bone_pose_rotation(chest)
-			_rotate(chest,Quaternion(host.global_basis.y,torso.x)*Quaternion(host.global_basis.x,torso.y))
-			_chest_after = sk.get_bone_pose_rotation(chest)
-			_chest_dirty = true
+		# MOT-004: right shoulder back (yaw -1.5) and lean back (pitch +1.0), 0.02 s behind the hand.
+		var kick := Vector2(-1.5, 1.0) * deg_to_rad(1.0) * (0.0 if slashing else _env(0.02))
+		var total := torso + kick
+		if total.length() > 0.0005: _twist(chest,Quaternion(by,total.x)*Quaternion(bx,total.y))
+	if not slashing:
+		_twist(spine, Quaternion(bx, deg_to_rad(0.6) * _env(0.03)))
+		_twist(shoulder_r, Quaternion(bx, deg_to_rad(1.5) * _env()))
 	if head >= 0:
 		var to_target: Vector3 = host.global_basis.inverse()*(target-host.global_position)
 		var want_head := Vector2.ZERO
-		if command.fps_aim and to_target.length_squared() > 0.0001:
+		if look_override != null:
+			want_head = Vector2(clampf(look_override.x,-LOOK_YAW_LIMIT,LOOK_YAW_LIMIT),clampf(look_override.y,-LOOK_DOWN_LIMIT,LOOK_UP_LIMIT))
+		elif command.fps_aim and to_target.length_squared() > 0.0001:
 			want_head = Vector2(clampf(atan2(-to_target.x,-to_target.z)-torso.x,-HEAD_YAW_LIMIT,HEAD_YAW_LIMIT),clampf(asin(clampf(to_target.normalized().y,-1.0,1.0))-torso.y,-HEAD_PITCH_LIMIT,HEAD_PITCH_LIMIT))
 		head_look = head_look.lerp(want_head,1.0-exp(-HEAD_RESPONSE*dt))
-		if head_look.length() > 0.0005:
-			sk.force_update_all_bone_transforms()
-			_head_before = sk.get_bone_pose_rotation(head)
-			_rotate(head,Quaternion(host.global_basis.y,head_look.x)*Quaternion(host.global_basis.x,head_look.y))
-			_head_after = sk.get_bone_pose_rotation(head)
-			_head_dirty = true
+		if head_look.length() > 0.0005: _twist(head,Quaternion(by,head_look.x)*Quaternion(bx,head_look.y))
+	if slashing: return result # right-arm IK and gun grip yield to the slash clip
 	sk.force_update_all_bone_transforms()
 	var shoulder := _world(upper).origin
 	var elbow := _world(lower).origin
@@ -124,6 +162,13 @@ func evaluate(command, raised: float, target: Vector3, dt: float):
 	var low: Vector3 = (body_forward*0.25-host.global_basis.y*0.95).normalized()
 	var gun_direction := low.slerp(desired,raised).normalized()
 	var reach_direction: Vector3 = (gun_direction*0.85+host.global_basis.x*0.16-host.global_basis.y*0.18).normalized()
+	recoil = recoil_env
+	# MOT-004: upper arm back/up 2.5 deg before the IK solve (pulls the shoulder target back).
+	if recoil > 0.0001:
+		_rotate(upper, Quaternion(bx, deg_to_rad(2.5) * recoil))
+		shoulder = _world(upper).origin
+		elbow = _world(lower).origin
+		wrist = _world(hand).origin
 	var distance := clampf((l1+l2)*0.82-recoil*0.06,absf(l1-l2)+0.001,(l1+l2)*0.97)
 	var pole: Vector3 = host.global_basis.x
 	pole = (pole-reach_direction*pole.dot(reach_direction)).normalized()
@@ -138,6 +183,7 @@ func evaluate(command, raised: float, target: Vector3, dt: float):
 	sk.force_update_all_bone_transforms()
 	var barrel := (_world(gun).basis*axis_local).normalized()
 	_rotate(hand,Quaternion(barrel,gun_direction))
+	if recoil > 0.0001: _rotate(hand, Quaternion(bx, deg_to_rad(4.0) * recoil)) # muzzle climb
 	host._sync_gun_grip()
 	sk.force_update_all_bone_transforms()
 	result.transform = _world(gun)
@@ -148,5 +194,4 @@ func evaluate(command, raised: float, target: Vector3, dt: float):
 	result.raised = raised >= 0.999
 	result.aim_limit = not reachable
 	result.source = "visible rigid rifle mesh PCA endpoint / Weapon.R / final IK"
-	recoil = move_toward(recoil,0.0,dt*8.0)
 	return result

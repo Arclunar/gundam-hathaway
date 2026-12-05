@@ -7,6 +7,12 @@
 - 程序员（Claude Code 会话“程序员”）是唯一实现者：写代码、运行 Godot 与测试、交付证据。通过 Claude 跨会话消息与架构师通信。
 - 美术师（Claude Code 会话“美术师”）负责美术元素设计与制作（模型、贴图、材质、UI 视觉、特效），向架构师交付资产与规格；拥有 `assets/ui/simulation/`、`assets/vfx/xi_beam/`、`docs/references/cockpit/`；不运行 Godot，接入由程序员执行。
 - 动作设计（Claude Code 会话“动作设计”）负责机体动作（骨骼、关键帧、IK 方案），以 GLB 交付；拥有 `assets/animation/xi/`、`docs/references/motion/`；不运行 Godot，接入由程序员执行。
+- 2026-12-05 用户授权美术师直接写代码，与程序员并行：
+  - 美术师（视觉层）：`scripts/ui/{xi_console_v2,cockpit_3d,xi_touch_console,cockpit_panorama,cockpit_readouts,third_person_hud,notify_stack,xi_attitude_tapes,hud}.gd`、`scripts/simulation/weapon_hud.gd`、`scripts/world/{fx,missile_ribbon}.gd`、`assets/vfx/**/*.gdshader`，可新增 `tests/test_ui_*.gd`。
+  - 程序员（逻辑层）：其余 `scripts/**`、`tests/**`。视觉层只读逻辑层公开属性/getter；需要新数据时向程序员要。
+  - `.tscn` 共用，改前通知对方。运行 Godot 前创建 `work/godot.lock`（写明谁+时间），结束删除；存在则等待。均不提交 git。
+- 2026-12-05 用户要求各 agent 直接沟通以加速：数据接口、交接、godot.lock 排队、.tscn 通知、资产退回、截图请求等由相关 agent 用跨会话消息直接对接（收件人名：程序员/美术师/动作设计/架构师）；交付、范围或需求变化、分歧、跨归属改动须抄送架构师；设计取舍、需求解释、分工冲突由架构师拍板，等待期间不停工。
+- 2026-12-05 用户决定改为串行（节省 token，取代上条“直接沟通/并行”）：同一时间只有架构师任命的一个 agent 工作，完成一个阶段交付给架构师后暂停；未被任命的 agent 不发消息、不做工作。agent 之间不直接沟通，需求经架构师在切换时转达。文件归属不变。
 - 阶段顺序按 `docs/design/implementation_plan_2026-12-04.md` §5；原表中“执行者”一列全部由程序员承担。下方历史条目仅作背景。
 
 ## 历史施工安排（2026-12-04，已被上节取代）

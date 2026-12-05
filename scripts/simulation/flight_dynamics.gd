@@ -65,7 +65,6 @@ func _integrate(command, dt: float) -> void:
 		var axis := midpoint_rate.normalized()
 		middle_attitude = attitude * Basis(axis, angle * 0.5)
 		attitude = (attitude * Basis(axis, angle)).orthonormalized()
-	var index := clampi(command.gear + 1, 0, config.gear_acceleration.size() - 1)
 	var boost: float = config.boost_multiplier if command.boost else 1.0
 	if not command.heading_follows_body:
 		_heading_was_frozen = true
@@ -79,20 +78,19 @@ func _integrate(command, dt: float) -> void:
 			_restore_left = maxf(_restore_left - dt, 0.0)
 		else:
 			cruise_heading = middle_attitude
-	# Gear is a persistent forward target; keys are temporary offsets. Target is intent only:
-	# velocity still changes through the shared thrust budget and jerk limit, so turns keep world momentum.
-	var lateral := Vector3(command.translation.x, 0.0, command.translation.z).limit_length(1.0)
-	var target_local: Vector3 = Vector3(0.0, 0.0, -config.cruise_ratio[index]) * config.top_speed + lateral * (config.lateral_ratio * config.top_speed)
-	var target_world: Vector3 = cruise_heading * target_local + Vector3.UP * (clampf(command.vertical, -1.0, 1.0) * config.vertical_ratio * config.top_speed) # boost raises thrust only
-	var budget: float = config.gear_acceleration[index] * boost
-	if command.brake:
-		# Brake = target velocity zero with a larger budget; same budget/jerk path as thrust.
-		target_world = Vector3.ZERO
-		budget = maxf(budget, config.brake_acceleration)
-	var wanted: Vector3 = ((target_world - linear_velocity) / config.velocity_response).limit_length(budget)
-	# One budget for all axes (limit_length on the sum); jerk bounds how fast thrust changes.
+	# V2: keys push along their composite direction (W fwd, S back, A/D side in the thrust frame,
+	# D6: Q/E along the thrust frame's up axis); one shared budget; drag slows the body when nothing is pressed.
+	var local := Vector3(command.translation.x, clampf(command.vertical, -1.0, 1.0), command.translation.z)
+	var push: Vector3 = cruise_heading * local
+	var wanted: Vector3 = push.limit_length(1.0) * (config.thrust_acceleration * boost)
+	if command.brake and linear_velocity.length_squared() > 0.0001:
+		# Brake replaces thrust inside the same budget/jerk path; bounded so it never reverses.
+		# Drag already decelerates; brake only adds what keeps the total inside the brake budget.
+		var drag_now: float = linear_velocity.length() * config.linear_drag / maxf(command.speed_scale, 0.01)
+		var brake: float = maxf(maxf(config.thrust_acceleration * boost, config.brake_acceleration) - drag_now, 0.0)
+		wanted = -linear_velocity.normalized() * minf(brake, linear_velocity.length() / 0.25) # fades over the last 0.25 s
 	thrust_acceleration = thrust_acceleration.move_toward(wanted, config.jerk * dt)
 	acceleration_world = thrust_acceleration
-	acceleration_world -= linear_velocity * config.linear_drag
+	acceleration_world -= linear_velocity * (config.linear_drag / maxf(command.speed_scale, 0.01))
 	position += linear_velocity * dt + acceleration_world * (0.5 * dt * dt)
 	linear_velocity += acceleration_world * dt

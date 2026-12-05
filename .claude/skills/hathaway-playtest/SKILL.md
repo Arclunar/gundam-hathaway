@@ -9,7 +9,7 @@ Godot 4.7.1. Console exe (use this for tests, it prints to stdout):
 `C:\Mini_Program\Godot\4.7.1\Godot_v4.7.1-stable_win64_console.exe` (override: `GODOT_EXE`). Project: `D:\Life_Program\Hathaway`.
 
 ## Rules
-1. Only the 程序员 session runs Godot. One Godot process at a time (shared `.godot` cache). Others coordinate first.
+1. 程序员 and 美术师 may run Godot, one process at a time (shared `.godot` cache). Before running, create `work/godot.lock` containing your role + time; delete it when done. If it exists, wait.
 2. Prefer `--headless`. Windowed runs pop a game window on the user's screen: at most one windowed round per stage, announce it in the delivery, never rerun to "make it pass".
 3. Run only the tests related to the change. No full-suite runs unless the architect asks (stage S7).
 4. Report PASS/FAIL/NOT RUN with the real command and counts. A failure is reported, not retried away.

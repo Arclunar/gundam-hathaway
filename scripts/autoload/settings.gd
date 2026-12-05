@@ -118,6 +118,10 @@ var funnel_volume := 1.0
 var alarm_volume := 1.0
 ## Console mute key (CON-ALM): mutes the whole ALARM bus (lock/missile/critical/cockpit warning voice).
 var alarm_muted := false
+## V2-01 auto gate (not persisted; Simulation testbed enables it): quiet unless a real threat is near.
+## Effective mute = manual mute (alarm_muted, highest priority) OR (gate on AND no threat).
+var alarm_auto_gate := false
+var alarm_threat := false
 var engine_volume := 1.0
 
 # ============================================================ 镜头（第十四轮 A4）
@@ -629,6 +633,14 @@ func apply_audio() -> void:
 	_apply_alarm_mute()
 
 
+func alarm_effectively_muted() -> bool:
+	return alarm_muted or (alarm_auto_gate and not alarm_threat)
+
+func set_alarm_threat(active: bool) -> void:
+	if active == alarm_threat: return
+	alarm_threat = active
+	_apply_alarm_mute()
+
 func set_alarm_muted(muted: bool) -> void:
 	alarm_muted = muted
 	_apply_alarm_mute()
@@ -637,7 +649,7 @@ func set_alarm_muted(muted: bool) -> void:
 func _apply_alarm_mute() -> void:
 	_ensure_buses()
 	var idx := AudioServer.get_bus_index(BUS_ALARM)
-	if idx >= 0: AudioServer.set_bus_mute(idx, alarm_muted)
+	if idx >= 0: AudioServer.set_bus_mute(idx, alarm_effectively_muted())
 
 
 ## 应用窗口尺寸 / 全屏。

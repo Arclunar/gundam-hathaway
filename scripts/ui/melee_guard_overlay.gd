@@ -8,12 +8,13 @@ func _draw():
 	if not is_instance_valid(body) or not body.alive:return
 	var guard=body.melee_guard
 	var font=get_theme_default_font()
-	if guard.impact_left>0:
-		draw_string(font,Vector2(size.x*0.5-95,size.y*0.70),"光束军刀受限  %.1fs"%guard.impact_left,HORIZONTAL_ALIGNMENT_LEFT,-1,18,Color(1,0.65,0.35))
-	if guard.slow_left>0:
-		draw_string(font,Vector2(size.x*0.5-95,size.y*0.74),"减速90%%  %.1fs"%guard.slow_left,HORIZONTAL_ALIGNMENT_LEFT,-1,16,Color(1,0.74,0.42))
+	var cards:bool=body.has_method("initialize_simulation") # V2-09: these two move to top-right cards
+	if guard.impact_left>0 and not cards:
+		draw_string(font,Vector2(size.x*0.5-95,size.y*0.585),"光束军刀受限  %.1fs"%guard.impact_left,HORIZONTAL_ALIGNMENT_LEFT,-1,15,Color(1,0.65,0.35))
+	if guard.slow_left>0 and not cards:
+		draw_string(font,Vector2(size.x*0.5-95,size.y*0.605),"减速90%%  %.1fs"%guard.slow_left,HORIZONTAL_ALIGNMENT_LEFT,-1,14,Color(1,0.74,0.42))
 	if guard.elapsed>=guard.BAR_TIME:return
-	var rect=Rect2(Vector2(size.x*0.5-170,size.y*0.64),Vector2(340,14))
+	var rect=Rect2(Vector2(size.x*0.5-140,size.y*0.56),Vector2(280,10)) # above the cockpit centre screen (SPD/ALT)
 	draw_style_box(panel(),rect.grow(7))
 	draw_rect(rect,Color(0.12,0.18,0.23,0.95))
 	var width:float=guard.WINDOW/guard.BAR_TIME*rect.size.x
@@ -24,7 +25,7 @@ func _draw():
 	var x:float=rect.position.x+guard.elapsed/guard.BAR_TIME*rect.size.x
 	draw_line(Vector2(x,rect.position.y-5),Vector2(x,rect.end.y+5),Color.WHITE,3,true)
 	var label:String=guard.result if guard.result!="" else ("近战键：格挡（踏板上不能举盾）" if body.has_pedal() else "近战键：格挡 / 举盾键：防御")
-	draw_string(font,rect.position+Vector2(0,-14),label,HORIZONTAL_ALIGNMENT_LEFT,-1,18,Color(0.92,0.97,1))
+	draw_string(font,rect.position+Vector2(0,-8),label,HORIZONTAL_ALIGNMENT_LEFT,-1,15,Color(0.92,0.97,1))
 func panel()->StyleBoxFlat:
 	var style=StyleBoxFlat.new()
 	style.bg_color=Color(0.01,0.025,0.04,0.82)

@@ -4,15 +4,13 @@ var cabin
 var hud
 var window: Window
 var display: TextureRect
-var status: Label
-var page_buttons: Array[Button] = []
+var page_buttons: Array[Button] = []  # kept for tools/cockpit_lab.gd
 var active := false
 var _focused := false
 var _saved_controls := false
 var _focus_player
 var brightness := 1.0
 var _main_geometry: Dictionary = {}
-var _actions: Array[Button] = []
 var _layout := ""
 var _layout_timer := 0.0
 var _saved_mouse_mode := Input.MOUSE_MODE_VISIBLE
@@ -89,21 +87,19 @@ func _build() -> void:
 		if event is InputEventMouseButton: print("TOUCH_NATIVE ",event.as_text()," position=",event.position))
 	# Separate canvas from the parent gameplay HUD's CanvasLayer. Native Window
 	# controls must be registered in their own canvas for GUI hit testing.
+	# V2-15: console v2 art (ART-003 version A) in a fixed 1920x1080 design space, scaled to the screen.
+	# The view node itself is scaled (not content_scale), so button global rects stay in window pixels
+	# for native touch hit testing and tools/cockpit_lab.gd GUI probes.
 	var content := CanvasLayer.new()
 	window.add_child(content)
 	var bg := ColorRect.new()
 	bg.color = Color("080a1b")
 	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	content.add_child(bg)
-	var margin := MarginContainer.new()
-	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	for side in ["left","right","top","bottom"]: margin.add_theme_constant_override("margin_"+side,32)
-	content.add_child(margin)
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation",32)
-	margin.add_child(row)
+	view = preload("res://scripts/ui/xi_console_v2.gd").new()
+	view.set_base_font(hud.get("_font"))
+	content.add_child(view)
 	display = TextureRect.new()
-	display.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	display.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	display.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	display.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -113,89 +109,97 @@ func _build() -> void:
 	tex.region = Rect2(region.position*cabin.ATLAS_PIXEL_SCALE, region.size*cabin.ATLAS_PIXEL_SCALE)
 	tex.filter_clip = true
 	display.texture = tex
-	row.add_child(display)
-	var scroll := ScrollContainer.new()
-	scroll.custom_minimum_size.x = 480
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	row.add_child(scroll)
-	var menu := VBoxContainer.new()
-	menu.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	menu.add_theme_constant_override("separation",14)
-	scroll.add_child(menu)
-	var title := Label.new()
-	title.text = "XI  /  CENTRAL DISPLAY"
-	title.add_theme_font_size_override("font_size",21)
-	menu.add_child(title)
+	view.add_child(display)
+	view.move_child(display, 0)
+	# Bottom row (spec §4, keys 1-12)
 	for mode in 3:
-		var b := _button(menu,["RADAR","SUIT STATE","TERRAIN"][mode],func(): Settings.set_dash_screen_mode(mode))
-		page_buttons.append(b)
-	_button(menu,"RELOAD",func(): _command("reload"))
-	_button(menu,"NEXT WEAPON",func(): _command("switch_weapon"))
-	alarm_button = _alarm_key(menu)
-	_button(menu,"CENTER VIEW",func(): hud.camera.set_head_look_active(false); hud.camera.head_look = Vector2.ZERO)
-	_button(menu,"BRIGHTNESS",func(): brightness = 0.65 if brightness > 0.9 else 1.0; display.modulate = Color(brightness,brightness,brightness))
-	_button(menu,"TEXT SIZE",func(): status.add_theme_font_size_override("font_size",32 if status.get_theme_font_size("font_size") < 28 else 24))
-	status = Label.new()
-	status.add_theme_font_size_override("font_size",24)
-	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	status.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	menu.add_child(status)
-	_button(menu,"CLOSE / SINGLE SCREEN",func(): set_enabled(false))
+		var k: Dictionary = view.add_key(mode, ["RADAR","SUIT","TERRAIN"][mode], "PAGE", func(): Settings.set_dash_screen_mode(mode))
+		page_buttons.append(k.b)
+	k_bright = view.add_key(3, "BRIGHT", "100%", func():
+		brightness = 0.65 if brightness > 0.9 else 1.0
+		view.modulate = Color(brightness,brightness,brightness))
+	k_text = view.add_key(4, "TEXT", "S", func(): view.text_scale = 1.25 if view.text_scale < 1.1 else 1.0)
+	view.add_key(5, "VIEW", "CENTER", func(): hud.camera.set_head_look_active(false); hud.camera.head_look = Vector2.ZERO)
+	k_reload = view.add_key(6, "RELOAD", "RFL", func(): _key_command(k_reload, "reload"))
+	k_weapon = view.add_key(7, "WEAPON", "", func(): _key_command(k_weapon, "switch_weapon"))
+	k_target = view.add_key(8, "TARGET", "CYCLE", func(): _key_command(k_target, "cycle_target"))
+	k_flare = view.add_key(9, "FLARE", "", func(): _key_command(k_flare, "flare"))
+	k_form = view.add_key(10, "FORM", "", func(): _key_command(k_form, "toggle_form"))
+	k_repair = view.add_key(11, "REPAIR", "N/A", func(): pass)
+	k_repair.disabled = true
+	_actions = [k_reload.b, k_weapon.b]
+	# Right column: R4 ALARM (spec §4 R4), R6 EXIT (two-tap confirm)
+	view.alarm = view.add_side_key(3, "ALARM", func():
+		preload("res://scripts/simulation/console_command.gd").execute(hud, "toggle_alarm_voice"))
+	view.exit_key = view.add_side_key(5, "EXIT", func():
+		if Time.get_ticks_msec() - int(view.exit_key.armed_ms) < 3000: set_enabled(false)
+		else: view.exit_key.armed_ms = Time.get_ticks_msec())
+	view.add_rows(func(r):
+		var result := _command_param("select_track", int(r.track.id))
+		if not result.ok: view.show_notice("TARGET: REFUSED — %s" % String(result.get("reason","")).to_upper()))
 
-func _button(parent: Control, title: String, callback: Callable) -> Button:
-	var b := Button.new()
-	b.text = title
-	b.custom_minimum_size.y = 96
-	b.focus_mode = Control.FOCUS_NONE
-	b.add_theme_font_size_override("font_size",28)
-	for state in ["normal","hover","pressed","disabled"]:
-		var style := StyleBoxFlat.new()
-		style.bg_color = Color("403b68") if state == "pressed" else Color("181a34")
-		style.border_color = Color("c3b6ec") if state == "pressed" else Color("69618c")
-		style.set_border_width_all(2)
-		b.add_theme_stylebox_override(state,style)
-	b.pressed.connect(func():
-		var last: int = b.get_meta("last_activation",-1000)
-		if Time.get_ticks_msec()-last < 180: return
-		b.set_meta("last_activation",Time.get_ticks_msec())
-		callback.call())
-	parent.add_child(b)
-	if title in ["RELOAD","NEXT WEAPON"]: _actions.append(b)
-	return b
+var view
+var _actions: Array[Button] = []  # [RELOAD, WEAPON]; tools/cockpit_lab.gd presses _actions[1]
+var k_bright: Dictionary
+var k_text: Dictionary
+var k_reload: Dictionary
+var k_weapon: Dictionary
+var k_target: Dictionary
+var k_flare: Dictionary
+var k_form: Dictionary
+var k_repair: Dictionary
+var _track_timer := 0.0
 
-var alarm_button: TextureButton
-const MUTE_KEYS := "res://assets/ui/simulation/console/keys/mute_key_%s.png"
+## Fit the 1920x1080 design space into the window, keep aspect, centred.
+func _fit_view() -> void:
+	var ws := Vector2(window.size)
+	var k := minf(ws.x / 1920.0, ws.y / 1080.0)
+	view.scale = Vector2(k, k)
+	view.position = (ws - Vector2(1920, 1080) * k) * 0.5
 
-## spec R4: SOUND / MUTED (amber) / pressed / disabled key; any phase may press it.
-func _alarm_key(parent: Control) -> TextureButton:
-	var b := TextureButton.new()
-	b.focus_mode = Control.FOCUS_NONE
-	b.ignore_texture_size = true
-	b.stretch_mode = TextureButton.STRETCH_KEEP_ASPECT_CENTERED
-	b.custom_minimum_size = Vector2(140, 104)
-	b.texture_pressed = load(MUTE_KEYS % "pressed")
-	b.texture_disabled = load(MUTE_KEYS % "disabled")
-	b.tooltip_text = "ALARM"
-	b.pressed.connect(func():
-		var last: int = b.get_meta("last_activation",-1000)
-		if Time.get_ticks_msec()-last < 180: return
-		b.set_meta("last_activation",Time.get_ticks_msec())
-		preload("res://scripts/simulation/console_command.gd").execute(hud, "toggle_alarm_voice")
-		_sync_alarm_key())
-	parent.add_child(b)
-	alarm_button = b
-	_sync_alarm_key()
-	return b
+func _key_command(k: Dictionary, action: String) -> void:
+	var result := _command(action)
+	if not result.ok: view.reject(k, String(result.get("reason", "")))
 
-func _sync_alarm_key() -> void:
-	if is_instance_valid(alarm_button): alarm_button.texture_normal = load(MUTE_KEYS % ("muted" if Settings.alarm_muted else "sound"))
+## V2-07/§4b: identified-contact rows from the Track Store, nearest first (max 6).
+func _refresh_tracks() -> void:
+	if not is_instance_valid(hud.player) or hud.player.get("targeting") == null: return
+	var tracks: Array = hud.player.targeting.list()
+	var target = hud.lock.target if is_instance_valid(hud.lock) else null
+	var target_id := -1
+	for t in hud.player.targeting.tracks.values():
+		var u = t.unit.get_ref() if t.has("unit") else null
+		if u != null and u == target: target_id = t.id
+	var locked: bool = is_instance_valid(hud.lock) and hud.lock.is_locked()
+	view.blips = []
+	for t in tracks:
+		if t.has("bearing"):
+			view.blips.append({"bearing": t.bearing, "dist": t.distance,
+				"state": ("locked" if locked else "selected") if t.id == target_id else "normal"})
+	for i in view.rows.size():
+		var r: Dictionary = view.rows[i]
+		if i >= tracks.size():
+			r.track = {}
+			r.b.visible = false
+			continue
+		var t: Dictionary = tracks[i]
+		var st := "normal"
+		if t.id == target_id: st = "locked" if locked else "selected"
+		r.track = {"id": t.id, "type": "MS" if t.identified else "UNKNOWN", "name": t.get("name", t.kind) if t.identified else "T%02d" % t.id,
+			"dist": "%.1f" % (t.distance / 1000.0) if t.distance >= 1000.0 else "%d" % roundi(t.distance),
+			"unit": "km" if t.distance >= 1000.0 else "m", "state": st}
+		if t.has("bearing"): r.track["bearing"] = t.bearing
+		r.b.visible = view.page == 0
+
+func _command_param(action: String, param) -> Dictionary:
+	var result: Dictionary = preload("res://scripts/simulation/console_command.gd").execute(hud, action, param)
+	return result
 
 func _command(action: String) -> Dictionary:
 	if not is_instance_valid(hud.player) or Game.phase != Game.Phase.FIGHT or get_tree().paused:
 		return {"ok": false, "action": action, "reason": "not in flight"}
 	# Unified entry; never inject global mouse/fire input or write state here.
 	var result: Dictionary = preload("res://scripts/simulation/console_command.gd").execute(hud, action)
-	if is_instance_valid(status): status.text = "%s: %s" % [action.to_upper(), "OK" if result.ok else "REJECTED (%s)" % result.get("reason", "")]
 	return result
 
 func _on_touch_focus_in() -> void:
@@ -232,6 +236,10 @@ func _screen_layout() -> String:
 
 func _process(delta: float) -> void:
 	if not active or not is_instance_valid(window): return
+	_track_timer -= delta
+	if _track_timer <= 0.0:
+		_track_timer = 0.5
+		_refresh_tracks()
 	_layout_timer -= delta
 	if _layout_timer <= 0:
 		_layout_timer = 1.0
@@ -245,15 +253,46 @@ func _process(delta: float) -> void:
 	if _focused and hud.player != _focus_player:
 		_release_focus()
 		_take_focus()
+	_fit_view()
 	var p = hud.player
-	status.text = "AP %d / %d\nI-F %d\nRFL %d / %d\nMSL %d\nLOCAL DAMAGE: N/A\nPOWER / SENSORS: N/A\n\n%s" % [p.hp,p.max_hp,p.ifield_hp,p.rifle_mag,p.profile.rifle_magazine,p.funnel_count,"PAUSED" if get_tree().paused else "LIVE"]
-	if is_instance_valid(hud.lock) and is_instance_valid(hud.lock.target): status.text += "\nTARGET %.1f km" % (p.global_position.distance_to(hud.lock.target.global_position)/1000.0)
-	for b in _actions:
-		b.disabled = Game.phase != Game.Phase.FIGHT or get_tree().paused or (b.text == "RELOAD" and p.rifle_mag == p.profile.rifle_magazine)
-		if b.text == "NEXT WEAPON" and p.has_method("initialize_simulation"):
-			b.disabled = true
-			b.tooltip_text = "Simulation V0.2: rifle only"
-	for i in page_buttons.size(): page_buttons[i].modulate = Color("d5c8ff") if Settings.effective_dash_screen() == i else Color("77758f")
+	var live := not get_tree().paused
+	var in_fight: bool = Game.phase == Game.Phase.FIGHT and live
+	# Simulation keeps the rifle magazine in player.combat (weapon_controller); Classic in rifle_mag.
+	var combat = p.get("combat")
+	var mag: int = combat.ammo if combat != null else p.rifle_mag
+	var cap: int = combat.capacity if combat != null else p.profile.rifle_magazine
+	var full: bool = mag >= cap
+	k_reload.disabled = not in_fight or full
+	k_weapon.disabled = not in_fight or p.has_method("initialize_simulation")  # Simulation V0.2: rifle only
+	k_target.disabled = not in_fight or not is_instance_valid(hud.lock)
+	k_flare.disabled = not in_fight
+	k_form.disabled = not in_fight
+	k_bright.active = brightness < 1.0
+	k_bright.sub = "%d%%" % roundi(brightness * 100.0)
+	k_text.active = view.text_scale > 1.0
+	k_text.sub = "L" if view.text_scale > 1.0 else "S"
+	view.page = Settings.effective_dash_screen()
+	for i in 3: view.keys[i].active = view.page == i
+	# Live page: full centre area for SUIT/TERRAIN; on RADAR the left part, contact list on the right.
+	var area: Rect2 = view.CENTER_AREA
+	display.visible = view.page != 0   # RADAR is drawn natively by the view (mockup A)
+	display.position = area.position
+	display.size = area.size
+	var locked: bool = is_instance_valid(hud.lock) and hud.lock.is_locked()
+	view.lamps_left = [["AP", str(roundi(p.hp)), "normal"], ["I-F", str(roundi(p.ifield_hp)), "normal"],
+		["RFL", "%d/%d" % [mag, cap], "normal"], ["MSL", str(p.funnel_count), "normal"],
+		["LOCK", "ON" if locked else "--", "active" if locked else "normal"], ["PAUSED" if not live else "LIVE", "", "normal"]]
+	# no model behind PWR/SNS/DMG: never faked. Slot 4 = ALARM key, slot 6 = EXIT key (drawn separately).
+	view.lamps_right = [["PWR", "N/A", "disabled"], ["SNS", "N/A", "disabled"], ["DMG", "N/A", "disabled"], [], ["", "", "disabled"]]
+	var fm = p.get("fm")
+	view.thrust01 = fm.throttle if fm != null else 0.0
+	view.roll_deg = hud.attitude_readout(p.global_transform.basis)["horizon_roll_deg"]
+	var vel = p.get("velocity")
+	var spd: float = fm.speed if fm != null else (vel.length() if vel is Vector3 else 0.0)
+	view.alarm_muted = Settings.alarm_muted
+	var flares = p.get("flare_count")
+	k_flare.sub = str(flares) if flares != null else ""
+	view.spd_alt = "SPD %04d   ALT %05d" % [roundi(spd * 3.6), roundi(p.global_position.y)]
 
 func _exit_tree() -> void:
 	_release_focus()

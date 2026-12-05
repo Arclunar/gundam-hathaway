@@ -6,6 +6,8 @@ var body: MeshInstance3D
 var horizon: MeshInstance3D
 var composite: TextureRect
 var family := -1
+## V2-11: Xi world latitude rails fade to 0.06 so the body-fixed pitch ladder reads first.
+var xi_rails := false
 var no_graduations := false
 var _vertices := PackedVector3Array()
 var _colors := PackedColorArray()
@@ -38,7 +40,9 @@ func sync(hud: Control, enabled: bool, cabin_roll := 0.0, body_fixed := false) -
 	var next_family: int = preload("res://scripts/ui/cockpit_3d.gd").cockpit_family(hud.player.profile.id)
 	var next_no_graduations: bool = hud.player.profile.id in [SuitProfile.Id.NU_GUNDAM,SuitProfile.Id.SAZABI]
 	horizon.visible = next_family != 2 and not next_no_graduations
-	if family!=next_family or no_graduations!=next_no_graduations:
+	var next_xi: bool = hud.player.profile.id in [SuitProfile.Id.XI, SuitProfile.Id.XI_FINAL]
+	if family!=next_family or no_graduations!=next_no_graduations or xi_rails!=next_xi:
+		xi_rails=next_xi
 		family=next_family
 		no_graduations=next_no_graduations
 		_build_body()
@@ -269,11 +273,11 @@ func _build_world_rails() -> void:
 		return
 	# Attitude rails stay level in world space while the spherical display follows the suit.
 	for el: float in [-60,-30,0,30,60]:
-		_latitude(el,0.13 if el==0 else 0.065,Color(0.74,0.77,0.84,0.48 if el==0 else 0.11))
+		_latitude(el,0.13 if el==0 else 0.065,Color(0.74,0.77,0.84,0.06 if xi_rails else (0.48 if el==0 else 0.11)))
 		for n in 72:
 			var a := n*5.0
-			_line(PackedVector3Array([sphere_dir(a,el),sphere_dir(a,el+(1.0 if n%6==0 else 0.4))]),0.09,Color(0.74,0.77,0.84,0.26))
-	for n in 8: _meridian(n*45,0.06,Color(0.7,0.74,0.84,0.075))
+			_line(PackedVector3Array([sphere_dir(a,el),sphere_dir(a,el+(1.0 if n%6==0 else 0.4))]),0.09,Color(0.74,0.77,0.84,0.06 if xi_rails else 0.26))
+	for n in 8: _meridian(n*45,0.06,Color(0.7,0.74,0.84,0.06 if xi_rails else 0.075))
 	horizon.mesh=_finish_mesh()
 
 func _build_gp03_body() -> void:

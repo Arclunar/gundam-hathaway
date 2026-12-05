@@ -49,7 +49,29 @@ static func style(p: SuitProfile) -> Dictionary:
 			windup = 0.26
 		SuitProfile.Id.GP03D:
 			torso = 0.0
-	return {"duration":duration,"windup":windup,"impact":windup + 0.18,"follow":windup + 0.34,"amplitude":amplitude,"variant":int(p.id),"torso":torso}
+	return {"duration":duration,"windup":windup,"impact":windup + 0.18,"follow":windup + 0.34,"amplitude":amplitude,"variant":int(p.id),"torso":torso,"stage":1}
+
+## mot007 §A.2: Xi combo stages 2 (backhand rising cut) and 3 (thrust finisher). Stage 1 is style() unchanged.
+## Knots are [0, windup, impact, follow, hold_end, duration]; hold_end is the switch point to the next stage.
+static func stage_style(p: SuitProfile, stage: int) -> Dictionary:
+	var s := style(p)
+	match stage:
+		2: s.merge({"windup":0.08,"impact":0.24,"follow":0.38,"hold_end":0.45,"duration":0.95,"stage":2}, true)
+		3: s.merge({"windup":0.16,"impact":0.30,"follow":0.46,"hold_end":0.62,"duration":1.20,"stage":3}, true)
+	return s
+
+## Wrist reach direction x arm-length factor for stages 2/3 (body space: +X right, +Y up, -Z forward).
+const STAGE_WRIST := {
+	2: [[Vector3(0.43,-0.48,-0.59),0.88],[Vector3(0.55,-0.55,-0.30),0.84],[Vector3(0.10,0.05,-0.99),0.95],[Vector3(-0.60,0.55,-0.55),0.88],[Vector3(-0.60,0.55,-0.55),0.88],null],
+	3: [[Vector3(-0.60,0.55,-0.55),0.88],[Vector3(-0.20,-0.10,0.30),0.55],[Vector3(0.0,-0.05,-1.0),0.97],[Vector3(0.0,-0.05,-1.0),0.97],[Vector3(0.35,-0.70,-0.40),0.85],null],
+}
+const STAGE_BLADE := {
+	2: [Vector3(0.84,-0.50,-0.25),Vector3(0.80,-0.55,0.10),Vector3(-0.10,0.08,-1),Vector3(-0.80,0.55,-0.20),Vector3(-0.80,0.55,-0.20),Vector3.FORWARD],
+	3: [Vector3(-0.80,0.55,-0.20),Vector3(0,0,-1),Vector3(0,-0.03,-1),Vector3(0,-0.03,-1),Vector3(0.60,-0.75,-0.20),Vector3.FORWARD],
+}
+const STAGE_TWIST := {2: [1.04,1.20,-0.30,-1.10,-1.00,0.0], 3: [-1.00,-0.60,0.20,0.20,0.60,0.0]}
+const STAGE_GUARD := {2: [0.48,0.70,0.90,0.70,0.55,0.0], 3: [0.55,1.0,1.0,0.90,0.50,0.0]}
+const STAGE3_LUNGE := [0.0,-0.3,1.0,1.0,0.3,0.0] # x 8 deg Hips forward pitch (Spine +40%)
 
 static func install(anim: ModelAnimator, body) -> bool:
 	var sk: Skeleton3D = body._model_skel
@@ -70,26 +92,45 @@ static func install(anim: ModelAnimator, body) -> bool:
 				if source.track_get_type(track) == Animation.TYPE_ROTATION_3D and path.get_subname_count() == 1:
 					neutral[str(path.get_subname(0))] = source.rotation_track_interpolate(track,0.0)
 		var root: Transform3D = body.global_transform.affine_inverse() * sk.global_transform
-		_clips[key] = build(sk,root,p,base,neutral)
+		var clips := {"slash": build(sk,root,p,base,neutral)}
+		if p.id in [SuitProfile.Id.XI,SuitProfile.Id.XI_FINAL]:
+			# mot007 §A: combo stages 2/3; §A.6: the same set again on the cruise neutral so wings stay deployed.
+			clips["slash_2"] = build(sk,root,p,base,neutral,2)
+			clips["slash_3"] = build(sk,root,p,base,neutral,3)
+			if not anim.idle_cruise_action.is_empty() and anim.has(anim.idle_cruise_action):
+				var cruise := anim.rotations_at(anim.idle_cruise_action,0.0)
+				for stage in [1,2,3]:
+					var c := build(sk,root,p,base,cruise,stage)
+					c.resource_name += "_cruise"
+					clips[c.resource_name] = c
+		_clips[key] = clips
 	var library := anim.player.get_animation_library(ModelAnimator.DEFAULT_LIBRARY)
-	if library.has_animation("slash"): library.remove_animation("slash")
-	library.add_animation("slash",_clips[key])
-	anim.actions["slash"] = true
+	for name in _clips[key]:
+		if library.has_animation(name): library.remove_animation(name)
+		library.add_animation(name,_clips[key][name])
+		anim.actions[name] = true
 	return true
+
+## mot007 §A.6: the clip for a combo stage, cruise variant when in cruise form and built.
+static func clip_name(anim: ModelAnimator, stage: int, cruise: bool) -> String:
+	var name := "slash" if stage == 1 else "slash_%d" % stage
+	return name + "_cruise" if cruise and anim != null and anim.has(name + "_cruise") else name
 
 static func _smooth(t: float) -> float:
 	t = clampf(t,0,1)
 	return t * t * t * (t * (t * 6 - 15) + 10)
 
 static func _phase(time: float, s: Dictionary) -> Dictionary:
-	var knots: Array[float] = [0.0,s["windup"],s["impact"],s["follow"],s["follow"] + 0.07,s["duration"]]
+	var knots: Array[float] = [0.0,s["windup"],s["impact"],s["follow"],s.get("hold_end",s["follow"] + 0.07),s["duration"]]
 	var i := 0
 	while i < knots.size() - 2 and time > knots[i + 1]: i += 1
 	return {"a":i,"b":i + 1,"blend":_smooth((time - knots[i]) / maxf(knots[i + 1] - knots[i],0.001))}
 
 static func blade_direction(time: float, s: Dictionary) -> Vector3:
 	var keys := [Vector3.FORWARD,Vector3(-0.75,0.55,0.35).normalized(),Vector3(0.18,-0.12,-1).normalized(),Vector3(0.8,-0.48,-0.18).normalized(),Vector3(0.8,-0.48,-0.18).normalized(),Vector3.FORWARD]
-	if s.get("variant",-1) in [int(SuitProfile.Id.XI),int(SuitProfile.Id.XI_FINAL)]:
+	if STAGE_BLADE.has(s.get("stage",1)):
+		keys = STAGE_BLADE[s["stage"]].map(func(v): return v.normalized())
+	elif s.get("variant",-1) in [int(SuitProfile.Id.XI),int(SuitProfile.Id.XI_FINAL)]:
 		keys = [Vector3.FORWARD,Vector3(-0.88,0.48,0.22).normalized(),Vector3(0.12,-0.10,-1).normalized(),Vector3(0.84,-0.50,-0.25).normalized(),Vector3(0.84,-0.50,-0.25).normalized(),Vector3.FORWARD]
 	elif s.get("variant",-1) == int(SuitProfile.Id.PENELOPE):
 		keys = [Vector3.FORWARD,Vector3(-0.85,0.40,0.18).normalized(),Vector3(-0.25,-0.12,-1).normalized(),Vector3(0.55,-0.55,-0.55).normalized(),Vector3(0.55,-0.55,-0.55).normalized(),Vector3.FORWARD]
@@ -126,10 +167,10 @@ static func _set_world_rotation(sk: Skeleton3D, i: int, wanted: Quaternion, rota
 	var parent_basis := (root if parent < 0 else poses[parent]).basis.orthonormalized()
 	rotations[i] = (parent_basis.get_rotation_quaternion().inverse() * wanted).normalized()
 
-static func build(sk: Skeleton3D, root: Transform3D, p: SuitProfile, base: String, neutral: Dictionary) -> Animation:
-	var s := style(p)
+static func build(sk: Skeleton3D, root: Transform3D, p: SuitProfile, base: String, neutral: Dictionary, stage := 1) -> Animation:
+	var s := stage_style(p, stage)
 	var a := Animation.new()
-	a.resource_name = "slash"
+	a.resource_name = "slash" if stage == 1 else "slash_%d" % stage
 	a.length = s["duration"]
 	a.loop_mode = Animation.LOOP_NONE
 	var rest: Array[Quaternion] = []
@@ -172,6 +213,14 @@ static func build(sk: Skeleton3D, root: Transform3D, p: SuitProfile, base: Strin
 	var twist_keys := [0.0,-1.12,0.48,1.18,1.04,0.0]
 	var guard_keys := [0.0,1.0,0.88,0.62,0.48,0.0]
 	var ik_keys := [0.0,1.0,1.0,1.0,1.0,0.0]
+	var lunge_keys := [0.0,0.0,0.0,0.0,0.0,0.0]
+	if STAGE_WRIST.has(stage):
+		# k0 equals the previous stage's follow pose, so the arm starts already in IK (continuous switch).
+		wrist_keys = STAGE_WRIST[stage].map(func(k): return neutral_reach if k == null else (k[0] as Vector3).normalized() * total * float(k[1]))
+		twist_keys = STAGE_TWIST[stage]
+		guard_keys = STAGE_GUARD[stage]
+		ik_keys = [1.0,1.0,1.0,1.0,1.0,0.0]
+		if stage == 3: lunge_keys = STAGE3_LUNGE
 	var steps := ceili(a.length * 60)
 	for frame in range(steps + 1):
 		var time := minf(frame / 60.0,a.length)
@@ -198,8 +247,12 @@ static func build(sk: Skeleton3D, root: Transform3D, p: SuitProfile, base: Strin
 			_rotate_body_axis(sk,"Hips",Vector3.RIGHT,deg_to_rad(-4.0*guard),rotations,positions,scales,root)
 			_rotate_body_axis(sk,"Thigh.R",Vector3.RIGHT,deg_to_rad(-7.0*twist),rotations,positions,scales,root)
 			_rotate_body_axis(sk,"Shin.R",Vector3.RIGHT,deg_to_rad(-10.0*guard),rotations,positions,scales,root)
+		var lunge: float = lerpf(lunge_keys[phase["a"]],lunge_keys[phase["b"]],blend)
+		if lunge != 0.0:
+			_rotate_body_axis(sk,"Hips",Vector3.RIGHT,deg_to_rad(-8.0 * lunge),rotations,positions,scales,root)
+			_rotate_body_axis(sk,"Spine",Vector3.RIGHT,deg_to_rad(-3.2 * lunge),rotations,positions,scales,root)
 		var poses := _globals(sk,rotations,positions,scales,root)
-		if frame > 0 and frame < steps:
+		if frame < steps and (frame > 0 or stage > 1):
 			var reach: Vector3 = (wrist_keys[phase["a"]] as Vector3).lerp(wrist_keys[phase["b"]],blend)
 			var shoulder := poses[upper].origin
 			var distance := clampf(reach.length(),absf(length_1 - length_2) + 0.01,total * 0.985)

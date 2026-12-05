@@ -69,7 +69,6 @@ func _initialize() -> void:
 	dynamics.reset(Vector3.ZERO)
 	dynamics.linear_velocity = Vector3(0, 0, -0.6 * dynamics.config.top_speed)
 	var command = Command.new()
-	command.gear = 2
 	var loop = Aim.new()
 	loop.begin(Vector3.FORWARD)
 	loop.update(Vector2(deg_to_rad(100.0), 0.0), dynamics.attitude, 0.0, false)
@@ -85,7 +84,7 @@ func _initialize() -> void:
 		peak_rate = maxf(peak_rate, dynamics.angular_velocity.length())
 	check(worst_crosshair < 0.0001, "body assist never moves the crosshair")
 	check(absf(loop.h_error) < deg_to_rad(21.0), "body turns until the aim is back inside the comfort range")
-	check(dynamics.linear_velocity.angle_to(velocity_before) < 0.01 and dynamics.linear_velocity.length() > 0.55 * dynamics.config.top_speed, "assist does not rotate the velocity vector")
+	check(dynamics.linear_velocity.angle_to(velocity_before) < 0.01 and dynamics.linear_velocity.length() > 0.2 * dynamics.config.top_speed, "assist does not rotate the velocity vector")
 	check(peak_rate <= dynamics.config.max_angular_rate + 0.01, "assist stays inside the angular-rate limit")
 	# releasing aim: cruise heading blends back, no snap
 	command.turn_request = Vector2.ZERO
@@ -97,13 +96,14 @@ func _initialize() -> void:
 	var adapter = load("res://scripts/simulation/flight_input_adapter.gd").new()
 	var click := InputEventMouseButton.new()
 	click.pressed = true
-	click.button_index = MOUSE_BUTTON_XBUTTON1
+	click.button_index = MOUSE_BUTTON_XBUTTON2
 	adapter.feed(click)
 	check(not adapter.sample(1, 0.016, 1.4).force_independent, "side button alone does nothing (needs RMB)")
 	click.button_index = MOUSE_BUTTON_RIGHT
 	adapter.feed(click)
 	var motion := InputEventMouseMotion.new()
 	motion.relative = Vector2(10, -10)
+	motion.screen_relative = motion.relative
 	adapter.feed(motion)
 	var ads = adapter.sample(2, 0.016, 1.4)
 	check(ads.force_independent and ads.turn_request == Vector2.ZERO and ads.aim_delta.x < 0.0 and ads.aim_delta.y > 0.0, "RMB+side forces independent; mouse feeds aim, not the flight target")

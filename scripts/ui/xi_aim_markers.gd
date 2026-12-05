@@ -1,0 +1,133 @@
+extends RefCounted
+## V2-12 (ART-003 §2.3 / §2.8b, ART-005): Xi Simulation target markers, semi-auto lock frame + tag,
+## missile triangles, Y reticle, muzzle reticle and spread circle. All PNG 1x are 4K-native px,
+## drawn at size.y / 2160. Labels are drawn live on the *_blank textures (never faked: UNKNOWN until identified).
+const DIR := "res://assets/ui/simulation/"
+## name -> [file, anchor x, anchor y, viewBox width] (anchor in viewBox units = the SVG translate()).
+const ART := {
+	"far": ["panorama/markers/target_far_blank.png", 120, 90, 260],
+	"hover": ["panorama/markers/target_hover_blank.png", 140, 100, 300],
+	"selected": ["panorama/markers/target_selected_blank.png", 310, 290, 620],
+	"locked": ["panorama/markers/target_locked_blank.png", 310, 290, 620],
+	"msl": ["panorama/markers/missile_detected.png", 170, 170, 380],
+	"msl_tracked": ["panorama/markers/missile_tracked_blank.png", 170, 170, 380],
+	"frame_search": ["hud/lock/lock_frame_search.png", 470, 500, 940],
+	"frame_locked": ["hud/lock/lock_frame_locked.png", 470, 500, 940],
+	"tag": ["hud/lock/lock_tag_blank.png", 150, 110, 480],
+	"y": ["hud/aim/reticle_y_normal.png", 500, 470, 1000],
+	"y_on": ["hud/aim/reticle_y_on_target.png", 500, 470, 1000],
+	"muzzle": ["hud/aim/reticle_muzzle_normal.png", 55, 34, 110],
+	"muzzle_limit": ["hud/aim/reticle_muzzle_limit.png", 55, 34, 110],
+	"spread": ["hud/aim/spread_circle.png", 150, 150, 300],
+	"spread_hit": ["hud/aim/spread_circle_hit.png", 150, 150, 300],
+}
+const LABEL := Color("#C8906C")
+const INK := Color("#C8CCDC")
+const Y_SCALE := 0.5          # §2.8b Pending user confirmation
+const MARKER_HALF_4K := 45.0  # target_far triangle half width (80 units at 55.8%), hover hit box
+const SPREAD_TEX_R := 120.0
+static var _cache := {}
+static var _locked_ms := -100000
+static var _was_locked := false
+
+static func tex(name: String) -> Texture2D:
+	if not _cache.has(name): _cache[name] = load(DIR + ART[name][0])
+	return _cache[name]
+
+## Draw art `name` with its anchor at `at`; k = extra scale on top of the 4K -> screen factor.
+static func put(ci: CanvasItem, name: String, at: Vector2, f: float, k := 1.0, rot := 0.0, alpha := 1.0) -> void:
+	var t := tex(name)
+	if t == null: return
+	var a: Array = ART[name]
+	var anchor := Vector2(a[1], a[2]) * (t.get_width() / float(a[3]))
+	ci.draw_set_transform(at, rot, Vector2.ONE * f * k)
+	ci.draw_texture(t, -anchor, Color(1, 1, 1, alpha))
+	ci.draw_set_transform_matrix(Transform2D.IDENTITY)
+
+static func dist_text(m: float) -> String:
+	return "%.1f km" % (m / 1000.0) if m >= 1000.0 else "%d m" % roundi(m)
+
+## The tracked hostile whose marker box contains the screen point (the reticle), else null.
+static func hovered(camera: Camera3D, player, at: Vector2, f: float):
+	if player.get("targeting") == null: return null
+	for key in player.targeting.tracks:
+		var u = player.targeting.tracks[key].unit.get_ref()
+		if u == null or not u.alive or camera.is_position_behind(u.global_position): continue
+		var d := (camera.unproject_position(u.global_position) - at).abs()
+		if maxf(d.x, d.y) <= MARKER_HALF_4K * f: return u
+	return null
+
+static func desired_px(camera: Camera3D, player) -> Vector2:
+	if camera.is_position_behind(player.desired_aim_point): return Vector2.INF
+	return camera.unproject_position(player.desired_aim_point)
+
+## hud._draw_target() for the Simulation player: every track gets a marker; the lock target adds frame + tag.
+static func targets(h) -> void:
+	var p = h.player
+	var f: float = h.size.y / 2160.0
+	var lock = h.lock
+	var tgt = lock.target if lock != null and is_instance_valid(lock.target) and lock.target.alive else null
+	var locked: bool = tgt != null and lock.locked
+	# D8: the semi-auto frame only exists in semi-auto (C); snapped = search, assist_locked = locked.
+	var semi: bool = p.has_method("semi_auto") and p.semi_auto()
+	var assist_locked: bool = semi and p.assist_locked
+	if assist_locked and not _was_locked: _locked_ms = Time.get_ticks_msec()
+	_was_locked = assist_locked
+	var reticle := desired_px(h.camera, p)
+	var hover = hovered(h.camera, p, reticle, f) if reticle.is_finite() else null
+	var fs := maxi(12, roundi(17.0 * f * 2.0))
+	if p.get("targeting") != null:
+		for key in p.targeting.tracks:
+			var tr: Dictionary = p.targeting.tracks[key]
+			var u = tr.unit.get_ref()
+			if u == null or not u.alive or u == tgt or not h._visible(u.global_position): continue
+			var at: Vector2 = h._project(u.global_position)
+			put(h, "hover" if u == hover else "far", at, f)
+			var label: String = "MS" if tr.identified else "UNKNOWN"
+			h._text(at + Vector2(25, 50) * f, "%s  %s" % [label, dist_text(tr.get("distance", 0.0))], fs, Color(LABEL, 0.9))
+	if tgt == null: return
+	if not h._visible(tgt.global_position):
+		h._draw_off_screen_arrow(tgt.global_position)
+		return
+	var at: Vector2 = h._project(tgt.global_position)
+	put(h, "locked" if locked else "selected", at, f)
+	if not semi: return
+	# Lock frame: 4x the marker (~89 px@4K) clamped to 400-920 px -> 400 px; locks in from 1.25x over 180 ms.
+	var k := 400.0 / 920.0
+	if assist_locked:
+		var t := clampf((Time.get_ticks_msec() - _locked_ms) / 180.0, 0.0, 1.0)
+		k *= lerpf(1.25, 1.0, 1.0 - pow(1.0 - t, 3.0))
+	put(h, "frame_locked" if assist_locked else "frame_search", at, f, k)
+	var tag_at := at + Vector2(430.0 * k + 80.0, -460.0 * k + 60.0) * f  # diamond just outside the top-right corner
+	put(h, "tag", tag_at, f, 0.6)
+	var name := "UNKNOWN"
+	if p.get("targeting") != null:
+		for key in p.targeting.tracks:
+			var tr: Dictionary = p.targeting.tracks[key]
+			if tr.unit.get_ref() == tgt and tr.identified: name = str(tgt.display_name)
+	h._text(tag_at + Vector2(150, 10) * f * 0.6, name, fs, Color(LABEL, 0.95))
+	h._text(tag_at + Vector2(150, 10) * f * 0.6 + Vector2(0, fs * 1.2), dist_text(h.lock.range_to_target()), fs, Color(INK, 0.85))
+
+## hud._draw_threat_layer() for the Simulation player: warm-white triangle along the missile's screen heading.
+static func missiles(h, threat_list: Array, sel) -> void:
+	var f: float = h.size.y / 2160.0
+	var tracked = sel
+	var best := INF
+	if tracked == null:
+		for th in threat_list:
+			var m = th.get("missile")
+			if m != null and is_instance_valid(m) and float(th.get("tti", INF)) < best:
+				best = float(th.get("tti", INF))
+				tracked = m
+	for th in threat_list:
+		var m = th.get("missile")
+		if m == null or not is_instance_valid(m) or not h._visible(m.global_position): continue
+		var mp: Vector2 = h._project(m.global_position)
+		var ahead: Vector3 = m.global_position - m.global_basis.z * 20.0
+		var rot := 0.0
+		if h._visible(ahead): rot = (h._project(ahead) - mp).angle()
+		var is_tracked: bool = m == tracked
+		put(h, "msl_tracked" if is_tracked else "msl", mp, f, 1.0, rot)
+		if is_tracked:
+			var d: float = h.player.global_position.distance_to(m.global_position)
+			h._text(mp + Vector2(80, -60) * f, "MSL  " + dist_text(d), maxi(12, roundi(34.0 * f)), Color(INK, 0.9))

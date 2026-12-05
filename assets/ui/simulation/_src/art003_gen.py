@@ -7,7 +7,8 @@ All geometry lives here so SVG, PNG and the Blender mockups stay in sync.
 Console coordinates: 1920x1080 px (touch screen). Panorama glyphs: 1 unit = 0.02 deg,
 so a point (x, y) maps to cockpit_panorama.gd `_glyph` offsets as Vector2(x/50, -y/50).
 """
-import math, os
+import math
+import re, os
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CON = os.path.join(ROOT, "console")
@@ -40,9 +41,18 @@ P = {
 FONT = "Bahnschrift, 'Bahnschrift SemiCondensed', 'Segoe UI', sans-serif"
 
 
+# ART-005 console v2 palette (启动时中控台视角 / 中控台视角, sampled 2026-12-05).
+P2 = {
+    "bezel": "#17171D", "bezel_edge": "#292931", "field": "#0B0C1D", "base": "#202657", "base_lit": "#2B3370",
+    "plate": "#343A89", "plate_hi": "#505AA1", "line": "#91A1EF", "line_mid": "#708DE3", "line_dim": "#4B579E",
+    "text": "#D6DCFA", "side_base": "#111127", "side_plate": "#2D2B51", "mech": "#5E5899", "mech_hi": "#8C8AD4",
+    "rose": "#8A7096", "rose_dark": "#473962", "red": "#E03A1E",
+}
+
+
 def svg(w, h, body, bg=None):
     b = f'<rect width="{w}" height="{h}" fill="{bg}"/>' if bg else ""
-    return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" '
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="{w}" height="{h}" '
             f'viewBox="0 0 {w} {h}">{b}{body}</svg>')
 
 
@@ -175,6 +185,47 @@ def alarm_muted_tag():
     b += speaker(34, 28, 1.0, P["pan_ink"], False).split("<polyline")[0]  # body only
     b += line([(16, 44), (54, 12)], P["amber"], 3.0)
     b += text(66, 38, "ALARM MUTED", 24, P["pan_ink"], anchor="start", op=0.85, weight=600)
+    return b
+
+
+ROW_W, ROW_H = 236, 72   # contact row, hit box = full row (1920x1080 console px)
+
+
+def contact_row(x, y, state, typ="MS", name="GERBERA", dist="6.2", bearing=-35):
+    """v2 enemy list row (Original layout, glyphs reuse the panorama marker language).
+    states: normal / pressed / selected (lock.target) / locked (lock.locked) / lost / rejected"""
+    W_, H_ = ROW_W, ROW_H
+    fill, edge, ew, txt = P["con_panel"], P["con_line_mid"], 1.4, P["con_line_mid"]
+    if state == "pressed": fill, edge, ew, txt = P["con_plate_hi"], P["con_line"], 3.2, "#F7F7F8"
+    if state == "selected": fill, edge, ew, txt = P["con_bg_lit"], P["con_line"], 2.2, P["con_line"]
+    if state == "locked": fill, edge, ew, txt = "#2A2618", P["amber"], 2.4, P["con_line"]
+    if state == "lost": fill, edge, ew, txt = P["con_bg"], P["con_key_dark"], 1.2, "#6A6D8A"
+    if state == "rejected": edge, ew = P["red"], 2.6
+    body = [(x + 12, y), (x + W_, y), (x + W_, y + H_), (x, y + H_), (x, y + 12)]
+    b = line(body, edge, ew, close=True, fill=fill, dash="8 6" if state == "lost" else None)
+    gx, gy = x + 30, y + H_ / 2
+    g_col = P["amber"] if state == "locked" else (P["con_line"] if state in ("selected", "pressed") else txt)
+    tri = [(gx - 14, gy - 9), (gx + 14, gy - 9), (gx, gy + 13)]
+    b += line(tri, g_col, 2, close=True, fill=g_col if state == "locked" else "none", fop=0.35)
+    for d in (-1, 1):
+        b += line([(gx + d * 18, gy - 4), (gx + d * 8, gy - 4)], g_col, 2)
+    if state in ("selected", "locked"):   # mini H brackets from target_selected
+        for d in (-1, 1):
+            b += line([(gx + d * 22, gy - 14), (gx + d * 25, gy + 12)], g_col, 2)
+    if state == "locked":
+        for sx, sy in ((x - 6, y - 6), (x + W_ + 6, y - 6), (x - 6, y + H_ + 6), (x + W_ + 6, y + H_ + 6)):
+            dx = 14 if sx < x else -14; dy = 12 if sy < y else -12
+            b += line([(sx + dx, sy), (sx, sy), (sx, sy + dy)], P["amber"], 2.4)
+    b += text(x + 58, y + 30, typ, 14, P["mk_label"], anchor="start", op=0.9 if state != "lost" else 0.4, weight=500)
+    b += text(x + 58, y + 54, name, 17, txt, anchor="start", weight=600, spacing=0.5)
+    b += text(x + W_ - 12, y + 30, dist, 18, P["amber"] if state != "lost" else "#6A6D8A", anchor="end", weight=500)
+    b += text(x + W_ - 12, y + 44, "km", 11, txt, anchor="end", op=0.7)
+    if bearing is None:   # runtime blank: game draws bearing (if known) and text itself
+        return b
+    a_ = math.radians(bearing - 90); bx, by = x + W_ - 26, y + 58   # relative bearing arrow
+    tip = (bx + 9 * math.cos(a_), by + 9 * math.sin(a_))
+    l_ = (bx + 7 * math.cos(a_ + 2.5), by + 7 * math.sin(a_ + 2.5)); r_ = (bx + 7 * math.cos(a_ - 2.5), by + 7 * math.sin(a_ - 2.5))
+    b += line([l_, tip, r_], txt, 1.8)
     return b
 
 
@@ -326,17 +377,23 @@ def console_mockup():
     b = console_static()
     # Live page placeholder (RADAR): real game draws this via cockpit_surface._draw_radar().
     x, y, w, h = CENTER_AREA
-    c = (x + w / 2, y + h / 2)
+    c = (x + 150, y + h / 2)   # RADAR page: radar on the left half, contact list on the right
     for fr in (0.33, 0.66):
         for q in range(4):
             a0 = q * math.pi / 2 + 0.22
-            p = [(c[0] + 230 * fr * math.cos(a0 + t * 0.55 / 8), c[1] + 230 * fr * math.sin(a0 + t * 0.55 / 8)) for t in range(9)]
+            p = [(c[0] + 200 * fr * math.cos(a0 + t * 0.55 / 8), c[1] + 200 * fr * math.sin(a0 + t * 0.55 / 8)) for t in range(9)]
             b += line(p, P["con_line_dim"], 1.2)
     b += line([(c[0], c[1] - 10), (c[0] + 8, c[1] + 8), (c[0] - 8, c[1] + 8)], P["con_line"], 1.6, close=True)
-    for (dx, dy) in ((-120, -90), (60, -150), (150, 40)):
+    for (dx, dy) in ((-70, -60), (40, -110), (95, 30)):
         q = (c[0] + dx, c[1] + dy)
         b += line([(q[0] - 12, q[1] - 8), (q[0] + 12, q[1] - 8), (q[0], q[1] + 12)], P["con_line"], 1.6, close=True)
     b += text(c[0], y + h - 14, "RADAR 6.5 km", 15, P["con_line_mid"])
+    rows = [("locked", "MS", "GERBERA", "6.2", -35), ("selected", "SFS", "SFS-02", "8.9", 20),
+            ("normal", "MS", "MESSER A", "11.4", 70), ("pressed", "MS", "MESSER B", "12.0", 95),
+            ("normal", "UNKNOWN", "CONTACT 5", "17.3", -140), ("lost", "MS", "MESSER C", "--", 0)]
+    for i, (st, ty, nm, ds, br) in enumerate(rows):
+        b += contact_row(x + 300, y + 22 + i * 80, st, ty, nm, ds, br)
+    b += line([(x + 400, y + h + 4), (x + 418, y + h + 14), (x + 436, y + h + 4)], P["con_line_mid"], 1.6)  # more below
     b += text(x + 8, y + 30, "SPD 0836   ALT 00269", 20, P["con_line"], anchor="start", weight=500)
     # Live dial needles + digits (THRUST left, ROLL right).
     b += dial(*DIAL_L, DIAL_RAD, needle_deg=-40, digits="078") + dial(*DIAL_R, DIAL_RAD, needle_deg=6, digits="+0.0")
@@ -444,23 +501,25 @@ def ally_chain(n=5):
     return b
 
 
+MSL_INK = "#FEE3D6"   # warm white, sampled from the missile triangle reference (docs/issue/img_v3_02183_*.png)
+
+
 def missile_marker(state):
-    """Original UI marker. The film shows only the missile itself (white roundel, dark core,
-    導弹来袭.jpg) - that look is VFX reference, not UI. Our marker: three inward claws at 120 deg
-    echoing the film's triangle grammar, red accent so missiles never read as aircraft (triangles)."""
-    red, ink = P["pan_red"], P["pan_ink"]
-    r = 60 if state == "detected" else 48          # claws contract when tracked
-    b = ""
-    for k in range(3):
-        a = -math.pi / 2 + k * math.tau / 3
-        tip = (r * math.cos(a), r * math.sin(a))
-        o = (r + 34) * math.cos(a), (r + 34) * math.sin(a)
-        n = (math.cos(a + math.pi / 2) * 16, math.sin(a + math.pi / 2) * 16)
-        b += line([(o[0] + n[0], o[1] + n[1]), tip, (o[0] - n[0], o[1] - n[1])], red, 4, 0.9)
+    """ART-005 item 3 (Approximation, from docs/issue/img_v3_02183_*.png): thin warm-white triangle,
+    apex = direction of flight (drawn pointing +x; code rotates it to the missile's screen velocity),
+    missile glow sits on the middle of the rear edge, small inward hook where the lower edge meets the apex.
+    Film size ~83x92 px @4K -> 150x165 units. 'tracked' adds Original cues: red dashed ring, MSL + range."""
+    ink, red = MSL_INK, P["pan_red"]
+    L, Hh = 150, 82                     # length along flight, half height
+    rear, apex = -L * 0.4, L * 0.6      # origin = triangle centroid-ish, glow at rear-edge middle is (rear, 0)
+    w = 5 if state == "tracked" else 4
+    bx, by = apex + (rear - apex) * 0.22, Hh * 0.22                                   # lower edge breaks 22% back from the apex (film)
+    b = line([(apex, 0), (rear, -Hh), (rear, Hh), (bx, by)], ink, w, 0.95)
+    b += line([(bx, by), (bx + 22, by)], ink, w, 0.95)                               # short forward tick (film)
     if state == "tracked":
-        b += f'<circle cx="0" cy="0" r="{r + 52}" fill="none" stroke="{red}" stroke-width="2.5" stroke-opacity="0.6" stroke-dasharray="40 26"/>'
-        b += text(r + 60, -r - 20, "MSL", 28, red, anchor="start", weight=500)
-        b += text(r + 60, -r + 14, "1.8", 24, ink, anchor="start", op=0.8, weight=500)
+        b += f'<circle cx="0" cy="0" r="128" fill="none" stroke="{red}" stroke-width="3" stroke-opacity="0.6" stroke-dasharray="40 26"/>'
+        b += text(140, -96, "MSL", 28, red, anchor="start", weight=500)
+        b += text(140, -62, "1.8", 24, P["pan_ink"], anchor="start", op=0.8, weight=500)
     return b
 
 
@@ -588,44 +647,51 @@ def radial_dashes():
     return b
 
 
-GEARS = ["3", "2", "1", "H", "R"]          # top to bottom; flight_input_adapter.gd gear 3..-1
-GEAR_CELL = (112, 60, 74)                  # cell w, h, pitch (px @4K)
+DRIVE_CELL = (96, 72, 86)   # cell w, h, pitch (px @4K)
 
 
-def gear_ladder(current):
-    """Original. Vertical stack of clipped cells beside the speed readout; current gear lit."""
-    ink, red, amber = P["pan_ink"], P["pan_red"], P["amber"]
-    w, h, pitch = GEAR_CELL
+def drive_icon(kind, col):
+    if kind == "cruise":   # Z: folded wings spread (open double V)
+        return (line([(0, -22), (0, 20)], col, 3) + line([(-32, 8), (0, -8), (32, 8)], col, 3.5)
+                + line([(-11, 20), (0, 14), (11, 20)], col, 2.5))  # top view: spread wings
+    if kind == "boost":    # Shift: stacked up chevrons
+        return "".join(line([(-20, 14 - k * 14), (0, -2 - k * 14), (20, 14 - k * 14)], col, 3.5, 0.5 + k * 0.25) for k in range(3))
+    if kind == "brake":    # X: two bars against an arrow
+        return line([(-22, -18), (-22, 18)], col, 4) + line([(-12, -18), (-12, 18)], col, 4) + line([(22, -12), (6, 0), (22, 12)], col, 3)
+    return ""
+
+
+def drive_state(active=("boost",)):
+    """Original. Replaces the gear ladder (gears removed, v2). Three icon cells, no text:
+    CRUISE (Z), BOOST (Shift), BRAKE (X). Active cell lit in its accent colour."""
+    ink = P["pan_ink"]
+    w, h, pitch = DRIVE_CELL
+    acc = {"cruise": ink, "boost": P["amber"], "brake": P["pan_red"]}
     b = ""
-    for i, g in enumerate(GEARS):
-        cy = (i - 2) * pitch
+    for i, k in enumerate(("cruise", "boost", "brake")):
+        cy = (i - 1) * pitch
         o = [(-w / 2 + 12, cy - h / 2), (w / 2, cy - h / 2), (w / 2, cy + h / 2 - 12), (w / 2 - 12, cy + h / 2), (-w / 2, cy + h / 2), (-w / 2, cy - h / 2 + 12)]
-        accent = red if g == "R" else (amber if g == "H" else ink)
-        if g == current:
-            b += line(o, accent, 4, 0.95, close=True, fill=P["pan_shell"], fop=0.55)
-            b += line([(-w / 2 - 22, cy - 14), (-w / 2 - 8, cy), (-w / 2 - 22, cy + 14)], accent, 4, 0.95)
-            b += text(0, cy + 15, g, 42, accent, weight=700, spacing=0)
-        else:
-            b += line(o, ink, 2.5, 0.35, close=True)
-            b += text(0, cy + 13, g, 34, ink, op=0.45, weight=500, spacing=0)
-    b += line([(w / 2 + 14, -2 * pitch - h / 2), (w / 2 + 14, 2 * pitch + h / 2)], ink, 2.5, 0.4)
+        on = k in active
+        col = acc[k] if on else ink
+        b += line(o, col, 4 if on else 2.5, 0.95 if on else 0.3, close=True, fill=P["pan_shell"] if on else "none", fop=0.55)
+        b += f'<g transform="translate(0,{cy})">' + drive_icon(k, col).replace('stroke-opacity="1.0"', f'stroke-opacity="{0.95 if on else 0.4}"') + '</g>'
+    b += line([(w / 2 + 14, -pitch - h / 2), (w / 2 + 14, pitch + h / 2)], ink, 2.5, 0.4)
     return b
 
 
-def speed_compare(actual=0.62, target=0.80):
-    """Original. Vertical tape right of the ladder: solid caret = actual speed, hollow amber
-    bracket = commanded speed of the current gear. Values are 0..1 of the gear's range."""
+def speed_trend(actual=0.55, trend=0.72):
+    """Original. Speed tape: solid caret = current speed; amber trend bar = predicted speed in 2 s
+    from current acceleration (no target speed: gears were removed). Values 0..1 of the tape range."""
     ink, amber = P["pan_ink"], P["amber"]
     H2 = 170
     b = line([(0, -H2), (0, H2)], ink, 2.5, 0.5)
     for n in range(11):
         y = H2 - n * 2 * H2 / 10
         b += line([(0, y), (18 if n % 5 == 0 else 10, y)], ink, 2.5, 0.5)
-    ya, yt = H2 - actual * 2 * H2, H2 - target * 2 * H2
-    b += line([(6, ya), (6, yt)], amber, 6, 0.35)                     # gap bar
+    ya, yt = H2 - actual * 2 * H2, H2 - trend * 2 * H2
+    b += line([(8, ya), (8, yt)], amber, 6, 0.8)
+    b += line([(0, yt), (16, yt)], amber, 3, 0.9)
     b += line([(22, ya), (46, ya - 14), (46, ya + 14)], ink, 2.5, 0.95, close=True, fill=ink, fop=0.9)
-    b += line([(40, yt - 16), (26, yt - 16), (26, yt + 16), (40, yt + 16)], amber, 4, 0.95)
-    b += text(56, yt + 10, "TGT", 24, amber, anchor="start", weight=500)
     return b
 
 
@@ -662,8 +728,8 @@ def reticle_muzzle(state="normal"):
     return b
 
 
-def reticle_link(dx=260, dy=-90, err="4.2"):
-    """Separation cue: dashed link from target ring edge to muzzle pipper + error angle."""
+def reticle_link(dx=260, dy=-90):
+    """Separation cue: dashed link + three chevrons (ALIGNING). No text by user request."""
     d = math.hypot(dx, dy); ux, uy = dx / d, dy / d
     a = (ux * (RET_R + 8), uy * (RET_R + 8)); e = (dx - ux * 40, dy - uy * 40)
     b = line([a, e], P["pan_ink"], 2.5, 0.5, dash="12 9")
@@ -675,7 +741,6 @@ def reticle_link(dx=260, dy=-90, err="4.2"):
         tip = (cx - ux * 8, cy - uy * 8)
         b += line([(cx + ux * 4 + px * 9, cy + uy * 4 + py * 9), tip, (cx + ux * 4 - px * 9, cy + uy * 4 - py * 9)],
                   P["amber"], 2.5, 0.45 + k * 0.25)
-    b += text(mx + 14, my - 14, f"Δ {err}°", 24, P["amber"], anchor="start", weight=500)
     return b
 
 
@@ -707,6 +772,327 @@ def fof_edge(radius=520, span=50):
     return b
 
 
+# ---------------------------------------------------------------- ART-005 reticle / lock / magnifier (screen px @4K)
+# Film measurements: 准星样式和对象三角形标志 / 准星放在敌人上标识符高亮反馈 / 半自动瞄准* / 放大对象特效
+# (video 2087 px wide in the stills -> x1.84 to 4K). Colours sampled from the stills and brightened for
+# the phone-recording dimming; see spec §2.8b.
+AIM_PINK = "#F0B4CC"     # highlighted triangle / MANUAL (sampled #A58692 dimmed, #F5C2E0 on the bright magnifier)
+LOCK_RED = "#8E2634"     # semi-auto lock blocks, fill (estimated from 半自动瞄准锁定后)
+LOCK_RIM = "#D0505E"     # lock block rim
+LOCK_TAG = "#D89AA8"     # nested diamond tag ink
+Y_GAP, Y_LEN, Y_BAR, Y_SEP = 110, 360, 16, 22   # arm start radius, length, bar width, bar centre spacing
+
+
+def reticle_y(state="normal", scale=1.0):
+    """Film reticle: three double-bar arms at 30/150/270 deg + three short ticks between them.
+    Approximation (geometry measured, bars drawn as flat ink). state 'on_target' = arms brighten."""
+    ink = P["pan_ink"]
+    op = 0.85 if state == "on_target" else 0.6
+    g, L, sep = Y_GAP * scale, Y_LEN * scale, Y_SEP * scale / 2
+    b = ""
+    for deg in (30, 150, 270):
+        a = math.radians(-deg)
+        ux, uy, px, py = math.cos(a), math.sin(a), -math.sin(a), math.cos(a)
+        for s_ in (-1, 1):
+            p0 = (ux * g + px * sep * s_, uy * g + py * sep * s_)
+            p1 = (ux * (g + L) + px * sep * s_, uy * (g + L) + py * sep * s_)
+            b += line([p0, p1], ink, Y_BAR * scale, op)
+            b += line([p0, p1], "#FFFFFF", 2 * scale, op * 0.35)        # pale core seen on the film bars
+    for deg in (90, 210, 330):
+        a = math.radians(-deg)
+        b += line([(math.cos(a) * 84 * scale, math.sin(a) * 84 * scale), (math.cos(a) * 120 * scale, math.sin(a) * 120 * scale)],
+                  ink, 3 * scale, op + 0.1)
+    return b + f'<circle cx="0" cy="0" r="{3 * scale}" fill="{ink}" fill-opacity="{op}"/>'
+
+
+def target_hover(label="MS"):
+    """Panorama units (0.02 deg). Film 准星放在敌人上: the triangle under the reticle turns pink,
+    side bars thicken and run past the edges, three pink radial ticks point at the contact. Approximation."""
+    pk, s_ = AIM_PINK, 80
+    o = [(-s_, -s_ * 0.6), (s_, -s_ * 0.6), (0, s_ * 0.8)]
+    b = line(o, pk, 4.5, 0.95, close=True)
+    for d in (-1, 1):
+        b += line([(d * (s_ + 4), -s_ * 0.33), (d * (s_ * 0.80 - 30), -s_ * 0.33)], pk, 7, 0.95)
+    for deg in (90, 210, 330):
+        a = math.radians(-deg)
+        b += line([(math.cos(a) * 26, math.sin(a) * 26 - 10), (math.cos(a) * 44, math.sin(a) * 44 - 10)], pk, 3, 0.9)
+    return b + _label(s_ * 0.55, s_ * 0.95, label)
+
+
+def _corner(cx, cy, sx, sy, arm, w, col, op, notch=0):
+    """L bracket at corner (cx,cy) opening toward (sx,sy). notch = short outer rail along the vertical arm (film)."""
+    b = line([(cx + sx * arm, cy), (cx, cy), (cx, cy + sy * arm)], col, w, op)
+    if notch:
+        b += line([(cx - sx * notch, cy + sy * arm * 0.25), (cx - sx * notch, cy + sy * arm * 0.9)], col, w * 0.8, op * 0.7)
+    return b
+
+
+def lock_frame(locked=False, k=1.0):
+    """Semi-auto box. Outer 860x920 corners (thin white while searching, thick red L blocks when locked),
+    inner 490x520 thin brackets. k = outer scale for the lock slam-in (1.25 -> 1.0). Approximation."""
+    ink = P["pan_ink"]
+    OW, OH, IW, IH = 430 * k, 460 * k, 245, 260
+    b = ""
+    for sx in (-1, 1):
+        for sy in (-1, 1):
+            cx, cy = -sx * OW, -sy * OH
+            if locked:
+                T, Tv, A, Av = 70, 56, 300, 220   # film ~35/28 px thick, 150/110 px long @1080
+                blk = [(cx, cy), (cx + sx * A, cy), (cx + sx * A, cy + sy * T), (cx + sx * Tv, cy + sy * T),
+                       (cx + sx * Tv, cy + sy * Av), (cx, cy + sy * Av)]
+                b += line(blk, LOCK_RIM, 3, 0.9, close=True, fill=LOCK_RED, fop=0.72)
+                rail_ = [(cx - sx * 12, cy + sy * (Av + 30)), (cx - sx * 12, cy - sy * 12), (cx + sx * (A - 20), cy - sy * 12)]
+                b += line(rail_, ink, 6, 0.5)   # film: pale L rail hugging the block outside
+                if sy > 0:  # film: short pale dash inside the lower blocks
+                    b += line([(cx + sx * 110, cy + sy * 35), (cx + sx * 180, cy + sy * 35)], "#F0E6EA", 6, 0.8)
+            else:
+                b += _corner(cx, cy, sx, sy, 300, 4, ink, 0.6, notch=14)
+            b += _corner(-sx * IW, -sy * IH, sx, sy, 90, 4, ink, 0.7)
+    return b
+
+
+def lock_tag(label="UNKNOWN"):
+    """Target tag inside the box: three nested diamonds, centre bar with end chevrons, small red square,
+    label right. 'UNKNOWN' is legible in the film (Verified); geometry Approximation."""
+    b = ""
+    for i, r in enumerate((92, 70, 50)):
+        d = [(0, -r), (r, 0), (0, r), (-r, 0)]
+        b += line(d, LOCK_TAG, 4 if i == 0 else 3, 0.55 + 0.15 * i, close=True)
+    b += line([(-120, 0), (120, 0)], LOCK_TAG, 3, 0.7)
+    for d_ in (-1, 1):
+        b += line([(d_ * 128, -10), (d_ * 138, 0), (d_ * 128, 10)], LOCK_TAG, 3, 0.7)
+    b += f'<rect x="62" y="-64" width="16" height="16" fill="{LOCK_RIM}" fill-opacity="0.85"/>'
+    return b + text(150, 10, label, 26, P["mk_label"], anchor="start", op=0.9, weight=500, spacing=2)
+
+
+def spread_circle(r=120, hit=False):
+    """Debug dispersion ring (Original, hideable). Radius from weapon spread + angular-velocity term
+    (spec §2.8c); 'hit' = amber kick frame."""
+    col = P["amber"] if hit else P["pan_ink"]
+    b = (f'<circle cx="0" cy="0" r="{r}" fill="none" stroke="{col}" stroke-width="2.5" '
+         f'stroke-opacity="{0.75 if hit else 0.4}" stroke-dasharray="10 14"/>')
+    for q in range(4):
+        a = q * math.pi / 2 + math.pi / 4
+        b += line([(r * math.cos(a), r * math.sin(a)), ((r + 16) * math.cos(a), (r + 16) * math.sin(a))], col, 3, 0.6)
+    return b
+
+
+MAG_R = 860   # magnifier window: circumradius of the inner inverted triangle (film outer frame ~47% screen width)
+
+
+def _tri(r):
+    return [(r * math.cos(math.radians(a)), -r * math.sin(math.radians(a))) for a in (150, 30, 270)]
+
+
+def magnifier_frame(label="MANUAL"):
+    """Film 放大对象特效: inverted-triangle window (content = zoom camera, drawn by code), outer frame of
+    broken bars, three corner V brackets of a smaller triangle, six radial dashes, outrigger lines,
+    pink MANUAL label top right. Approximation; label text Verified."""
+    ink, R = "#C8CCF0", MAG_R
+    b = line(_tri(R), "#B8C3EA", 3, 0.9, close=True, fill="#8CA3BF", fop=0.12)
+    outer = _tri(R + 70)
+    for i in range(3):
+        p, q = outer[i], outer[(i + 1) % 3]
+        for t0, t1 in ((0.06, 0.46), (0.54, 0.94)):
+            a = (p[0] + (q[0] - p[0]) * t0, p[1] + (q[1] - p[1]) * t0)
+            c = (p[0] + (q[0] - p[0]) * t1, p[1] + (q[1] - p[1]) * t1)
+            b += line([a, c], ink, 16, 0.75) + line([a, c], "#FFFFFF", 3, 0.5)
+    t = _tri(R * 0.52)
+    for i in range(3):
+        c, n1, n2 = t[i], t[(i + 1) % 3], t[(i + 2) % 3]
+        b += line([(c[0] + (n1[0] - c[0]) * 0.32, c[1] + (n1[1] - c[1]) * 0.32), c,
+                   (c[0] + (n2[0] - c[0]) * 0.32, c[1] + (n2[1] - c[1]) * 0.32)], ink, 9, 0.85)
+    for deg in range(30, 360, 60):  # six radial dashes around the target
+        a = math.radians(-deg)
+        b += line([(math.cos(a) * 150, math.sin(a) * 150), (math.cos(a) * 230, math.sin(a) * 230)], ink, 5, 0.8)
+    for d in (-1, 1):  # outriggers continuing toward the screen sides
+        b += line([(d * R * 0.70, -R * 0.05), (d * R * 1.45, R * 0.32)], ink, 5, 0.6)
+    tr = outer[1]
+    b += text(tr[0] - 150, tr[1] + 56, label, 44, AIM_PINK, anchor="end", weight=500, spacing=8)
+    return b
+
+
+def magnifier_mask():
+    """White = zoom-camera content area (inner triangle)."""
+    return line(_tri(MAG_R), "#FFFFFF", 0, 1, close=True, fill="#FFFFFF")
+
+
+# ---------------------------------------------------------------- ART-005 item 4: rifle modes + particle magazine + heat (screen px @4K, Original)
+WB_W, WB_H = 760, 240
+BEAM_PINK = "#FF9AE8"    # particle cells: beam colour family (xi_beam halo), lighter for UI
+MODES = (("SHORT", "短射"), ("CONT", "连射"), ("CHARGE", "蓄力"))
+
+
+def _mode_tab(x, y, label, active):
+    p = [(x + 14, y), (x + 150, y), (x + 164, y + 22), (x + 150, y + 44), (x + 14, y + 44), (x, y + 22)]
+    col = P["pan_ink"]
+    b = line(p, col if active else P["con_line_dim"], 3 if active else 2, 0.95 if active else 0.6, close=True,
+             fill="#2A2E44" if active else "#10131F", fop=0.85)
+    if active:
+        b += line([(x + 22, y + 38), (x + 142, y + 38)], BEAM_PINK, 4, 0.9)
+    return b + text(x + 82, y + 30, label, 22, col, op=1.0 if active else 0.55, weight=600, spacing=2)
+
+
+def _cell(x, y, state):
+    """Particle magazine cell: slanted capsule. full = pink fill + bright dot, empty = outline, refill = half."""
+    p = [(x + 10, y), (x + 34, y), (x + 24, y + 50), (x, y + 50)]
+    if state == "full":
+        return line(p, BEAM_PINK, 2, 0.95, close=True, fill=BEAM_PINK, fop=0.55) + f'<circle cx="{x + 17}" cy="{y + 25}" r="4" fill="#FFF0FC"/>'
+    if state == "refill":
+        q = [(x + 5, y + 25), (x + 29, y + 25), (x + 24, y + 50), (x, y + 50)]
+        return line(p, P["pan_ink"], 2, 0.6, close=True) + line(q, BEAM_PINK, 0, 1, close=True, fill=BEAM_PINK, fop=0.4)
+    return line(p, P["pan_ink"], 2, 0.4, close=True)
+
+
+def weapon_block(mode="SHORT", ammo=4, cap=6, heat=None, charge=None, reloading=None, overheat=False):
+    """heat/charge: 0..1 or None (None = data not available -> bar shows N/A, never faked).
+    reloading: 0..1 progress or None."""
+    ink, red = P["pan_ink"], P["pan_red"]
+    b = line([(0, 0), (WB_W - 20, 0), (WB_W, 20), (WB_W, WB_H), (20, WB_H), (0, WB_H - 20)], ink, 2, 0.5, close=True,
+             fill="#10131F", fop=0.7)
+    b += text(24, 40, "BEAM RIFLE", 22, ink, anchor="start", op=0.8, weight=600, spacing=3)
+    for i, (m, _) in enumerate(MODES):
+        b += _mode_tab(230 + i * 172, 14, m, m == mode)
+    # magazine row
+    b += text(24, 112, "MAG", 20, ink, anchor="start", op=0.7, weight=600, spacing=2)
+    for k in range(cap):
+        if reloading is not None:
+            st = "full" if k < int(reloading * cap) else ("refill" if k == int(reloading * cap) else "empty")
+        else:
+            st = "full" if k < ammo else "empty"
+        b += _cell(96 + k * 42, 76, st)
+    num = f"{ammo}/{cap}" if reloading is None else "RELOAD"
+    b += text(WB_W - 24, 116, num, 40 if reloading is None else 28, red if (ammo == 0 and reloading is None) else P["amber"],
+              anchor="end", weight=500, spacing=1)
+    # heat bar (continuous mode) or charge bar (charge mode)
+    y = 168
+    if mode == "CHARGE":
+        b += text(24, y + 20, "CHG", 20, ink, anchor="start", op=0.7, weight=600, spacing=2)
+        b += line([(96, y), (WB_W - 24, y), (WB_W - 24, y + 26), (96, y + 26)], ink, 2, 0.6, close=True)
+        for t in (1 / 3, 2 / 3):  # stage notches: 1/3 = minimum release, 2/3 = boosted, full = max output
+            x = 96 + (WB_W - 120) * t
+            b += line([(x, y - 8), (x, y + 34)], ink, 2.5, 0.8)
+        if charge is None:
+            b += f'<rect x="{WB_W / 2}" y="{y - 2}" width="80" height="30" fill="#10131F"/>' + text(WB_W / 2 + 40, y + 21, "N/A", 20, ink, op=0.6)
+        else:
+            col = "#FFFFFF" if charge >= 1.0 else BEAM_PINK
+            b += f'<rect x="99" y="{y + 3}" width="{(WB_W - 126) * min(charge, 1.0):.1f}" height="20" fill="{col}" fill-opacity="0.85"/>'
+    else:
+        b += text(24, y + 20, "HEAT", 20, ink, anchor="start", op=0.7 if mode == "CONT" else 0.35, weight=600, spacing=2)
+        n = 20
+        for k in range(n):
+            x = 110 + k * 30
+            if heat is None:
+                fill, fop = "#2A2E44", 0.6
+            else:
+                lit = k < round(heat * n)
+                hot = k >= n * 0.75
+                fill = (red if hot else P["amber"]) if lit else "#2A2E44"
+                fop = 0.95 if lit else 0.6
+            if overheat:
+                fill, fop = red, 0.95
+            b += f'<rect x="{x}" y="{y}" width="22" height="26" fill="{fill}" fill-opacity="{fop}"/>'
+        if heat is None and not overheat:
+            b += f'<rect x="{WB_W / 2}" y="{y - 2}" width="80" height="30" fill="#10131F"/>' + text(WB_W / 2 + 40, y + 21, "N/A", 20, ink, op=0.6)
+        if overheat:  # locked: hatch over the bar + label
+            for k in range(0, 640, 26):
+                b += line([(110 + k, y + 26), (130 + k, y)], "#10131F", 4, 0.8)
+            b += text(WB_W / 2 + 40, y + 62, "OVERHEAT — VENTING", 22, red, weight=600, spacing=2)
+    return b
+
+
+# ---------------------------------------------------------------- v2 notifications (screen px @4K, Original)
+NOTE_W, NOTE_H = 780, 128
+NOTE_FONT = "'Microsoft YaHei UI', 'Microsoft YaHei', Bahnschrift, sans-serif"
+
+
+def note_icon(kind, col):
+    if kind == "hit":      # struck: triangle with a break and impact ticks
+        b = line([(-22, -18), (22, -18), (0, 22)], col, 3, close=True)
+        b += line([(-4, -18), (4, -4), (-2, 6)], "#10131F", 5) + line([(-4, -18), (4, -4), (-2, 6)], col, 2.5)
+        for a in (-40, 0, 40):
+            r = math.radians(a - 90)
+            b += line([(30 * math.cos(r), 30 * math.sin(r) - 6), (38 * math.cos(r), 38 * math.sin(r) - 6)], col, 2.5)
+        return b
+    if kind == "saber":    # blade with a stop bar
+        return line([(-20, 20), (18, -18)], col, 4) + line([(-26, 8), (-8, 26)], col, 3) + line([(10, -28), (28, -10)], P["pan_red"], 4)
+    if kind == "slow":     # stacked down chevrons, fading
+        return "".join(line([(-20, -18 + k * 14), (0, -4 + k * 14), (20, -18 + k * 14)], col, 3, 0.45 + k * 0.27) for k in range(3))
+    return line([(-16, -16), (16, -16), (16, 16), (-16, 16)], col, 3, close=True)
+
+
+def note_card(kind, title, detail, remain=0.6):
+    acc = {"hit": P["pan_red"], "saber": P["amber"], "slow": P["amber"]}.get(kind, P["pan_ink"])
+    W_, H_ = NOTE_W, NOTE_H
+    body = [(16, 0), (W_, 0), (W_, H_ - 16), (W_ - 16, H_), (0, H_), (0, 16)]
+    b = line(body, P["pan_ink"], 2, 0.55, close=True, fill="#10131F", fop=0.78)
+    b += f'<rect x="0" y="16" width="7" height="{H_ - 16}" fill="{acc}" fill-opacity="0.95"/>'
+    b += f'<g transform="translate(62,{H_ / 2})">' + note_icon(kind, acc) + '</g>'
+    b += (f'<text x="118" y="56" font-family="{NOTE_FONT}" font-size="34" font-weight="700" fill="#E6E8F0" '
+          f'fill-opacity="0.95">{title}</text>')
+    b += (f'<text x="118" y="96" font-family="{NOTE_FONT}" font-size="24" font-weight="400" fill="{P["pan_ink"]}" '
+          f'fill-opacity="0.75">{detail}</text>')
+    b += line([(118, H_ - 14), (W_ - 30, H_ - 14)], P["pan_ink"], 3, 0.18)                       # countdown track
+    b += line([(118, H_ - 14), (118 + (W_ - 148) * remain, H_ - 14)], acc, 3, 0.9)              # remaining time
+    return b
+
+
+# ---------------------------------------------------------------- v2 heading tape / pitch ladder (units 0.02 deg)
+DEG = 50  # units per degree
+
+
+def heading_tape(heading=47.0, span=12):
+    """Body-fixed window, world-referenced ticks (compass). Film: fine tick ruler + centre line + caret
+    (全周天/飞行物标志2). Numerals/cardinals are Original (film shows none)."""
+    ink = P["pan_ink"]
+    b = line([(0, -150), (0, 40)], ink, 2.5, 0.7)                       # fixed nose index line
+    b += line([(-12, 62), (0, 44), (12, 62)], ink, 3, 0.9)                # fixed caret ^
+    b += line([(0, 66), (0, 96)], ink, 2.5, 0.7)
+    for k in range(int(heading) - span - 1, int(heading) + span + 2):
+        x = (k - heading) * DEG
+        if abs(x) > span * DEG: continue
+        edge = max(0.0, (abs(x) - (span - 3) * DEG) / (3 * DEG))          # fade the last 3 deg
+        op = 0.75 * (1 - edge)
+        hd = k % 360
+        tall = 34 if hd % 5 == 0 else 18
+        b += line([(x, 0), (x, -tall)], ink, 2.5, op)
+        if hd % 10 == 0:
+            lab = {0: "N", 90: "E", 180: "S", 270: "W"}.get(hd, f"{hd:03d}")
+            b += text(x, -52, lab, 26, ink, op=op * 0.8, weight=500, spacing=1)
+    return b
+
+
+def pitch_ladder(pitch=6.0, span=20, side_az=8.0):
+    """Two body-fixed columns at +/- side_az; dashes at world pitch P drawn at el = P - pitch.
+    Film: twin columns of short horizontal dashes either side of the nose (全周天, image.png)."""
+    ink = P["pan_ink"]
+    b = ""
+    for d in (-1, 1):
+        cx = d * side_az * DEG
+        for k in range(int(pitch) - span - 3, int(pitch) + span + 4):
+            if k % 2: continue                                              # every 2.5 deg -> use 2 deg grid
+            y = -(k - pitch) * DEG
+            if abs(y) > span * DEG: continue
+            edge = max(0.0, (abs(y) - (span - 4) * DEG) / (4 * DEG))
+            op = 0.7 * (1 - edge)
+            ln = 90 if k % 10 == 0 else 56
+            if k == 0:  # horizon: long double dash
+                b += line([(cx - d * 20, y), (cx + d * 150, y)], ink, 3.5, op + 0.15)
+                continue
+            seg = [(cx, y), (cx + d * ln, y)]
+            if k < 0:   # below horizon: broken dashes
+                b += line([(cx, y), (cx + d * ln * 0.42, y)], ink, 2.5, op) + line([(cx + d * ln * 0.6, y), (cx + d * ln, y)], ink, 2.5, op)
+            else:
+                b += line(seg, ink, 2.5, op)
+            if k % 10 == 0:
+                b += text(cx + d * (ln + 30), y + 9, f"{abs(k)}", 24, ink, op=op * 0.8, weight=500, spacing=0)
+    # fixed flight index on each column (where 'level with nose' reads)
+    for d in (-1, 1):
+        cx = d * side_az * DEG
+        b += line([(cx - d * 18, -12), (cx - d * 4, 0), (cx - d * 18, 12)], ink, 3, 0.9)
+    return b
+
+
 def wrap(body, w, h, cx=None, cy=None):
     cx = w / 2 if cx is None else cx
     cy = h / 2 if cy is None else cy
@@ -724,6 +1110,239 @@ def palette():
     return svg(1220, 40 + ((len(keys) + 3) // 4) * 110, b, bg="#0A0B14")
 
 
+def _rrect(x, y, w, h, r, fill, stroke="none", sw=0, op=1.0):
+    return (f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="{r}" fill="{fill}" fill-opacity="{op}" '
+            f'stroke="{stroke}" stroke-width="{sw}"/>')
+
+
+def pill_key(cx, cy, label, sub, state="normal", w=118, h=62):
+    """Film bottom-row key (启动时中控台视角): elongated hex pill with small text."""
+    q = P2
+    o = [(cx - w / 2 + 16, cy - h / 2), (cx + w / 2 - 16, cy - h / 2), (cx + w / 2, cy), (cx + w / 2 - 16, cy + h / 2),
+         (cx - w / 2 + 16, cy + h / 2), (cx - w / 2, cy)]
+    fill, edge, ew, tc = q["base"], q["line_mid"], 1.6, q["text"]
+    extra = ""
+    if state == "active":
+        fill, edge, ew = q["plate_hi"], q["line"], 2.4
+        extra = line([(cx - w / 2 + 20, cy + h / 2 - 6), (cx + w / 2 - 20, cy + h / 2 - 6)], "#DCE2FF", 3)
+    if state == "pressed":
+        fill, edge, ew, tc = "#6878C8", "#DCE2FF", 3.2, "#FFFFFF"
+    if state == "disabled":
+        fill, edge, ew, tc = q["field"], q["line_dim"], 1.2, "#5A64A0"
+    if state == "rejected":
+        edge, ew = q["red"], 2.6
+    if state == "armed":
+        fill, edge, ew = "#3A1E3A", q["red"], 2.4
+    b = line(o, edge, ew, close=True, fill=fill) + line(scale_about(o, (cx, cy), 0.82), q["plate"], 1.2, close=True)
+    b += extra + text(cx, cy + (0 if sub else 6), label, 15, tc, weight=600, spacing=0.5)
+    if sub:
+        b += text(cx, cy + 18, sub, 11, tc, op=0.75, weight=500)
+    return b
+
+
+def side_hex(cx, cy, label, value, state="normal"):
+    """Film side-column hexagon; used as status lamps / system keys."""
+    q = P2
+    o = [(cx - 30, cy - 34), (cx + 30, cy - 34), (cx + 46, cy), (cx + 30, cy + 34), (cx - 30, cy + 34), (cx - 46, cy)]
+    col = {"normal": q["line_mid"], "active": q["line"], "disabled": q["line_dim"]}.get(state, q["line_mid"])
+    b = line(o, col, 1.6, close=True, fill=q["base_lit"] if state == "active" else q["base"])
+    b += line(scale_about(o, (cx, cy), 0.75), q["plate"], 1.2, close=True)
+    b += text(cx, cy - 4, label, 13, col, weight=600)
+    b += text(cx, cy + 16, value, 15, P["amber"] if state != "disabled" else "#5A64A0", weight=500)
+    return b
+
+
+def side_screen(x, y, w, h, mirrored, digits, label, needle):
+    """Film side screen: mechanical plates around a large ringed disc, three white triangle keys."""
+    q = P2
+    b = _rrect(x - 14, y - 14, w + 28, h + 28, 14, q["bezel"], q["bezel_edge"], 3)
+    b += _rrect(x, y, w, h, 6, q["side_base"])
+    sgn = -1 if mirrored else 1
+    cx, cy, r = x + w / 2 + sgn * 30, y + h / 2, h * 0.40
+    ox = x + (w - 30 if mirrored else 30)
+    clamp = [(ox, y + 26), (ox + sgn * 90, y + 26), (ox + sgn * 120, y + 60), (ox + sgn * 120, y + h - 60), (ox + sgn * 90, y + h - 26),
+             (ox, y + h - 26), (ox, y + h - 60), (ox + sgn * 60, y + h - 76), (ox + sgn * 60, y + 76), (ox, y + 60)]
+    b += line(clamp, q["mech_hi"], 2, close=True, fill=q["side_plate"])
+    b += line(scale_about(clamp, (ox + sgn * 60, y + h / 2), 0.86), q["mech"], 1.2, close=True)
+    for k in range(5):
+        rr = r - k * 12
+        colr = q["rose"] if k % 2 == 0 else q["rose_dark"]
+        b += f'<circle cx="{cx}" cy="{cy}" r="{rr}" fill="none" stroke="{colr}" stroke-width="{9 if k % 2 == 0 else 3}" stroke-opacity="0.9"/>'
+    b += f'<circle cx="{cx}" cy="{cy}" r="{r * 0.42}" fill="{q["side_base"]}" stroke="{q["mech_hi"]}" stroke-width="2"/>'
+    b += f'<circle cx="{cx}" cy="{cy}" r="{r * 0.30}" fill="none" stroke="{P["amber"]}" stroke-width="1.6" stroke-opacity="0.8"/>'
+    emb = [(cx - 16, cy + 10), (cx + 16, cy + 10), (cx, cy - 18)]
+    b += line(emb, q["line"], 2, close=True) + line(scale_about(emb, (cx, cy), 0.45), q["line"], 1.6, close=True)
+    for ang in (-60, 0, 60):
+        a = math.radians(ang + (0 if mirrored else 180))
+        tx, ty = cx + (r * 0.62) * math.cos(a), cy + (r * 0.62) * math.sin(a)
+        b += tri_key(tx, ty, a + math.pi, 20, col="#E8EAF8", fill="#C9CCE0")
+    a = math.radians(needle - 90)
+    b += line([(cx + (r - 40) * math.cos(a), cy + (r - 40) * math.sin(a)), (cx + (r + 4) * math.cos(a), cy + (r + 4) * math.sin(a))], P["amber"], 4)
+    tx = x + (24 if mirrored else w - 24)
+    anc = "start" if mirrored else "end"
+    b += text(tx, y + 36, label, 15, q["text"], anchor=anc, op=0.8)
+    b += text(tx, y + h - 22, digits, 34, P["amber"], anchor=anc, weight=500, spacing=2)
+    return b
+
+
+X2, Y2, W2, H2 = 430, 22, 1060, 1036
+CON2 = {
+    "X": X2, "Y": Y2, "W": W2, "H": H2,
+    # content window: ~13% larger than the first direction mockup, thin stepped frame
+    "WIN": [(X2 + 120, Y2 + 104), (X2 + W2 - 120, Y2 + 104), (X2 + W2 - 92, Y2 + 140), (X2 + W2 - 92, Y2 + 600), (X2 + W2 - 160, Y2 + 640),
+            (X2 + W2 - 160, Y2 + 820), (X2 + W2 - 240, Y2 + 890), (X2 + 240, Y2 + 890), (X2 + 160, Y2 + 820), (X2 + 160, Y2 + 640),
+            (X2 + 92, Y2 + 600), (X2 + 92, Y2 + 140)],
+    "KEY_X": [X2 + 78 + i * 79 for i in range(6)] + [X2 + W2 - 78 - (5 - i) * 79 for i in range(6)],
+}
+
+
+def console_v2(mock=True, page="radar"):
+    """ART-005 console v2. mock=False -> static plate only (no keys, no live content)."""
+    q = P2
+    b = '<rect width="1920" height="1080" fill="#07070C"/>'
+    b += side_screen(26, 520, 360, 300, False, "078" if mock else "", "THRUST", 220 if mock else -400)
+    b += side_screen(1534, 520, 360, 300, True, "+0.0" if mock else "", "ROLL", 0 if mock else -400)
+    X, Y, Wc, Hc = CON2["X"], CON2["Y"], CON2["W"], CON2["H"]
+    b += _rrect(X - 16, Y - 10, Wc + 32, Hc + 20, 18, q["bezel"], q["bezel_edge"], 3)
+    b += f'<rect x="{960 - 90}" y="{Y + Hc + 4}" width="180" height="6" fill="{q["red"]}"/>'
+    b += ('<defs><linearGradient id="cg" x1="0" y1="0" x2="0" y2="1">'
+          f'<stop offset="0" stop-color="{q["base"]}"/><stop offset="1" stop-color="#181C46"/></linearGradient></defs>')
+    b += _rrect(X, Y, Wc, Hc, 8, "url(#cg)")
+    win = CON2["WIN"]
+    # thin stepped frame (film): 14 px plate + bright lip + outer hairline; content fills the screen
+    b += line(win, "#0A0B1A", 20, close=True) + line(win, q["plate"], 14, close=True, fill=q["field"])
+    b += line(offset(win, 0, -6), q["line"], 1.6, 0.9, close=True)
+    b += line(scale_about(win, (960, Y + 470), 1.035), q["line_dim"], 1.2, 0.8, close=True)
+    wing = [(X + 70, Y + 64), (X + 130, Y + 30), (X + 420, Y + 30), (X + 460, Y + 62), (X + Wc - 460, Y + 62),
+            (X + Wc - 420, Y + 30), (X + Wc - 130, Y + 30), (X + Wc - 70, Y + 64)]
+    b += line(wing, q["plate"], 8) + line(offset(wing, 0, -4), q["line"], 1.4)
+    for d in (-1, 1):
+        zz = [(960 + d * (24 + k * 12), Y + 44 + (0 if k % 2 else 10)) for k in range(8)]
+        b += line(zz, q["line_mid"], 1.3)
+        for n in range(14):  # dense hairline ticks along the wing (film density)
+            x = 960 + d * (200 + n * 18)
+            b += line([(x, Y + 74), (x, Y + 74 + (10 if n % 4 == 0 else 5))], q["line_dim"], 1.2)
+    # side columns are SECONDARY: flat lamps, thinner, no fills (bottom row is the primary control row)
+    for i, (lab, val) in enumerate([("AP", "347"), ("I-F", "574"), ("RFL", "26/30"), ("MSL", "150"), ("LOCK", "ON"), ("LIVE", "")]):
+        if mock:
+            b += side_hex(X + 50, Y + 170 + i * 104, lab, val, "active" if lab == "LOCK" else "normal")
+        else:
+            b += side_hex(X + 50, Y + 170 + i * 104, "", "", "normal")
+    for i, (lab, val) in enumerate([("PWR", "N/A"), ("SNS", "N/A"), ("DMG", "N/A")]):
+        b += side_hex(X + Wc - 50, Y + 170 + i * 104, lab if mock else "", val if mock else "", "disabled")
+    if mock:
+        b += f'<g transform="translate({X + Wc - 50},{Y + 170 + 3 * 104}) scale(0.7)">' + mute_key(0, 0, "muted") + '</g>'
+        b += f'<g transform="translate({X + Wc - 50},{Y + 170 + 5 * 104}) scale(0.7)">' + hex_key(0, 0, "armed", "EXIT") + '</g>'
+    keys = [("RADAR", "PAGE"), ("SUIT", "PAGE"), ("TERRAIN", "PAGE"), ("BRIGHT", "100%"), ("TEXT", "S"), ("VIEW", "CENTER"),
+            ("RELOAD", "RFL"), ("WEAPON", ""), ("TARGET", "CYCLE"), ("FLARE", "30"), ("FORM", ""), ("REPAIR", "N/A")]
+    states = {"radar": ["active" if i == 0 else "normal" for i in range(12)], "suit": ["active" if i == 1 else "normal" for i in range(12)]}[page]
+    if page == "radar":
+        states[5], states[7], states[9], states[11] = "pressed", "disabled", "rejected", "disabled"
+    else:
+        states[7], states[11] = "disabled", "disabled"
+    b += _rrect(X + 20, Y + 930, Wc - 40, 92, 30, "#12143A", q["line_dim"], 1.4)
+    for i, (lab, sub) in enumerate(keys):
+        cx = CON2["KEY_X"][i]
+        if mock:
+            b += pill_key(cx, Y + 976, lab, sub, states[i], w=76, h=64)
+        else:
+            b += pill_key(cx, Y + 976, "", "", "normal", w=76, h=64)
+    b += line([(938, Y + 956), (960, Y + 976), (938, Y + 996)], q["line_mid"], 1.6)
+    b += line([(982, Y + 956), (960, Y + 976), (982, Y + 996)], q["line_mid"], 1.6)
+    if mock:
+        b += page_radar() if page == "radar" else page_suit()
+    return b
+
+
+def page_radar():
+    q = P2
+    Y = CON2["Y"]
+    cx, cy, R = 790, Y + 430, 200
+    b = f'<circle cx="{cx}" cy="{cy}" r="{R}" fill="#16123A" fill-opacity="0.65"/>'
+    # azimuth ring: tick every 5 deg, long every 30, labels every 30 (dense, film-like)
+    for n in range(72):
+        a = math.radians(n * 5 - 90)
+        L = 14 if n % 6 == 0 else 6
+        b += line([(cx + R * math.cos(a), cy + R * math.sin(a)), (cx + (R + L) * math.cos(a), cy + (R + L) * math.sin(a))], q["line_mid"], 1.2, 0.8)
+        if n % 6 == 0:
+            b += text(cx + (R + 30) * math.cos(a), cy + (R + 30) * math.sin(a) + 5, f"{n * 5:03d}", 11, q["text"], op=0.6, weight=500, spacing=0)
+    for rr, dsh in ((67, "none"), (133, "6 6"), (200, "none")):
+        b += f'<circle cx="{cx}" cy="{cy}" r="{rr}" fill="none" stroke="{q["line_mid"]}" stroke-width="1.3" stroke-opacity="0.55" stroke-dasharray="{dsh}"/>'
+    for k in range(-4, 5):  # fine grid inside the scope
+        o = k * 44
+        b += line([(cx + o, cy - R + 10), (cx + o, cy + R - 10)], q["line_dim"], 0.8, 0.35)
+        b += line([(cx - R + 10, cy + o), (cx + R - 10, cy + o)], q["line_dim"], 0.8, 0.35)
+    b += line([(cx - R - 20, cy), (cx + R + 20, cy)], q["line_mid"], 1.2, 0.7) + line([(cx, cy - R - 20), (cx, cy + R + 20)], q["line_mid"], 1.2, 0.7)
+    b += line([(cx - 8, cy + 8), (cx + 8, cy + 8), (cx, cy - 10)], q["line"], 2, close=True)
+    for (dx, dy, lk) in ((-80, -100, True), (50, -150, False), (115, 35, False)):
+        tx, ty = cx + dx, cy + dy
+        b += line([(tx - 12, ty - 8), (tx + 12, ty - 8), (tx, ty + 12)], P["amber"] if lk else "#E8EAF8", 2, close=True)
+    for k, lbl in enumerate(("RNG 6.5 km", "HDG 047", "ALT 00269", "SPD 0836")):
+        b += text(600, Y + 200 + k * 22, lbl, 13, q["text"], anchor="start", op=0.75, weight=500)
+    b += text(cx, cy + R + 52, "RADAR / TACTICAL", 13, q["text"], op=0.7)
+    rows = [("locked", "MS", "GERBERA", "6.2", -35), ("selected", "SFS", "SFS-02", "8.9", 20), ("normal", "MS", "MESSER A", "11.4", 70),
+            ("normal", "MS", "MESSER B", "12.0", 95), ("normal", "UNKNOWN", "CONTACT 5", "17.3", -140), ("lost", "MS", "MESSER C", "--", 0)]
+    for i, (st, ty, nm, ds, br) in enumerate(rows):
+        b += contact_row(1040, Y + 170 + i * 80, st, ty, nm, ds, br)
+    b += text(1158, Y + 670, "CONTACTS 6", 12, q["text"], op=0.6)
+    b += system_strip(Y + 690)
+    b += text(960, Y + 904, "FLARE: REFUSED — NONE LEFT", 15, q["red"], weight=500)
+    return b
+
+
+def system_strip(y0):
+    """Lower-window telemetry band (real data only): rifle magazine pips, I-field / AP bars, missile count."""
+    q = P2
+    b = line([(620, y0), (1300, y0)], q["line_dim"], 1.2)
+    for n in range(40):
+        x = 620 + n * 17
+        b += line([(x, y0), (x, y0 + (8 if n % 5 == 0 else 4))], q["line_dim"], 1)
+    b += text(624, y0 + 36, "RFL", 13, q["text"], anchor="start", weight=600)
+    for k in range(30):  # magazine pips (26/30)
+        x = 668 + k * 13
+        b += f'<rect x="{x}" y="{y0 + 24}" width="9" height="14" fill="{P["amber"] if k < 26 else q["line_dim"]}" fill-opacity="{0.9 if k < 26 else 0.5}"/>'
+    b += text(1070, y0 + 36, "26 / 30", 15, P["amber"], anchor="start", weight=500)
+    for i, (lab, frac, val) in enumerate((("I-F", 0.82, "574"), ("AP", 1.0, "347"))):
+        yy = y0 + 64 + i * 30
+        b += text(624, yy + 6, lab, 13, q["text"], anchor="start", weight=600)
+        b += f'<rect x="668" y="{yy - 4}" width="380" height="10" fill="none" stroke="{q["line_dim"]}" stroke-width="1.2"/>'
+        b += f'<rect x="670" y="{yy - 2}" width="{376 * frac}" height="6" fill="{q["line"]}" fill-opacity="0.85"/>'
+        b += text(1070, yy + 6, val, 15, P["amber"], anchor="start", weight=500)
+    b += text(1200, y0 + 36, "MSL", 13, q["text"], anchor="start", weight=600) + text(1200, y0 + 70, "150", 22, P["amber"], anchor="start", weight=500)
+    return b
+
+
+def page_suit():
+    """SUIT page: line art (suit_lineart_xi.png, from cockpit_states/xi) with part tags and leader lines."""
+    q = P2
+    Y = CON2["Y"]
+    import base64
+    png = os.path.join(CON, "v2", "suit_lineart_xi.png")
+    data = base64.b64encode(open(png, "rb").read()).decode()
+    b = f'<image xlink:href="data:image/png;base64,{data}" x="710" y="{Y + 120}" width="500" height="646" opacity="0.95"/>'
+    b += line([(960, Y + 110), (960, Y + 860)], q["line_dim"], 1, 0.6)
+    tags = [(-1, 200, "HEAD", "OK", 950, 230), (-1, 330, "L ARM", "OK", 820, 400), (-1, 480, "SHIELD", "--", 780, 520),
+            (-1, 640, "L LEG", "OK", 880, 700), (1, 200, "FRAME", "OK", 990, 330), (1, 330, "R ARM / RFL", "26/30", 1110, 410),
+            (1, 480, "DRIVE", "OK", 1000, 560), (1, 640, "FUNNEL MSL", "150", 1150, 240)]
+    for side, y, name, val, ax, ay in tags:
+        x0 = 960 + side * 290
+        pw = 128
+        px = x0 - (pw if side < 0 else 0)
+        pts_ = [(px + 10, Y + y - 18), (px + pw, Y + y - 18), (px + pw, Y + y + 8), (px + pw - 10, Y + y + 18), (px, Y + y + 18), (px, Y + y - 8)]
+        b += line(pts_, q["line_mid"], 1.4, close=True, fill=q["base"], fop=0.9)
+        b += text(px + 10, Y + y + 6, name, 13, q["text"], anchor="start", weight=600, spacing=0.5)
+        b += text(px + pw - 8, Y + y + 6, val, 13, P["amber"], anchor="end", weight=500)
+        ex = px + (pw if side < 0 else 0)
+        b += line([(ex, Y + y), (ex + side * -40, Y + y), (ax, Y + ay)], q["line_mid"], 1.2, 0.8)
+        b += f'<circle cx="{ax}" cy="{Y + ay}" r="3" fill="{q["line"]}"/>'
+    for k in range(24):  # dense ruler ticks at the window sides
+        yy = Y + 160 + k * 26
+        b += line([(612, yy), (612 + (14 if k % 4 == 0 else 7), yy)], q["line_dim"], 1.2)
+        b += line([(1308, yy), (1308 - (14 if k % 4 == 0 else 7), yy)], q["line_dim"], 1.2)
+    b += text(960, Y + 800, "RX-105 Ξ GUNDAM  ·  LOCAL DAMAGE: N/A", 13, q["text"], op=0.7)
+    return b
+
+
 def write(path, data):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf-8") as f:
@@ -738,8 +1357,20 @@ def main():
         write(os.path.join(CON, "keys", f"hex_key_{st}.svg"), wrap(hex_key(0, 0, st, "LABEL", "SUB"), 180, 136))
     for st in ("sound", "pressed", "muted", "disabled"):
         write(os.path.join(CON, "keys", f"mute_key_{st}.svg"), wrap(mute_key(0, 0, st), 180, 136))
+    for st in ("normal", "pressed", "selected", "locked", "lost", "rejected"):
+        write(os.path.join(CON, "list", f"contact_row_{st}.svg"), svg(ROW_W + 20, ROW_H + 20, '<g transform="translate(10,10)">' + contact_row(0, 0, st) + '</g>'))
     for st in ("normal", "active", "disabled"):
         write(os.path.join(CON, "keys", f"lamp_{st}.svg"), wrap(lamp_hex(0, 0, st, "AP", "347"), 140, 112))
+    # Runtime blanks (V2-15): same art with all <text> removed; xi_touch_console draws live labels.
+    strip = lambda t: re.sub(r'<text[^>]*>[^<]*</text>', '', t)
+    for st in STATES:
+        write(os.path.join(CON, "keys", f"hex_key_{st}_blank.svg"), strip(wrap(hex_key(0, 0, st, "X", "X"), 180, 136)))
+    for st in ("normal", "active", "disabled"):
+        write(os.path.join(CON, "keys", f"lamp_{st}_blank.svg"), strip(wrap(lamp_hex(0, 0, st, "X", "X"), 140, 112)))
+    for st in ("normal", "pressed", "selected", "locked", "lost", "rejected"):
+        write(os.path.join(CON, "list", f"contact_row_{st}_blank.svg"),
+              strip(svg(ROW_W + 20, ROW_H + 20, '<g transform="translate(10,10)">' + contact_row(0, 0, st, bearing=None) + '</g>')))
+    # Static plate without dial needles/digits is console_static; dials are drawn live.
     CASING["on"] = True
     write(os.path.join(PAN, "markers", "target_far.svg"), wrap(target_far("MS"), 260, 220, 120, 90))
     write(os.path.join(PAN, "markers", "target_near.svg"), wrap(target_near("MS"), 340, 450, 160, 170))
@@ -749,7 +1380,7 @@ def main():
           wrap(target_selected("", phase=0).split('<polygon points="-80.0')[0], 620, 620, 310, 290))
     write(os.path.join(PAN, "markers", "ally_chain.svg"), wrap(ally_chain(), 420, 180, 70, 90))
     for st in ("detected", "tracked"):
-        write(os.path.join(PAN, "markers", f"missile_{st}.svg"), wrap(missile_marker(st), 360, 300, 150, 160))
+        write(os.path.join(PAN, "markers", f"missile_{st}.svg"), wrap(missile_marker(st), 380, 320, 170, 170))
     for k in ("aim", "lock", "missile", "offscreen"):
         write(os.path.join(PAN, "threat", f"threat_{k}.svg"), wrap(threat_icon(k), 200, 200, 100, 90))
     write(os.path.join(PAN, "low_band.svg"), wrap(low_band(), 2600, 760, 1300, 300))
@@ -761,28 +1392,52 @@ def main():
     write(os.path.join(PAN, "horizon_hatch_left.svg"), wrap(horizon_hatch(-1), 900, 80, 860, 40))
     write(os.path.join(PAN, "horizon_hatch_right.svg"), wrap(horizon_hatch(1), 900, 80, 40, 40))
     write(os.path.join(PAN, "radial_dashes.svg"), wrap(radial_dashes(), 3400, 3400))
+    write(os.path.join(PAN, "attitude", "heading_tape_example.svg"), wrap(heading_tape(), 1300, 280, 650, 180))
+    write(os.path.join(PAN, "attitude", "pitch_ladder_example.svg"), wrap(pitch_ladder(), 1300, 2100, 650, 1050))
     HUD = os.path.join(ROOT, "hud")
-    for g in GEARS:
-        write(os.path.join(HUD, f"gear_ladder_{g}.svg"), wrap(gear_ladder(g), 200, 420, 110, 210))
-    CASING["on"] = True
+    for st in (("cruise",), ("boost",), ("brake",), ()):
+        nm = st[0] if st else "idle"
+        write(os.path.join(HUD, f"drive_state_{nm}.svg"), wrap(drive_state(st), 200, 300, 100, 150))
+    group = ('<g transform="translate(100,150)">' + drive_state(("cruise", "boost")) + '</g><g transform="translate(200,150)">'
+             + speed_trend() + '</g>')
+    write(os.path.join(HUD, "drive_speed_group.svg"), svg(300, 330, group))
     write(os.path.join(HUD, "alarm_muted_tag.svg"), wrap(alarm_muted_tag(), 290, 76, 14, 10))
     global CASING_OP, CASING_EXTRA
     CASING_OP, CASING_EXTRA = 0.60, 4.0   # aim cues are critical: heavier casing than panorama art
-    for st in ("normal", "aligned"):
-        write(os.path.join(HUD, "aim", f"reticle_target_{st}.svg"), wrap(reticle_target(st), 140, 140))
+    AIM = os.path.join(HUD, "aim")
+    for st in ("normal", "on_target"):
+        write(os.path.join(AIM, f"reticle_y_{st}.svg"), wrap(reticle_y(st), 1000, 960, 500, 470))
     for st in ("normal", "limit"):
-        write(os.path.join(HUD, "aim", f"reticle_muzzle_{st}.svg"), wrap(reticle_muzzle(st), 110, 70, 55, 34))
-
-    write(os.path.join(HUD, "aim", "fof_edge.svg"), wrap(fof_edge(), 140, 520, 0, 260).replace('translate(0,260)', 'translate(-440,260)'))
-    # Reference composite: separated state (target centre, muzzle offset up-right, link, ALIGNING).
-    comp = ('<g transform="translate(300,260)">' + reticle_target() + reticle_link() +
-            '<g transform="translate(260,-90)">' + reticle_muzzle() + '</g></g>')
-    write(os.path.join(HUD, "aim", "aim_separated_example.svg"), svg(700, 420, comp))
+        write(os.path.join(AIM, f"reticle_muzzle_{st}.svg"), wrap(reticle_muzzle(st), 110, 70, 55, 34))
+    write(os.path.join(AIM, "fof_edge.svg"), wrap(fof_edge(), 140, 520, 0, 260).replace('translate(0,260)', 'translate(-440,260)'))
+    for hit in (False, True):
+        write(os.path.join(AIM, "spread_circle_hit.svg" if hit else "spread_circle.svg"), wrap(spread_circle(120, hit), 300, 300))
+    LOCK = os.path.join(HUD, "lock")
+    write(os.path.join(LOCK, "lock_frame_search.svg"), wrap(lock_frame(False), 940, 1000))
+    write(os.path.join(LOCK, "lock_frame_locked.svg"), wrap(lock_frame(True), 940, 1000))
+    write(os.path.join(LOCK, "lock_tag_unknown.svg"), wrap(lock_tag(), 480, 220, 150, 110))
+    write(os.path.join(AIM, "magnifier_frame.svg"), wrap(magnifier_frame(), 2900, 1560, 1450, 560))
+    write(os.path.join(AIM, "magnifier_mask.svg"), wrap(magnifier_mask(), 2900, 1560, 1450, 560))
     CASING_OP, CASING_EXTRA = 0.40, 3.0
-    write(os.path.join(HUD, "speed_compare.svg"), wrap(speed_compare(), 160, 400, 20, 200))
-    group = ('<g transform="translate(110,210)">' + gear_ladder("2") + '</g><g transform="translate(220,210)">'
-             + speed_compare() + '</g>')
-    write(os.path.join(HUD, "gear_speed_group.svg"), svg(340, 420, group))
+    write(os.path.join(PAN, "markers", "target_hover.svg"), wrap(target_hover("MS"), 300, 240, 140, 100))
+    # Runtime blanks (V2-12): same art without <text>; xi_aim_markers.gd draws live type / name / range.
+    for f in [os.path.join(PAN, "markers", n + ".svg") for n in ("target_far", "target_hover", "target_selected", "target_locked", "missile_tracked")] + [os.path.join(LOCK, "lock_tag_unknown.svg")]:
+        with open(f, encoding="utf-8") as fh:
+            write(f.replace("_unknown.svg", ".svg")[:-4] + "_blank.svg", re.sub(r'<text[^>]*>[^<]*</text>', '', fh.read()))
+    CASING["on"] = False   # weapon block sits on its own dark plate
+    WPN = os.path.join(HUD, "weapon")
+    states = {
+        "short": dict(mode="SHORT", ammo=4),
+        "short_empty": dict(mode="SHORT", ammo=0),
+        "reload": dict(mode="SHORT", ammo=0, reloading=0.5),
+        "cont_heat": dict(mode="CONT", ammo=5, heat=0.85),
+        "cont_overheat": dict(mode="CONT", ammo=5, heat=1.0, overheat=True),
+        "charge_mid": dict(mode="CHARGE", ammo=3, charge=0.55),
+        "charge_full": dict(mode="CHARGE", ammo=3, charge=1.0),
+        "na": dict(mode="CONT", ammo=6),
+    }
+    for nm, kw in states.items():
+        write(os.path.join(WPN, f"weapon_block_{nm}.svg"), svg(WB_W + 10, WB_H + 90, '<g transform="translate(5,5)">' + weapon_block(**kw) + '</g>'))
     print("ok")
 
 

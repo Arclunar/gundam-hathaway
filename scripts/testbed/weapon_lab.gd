@@ -34,6 +34,9 @@ func _mouse(button: MouseButton, down: bool) -> void:
 	var e := InputEventMouseButton.new()
 	e.button_index = button
 	e.pressed = down
+	# Keep the cursor where it is: a button at (0,0) makes Godot synthesize a huge motion event.
+	e.position = get_viewport().get_mouse_position()
+	e.global_position = e.position
 	Input.parse_input_event(e)
 	await _frames(1)
 
@@ -46,6 +49,7 @@ func _ads_framing() -> void:
 		await _mouse(MOUSE_BUTTON_RIGHT,true)
 		var move := InputEventMouseMotion.new()
 		move.relative = Vector2(deg_to_rad(case[1]) / player.input_adapter.mouse_sensitivity, 0.0)
+		move.screen_relative = move.relative
 		Input.parse_input_event(move)
 		await _frames(45)
 		var origin: Vector3 = chase.global_position
@@ -103,6 +107,7 @@ func _weapon_smoke() -> void:
 	var body_before: Basis = player.global_basis
 	var move := InputEventMouseMotion.new()
 	move.relative = Vector2(90,-20)
+	move.screen_relative = move.relative
 	Input.parse_input_event(move)
 	await _frames(10)
 	_check(player.command.fps_aim and player.global_basis.is_equal_approx(body_before),"RMB mouse aims independently without turning body")
