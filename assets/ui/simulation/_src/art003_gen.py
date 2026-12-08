@@ -783,11 +783,11 @@ LOCK_TAG = "#D89AA8"     # nested diamond tag ink
 Y_GAP, Y_LEN, Y_BAR, Y_SEP = 110, 360, 16, 22   # arm start radius, length, bar width, bar centre spacing
 
 
-def reticle_y(state="normal", scale=1.0):
+def reticle_y(state="normal", scale=1.0, w=1.0, op_boost=0.0):
     """Film reticle: three double-bar arms at 30/150/270 deg + three short ticks between them.
     Approximation (geometry measured, bars drawn as flat ink). state 'on_target' = arms brighten."""
     ink = P["pan_ink"]
-    op = 0.85 if state == "on_target" else 0.6
+    op = min(1.0, (0.85 if state == "on_target" else 0.6) + op_boost)
     g, L, sep = Y_GAP * scale, Y_LEN * scale, Y_SEP * scale / 2
     b = ""
     for deg in (30, 150, 270):
@@ -796,13 +796,13 @@ def reticle_y(state="normal", scale=1.0):
         for s_ in (-1, 1):
             p0 = (ux * g + px * sep * s_, uy * g + py * sep * s_)
             p1 = (ux * (g + L) + px * sep * s_, uy * (g + L) + py * sep * s_)
-            b += line([p0, p1], ink, Y_BAR * scale, op)
-            b += line([p0, p1], "#FFFFFF", 2 * scale, op * 0.35)        # pale core seen on the film bars
+            b += line([p0, p1], ink, Y_BAR * scale * w, op)
+            b += line([p0, p1], "#FFFFFF", 2 * scale * w, op * 0.35)        # pale core seen on the film bars
     for deg in (90, 210, 330):
         a = math.radians(-deg)
         b += line([(math.cos(a) * 84 * scale, math.sin(a) * 84 * scale), (math.cos(a) * 120 * scale, math.sin(a) * 120 * scale)],
-                  ink, 3 * scale, op + 0.1)
-    return b + f'<circle cx="0" cy="0" r="{3 * scale}" fill="{ink}" fill-opacity="{op}"/>'
+                  ink, 3 * scale * w, min(1.0, op + 0.1))
+    return b + f'<circle cx="0" cy="0" r="{3 * scale * w}" fill="{ink}" fill-opacity="{op}"/>'
 
 
 def target_hover(label="MS"):
@@ -1407,6 +1407,8 @@ def main():
     AIM = os.path.join(HUD, "aim")
     for st in ("normal", "on_target"):
         write(os.path.join(AIM, f"reticle_y_{st}.svg"), wrap(reticle_y(st), 1000, 960, 500, 470))
+        # E6 third-person 3D billboard (~6% H): bolder strokes so the bars survive the minification (mipmapped import)
+        write(os.path.join(AIM, f"reticle_y_3d_{st}.svg"), wrap(reticle_y(st, w=2.2, op_boost=0.25), 1000, 960, 500, 470))
     for st in ("normal", "limit"):
         write(os.path.join(AIM, f"reticle_muzzle_{st}.svg"), wrap(reticle_muzzle(st), 110, 70, 55, 34))
     write(os.path.join(AIM, "fof_edge.svg"), wrap(fof_edge(), 140, 520, 0, 260).replace('translate(0,260)', 'translate(-440,260)'))

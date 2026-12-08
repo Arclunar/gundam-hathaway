@@ -60,8 +60,9 @@ func step_now(delta: float) -> void:
 		if kick > 0.0001:
 			global_basis = global_basis * Basis(Vector3.RIGHT, deg_to_rad(0.5) * kick)
 			global_position += global_basis.z * 0.10 * kick
-	if is_instance_valid(target) and target.has_method("initialize_simulation") and not first_person:
+	if is_instance_valid(target) and target.has_method("initialize_simulation"):
 		# V2-04: keep the hull's up instead of world up, so an inverted hull is never flipped back.
+		# F1: the cockpit view too (its roll_blend leveling left the view upright while the cockpit rolled).
 		global_basis = Aim.safe_basis(-global_basis.z, target.global_basis.y, target.global_basis.z)
 	var want := 1.0 if (_aiming() and not first_person and not _launch_view) else 0.0
 	_ads_blend = move_toward(_ads_blend, want, delta / ADS_TIME)

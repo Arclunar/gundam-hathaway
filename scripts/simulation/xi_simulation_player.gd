@@ -68,6 +68,12 @@ func spread_dir(dir: Vector3) -> Vector3:
 	var off := side.rotated(dir, randf() * TAU)
 	return dir.rotated(off, deg_to_rad(spread_deg()) * sqrt(randf())).normalized()
 
+## E2: the vulcan (the only aim_point() caller) fires at the Y reticle point (semi-auto snap / ADS ray /
+## boresight), not the hull nose; spread is added by _spread() afterwards.
+func aim_point(origin: Vector3, target: Node3D, lead: bool, projectile_speed: float, beam_model := false, assist := false) -> Vector3:
+	if not simulation_ready or desired_aim_point == Vector3.ZERO: return super.aim_point(origin, target, lead, projectile_speed, beam_model, assist)
+	return desired_aim_point
+
 ## Vulcan path (FlightBody._fire_vulcan_round adds this to the unit direction): same cone as the rifle,
 ## offset taken in the plane perpendicular to the shot; the base jitter is flattened onto that plane too.
 func _spread(amount: float, dir := Vector3.ZERO) -> Vector3:
@@ -77,12 +83,19 @@ func _spread(amount: float, dir := Vector3.ZERO) -> Vector3:
 
 var slash_left := 0.0 # >0 while any combo stage plays (locks rifle and shield)
 var slash_stage := 0 # 0 idle, 1..3 current combo stage
+## R5: stages 2/3 lunge at the locked target; a finished/broken combo starts a cooldown.
+const LUNGE_MAX_M := 400.0 # only lunge when the locked target is this close (centre to centre)
+const LUNGE_SPEED := 900.0 # m/s while lunging (~0.25 s to close the full range)
+const LUNGE_STOP_M := 70.0 # stop short of the target, inside SLASH_REACH (110 m)
+const SABER_COOLDOWN_S := 0.6
+var saber_cooldown_left := 0.0
+var lunge_target: Node3D = null # set while a lunge is moving the hull
+signal saber_refused(cooldown_left: float)
 var slash_time := 0.0 # seconds into the current stage
 var _slash_queued := false
 var _slash_hit_done := true
 var _shield_was_held := false
-var _funnel_override := -1
-var missiles_launched := 0 # Simulation count, for tests/HUD
+var missiles_launched := 0 # Simulation count (micro + funnel), for tests
 
 func initialize_simulation() -> void:
 	dynamics.config.top_speed = profile.player_top_speed()
@@ -95,6 +108,13 @@ func initialize_simulation() -> void:
 	combat.reload_seconds = profile.rifle_reload_time
 	weapon_pose.bind(self)
 	funnel_launch_sound = "xi_missile_launch"
+	funnel_count = missile_ammo_total() # Classic HUD rows read funnel_count
+	salvo_pose = MissileSalvoModifier.setup(_model_skel)
+	if salvo_pose != null:
+		_model_skel.add_child(salvo_pose)
+		salvo_first_shot_s = MissileSalvoModifier.FIRST_SHOT_S
+		_cache_launcher_offsets()
+	FX.xi_port_decals(_model_skel) # R7-E: launcher port decals (visual only)
 	_install_lean_aliases()
 	# D3: the Classic XI 'detect' beep (xi_detect every 1.5 s, not tied to any sensor state) is the ding-ding; off in Simulation.
 	if _detect_timer != null: _detect_timer.stop()
@@ -103,6 +123,34 @@ func initialize_simulation() -> void:
 	# Old scalar speed is compatibility telemetry only in this route.
 	_publish_telemetry()
 	simulation_ready = true
+
+# E6: third-person Y reticle as a depth-tested 3D billboard beyond the hull, so the hull hides it.
+# Texture/material are placeholders (existing 2D PNG); the artist owns the final look. 1P stays 2D.
+const Y_RETICLE_TEX := preload("res://assets/ui/simulation/hud/aim/reticle_y_3d_normal.png") # E6 final art (bold strokes, mipmapped); weapon_hud swaps the on-target state
+const Y_RETICLE_SCREEN_FRAC := 0.06 # sprite height as a fraction of screen height
+var y_reticle_3d_enabled := true
+var y_reticle_3d: Sprite3D
+
+func _process(_delta: float) -> void:
+	if not simulation_ready: return
+	var cam := get_viewport().get_camera_3d()
+	var show: bool = y_reticle_3d_enabled and alive and not Settings.first_person and cam != null and desired_aim_point != Vector3.ZERO
+	if y_reticle_3d == null:
+		y_reticle_3d = Sprite3D.new()
+		y_reticle_3d.name = "YReticle3D"
+		y_reticle_3d.texture = Y_RETICLE_TEX
+		y_reticle_3d.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		y_reticle_3d.shaded = false
+		y_reticle_3d.no_depth_test = false # the point: the hull occludes it
+		y_reticle_3d.top_level = true
+		add_child(y_reticle_3d)
+	y_reticle_3d.visible = show
+	if not show: return
+	var eye := cam.global_position
+	# Beyond the hull (2 suit heights past its centre), but never past the aim point itself.
+	var dist := minf(eye.distance_to(global_position) + profile.target_height * 2.0, eye.distance_to(desired_aim_point))
+	y_reticle_3d.global_position = eye + (desired_aim_point - eye).normalized() * dist
+	y_reticle_3d.pixel_size = Y_RETICLE_SCREEN_FRAC * 2.0 * dist * tan(deg_to_rad(cam.fov) * 0.5) / float(Y_RETICLE_TEX.get_height())
 
 func _input(event: InputEvent) -> void:
 	# No parent input: the production handler would independently write aim state.
@@ -144,8 +192,12 @@ func _physics_process(delta: float) -> void:
 		command.aim_ray_direction = aim.direction
 	command.speed_scale = lerpf(1.0, 1.5, cruise_morph) # cruise form raises the speed limit smoothly
 	_tick_weapons(delta) # existing vulcan/funnel/shield cooldowns and timers (Classic weapon clocks)
+	melee_guard.tick(self, delta) # R7-H: FlightBody ticks it in the _physics_process this one replaces (guard card froze at 2.0 s)
 	targeting.update(self, command.cycle_target)
-	var rifle_allowed: bool = slash_left <= 0.0
+	# R3: Simulation skips PlayerController._think, so refresh the incoming-missile table here (intercept, HUD).
+	_refresh_threats()
+	_tick_threats(delta)
+	var rifle_allowed: bool = slash_left <= 0.0 and not salvoing() # R6: no rifle during the salvo pose (ignored, not queued)
 	var trigger_pressed: bool = command.primary_pressed
 	var trigger_held: bool = command.primary_held
 	if not rifle_allowed:
@@ -269,13 +321,11 @@ func _release_beam() -> void:
 func _tick_secondary_weapons(delta: float) -> void:
 	var target: Node3D = lock.target if is_instance_valid(lock) and is_instance_valid(lock.target) else null
 	# Vulcan: no arm motion; may fire in cruise and together with the rifle.
-	if command.vulcan_held and slash_left <= 0.0:
+	if command.vulcan_held and slash_left <= 0.0 and not salvoing():
 		fire_gun(true, target)
 	_tick_saber_combo(delta)
 	weapon_pose.slashing = slash_left > 0.0
-	# Missiles: F = 4, Space+F tap = 1, Space+F held = one at a time; no lock -> straight ahead.
-	if command.missile_salvo: _launch_missiles(4, target)
-	elif command.missile_single or command.missile_stream: _launch_missiles(1, target)
+	_tick_missiles(delta, target)
 	# Shield: held = up; firing still allowed; locked while slashing.
 	if command.shield_held and slash_left <= 0.0:
 		if not _shield_was_held:
@@ -299,10 +349,17 @@ func _shield_clip(base: String) -> String:
 ## D4 / mot007 §A.3: 3 inside a stage's window chains the next stage whether or not it hit (r2).
 ## Presses before the switch point are buffered; after it they switch at once; one press per window.
 func _tick_saber_combo(delta: float) -> void:
+	saber_cooldown_left = maxf(saber_cooldown_left - delta, 0.0)
 	if slash_stage == 0:
-		if command.saber_pressed and not shield_up: _start_slash_stage(1)
+		if command.saber_pressed and not shield_up:
+			if saber_cooldown_left > 0.0: saber_refused.emit(saber_cooldown_left)
+			else: _start_slash_stage(1)
+		return
+	if is_staggered() or not alive:
+		_end_slash() # R7: stagger cuts the combo and the blade (shield/salvo are already locked out while slashing)
 		return
 	slash_time += delta
+	_tick_lunge(delta)
 	var st: Dictionary = SLASH_STAGES[slash_stage]
 	var window: Array = st["window"]
 	if command.saber_pressed and not window.is_empty() and slash_time >= window[0] and slash_time <= window[1]:
@@ -314,10 +371,16 @@ func _tick_saber_combo(delta: float) -> void:
 		_start_slash_stage(slash_stage + 1)
 		return
 	if slash_time >= st["length"]:
-		slash_stage = 0
-		slash_left = 0.0
+		_end_slash()
 		return
 	slash_left = st["length"] - slash_time
+
+func _end_slash() -> void:
+	slash_stage = 0
+	slash_left = 0.0
+	lunge_target = null
+	saber_cooldown_left = SABER_COOLDOWN_S
+	_hide_blade()
 
 func _start_slash_stage(stage: int) -> void:
 	slash_stage = stage
@@ -325,10 +388,27 @@ func _start_slash_stage(stage: int) -> void:
 	slash_left = SLASH_STAGES[stage]["length"]
 	_slash_queued = false
 	_slash_hit_done = false
+	lunge_target = null
+	if stage >= 2:
+		var t: Node3D = lock.target if is_instance_valid(lock) and is_instance_valid(lock.target) else null
+		if t != null and global_position.distance_to(t.global_position) <= LUNGE_MAX_M: lunge_target = t
 	play_model_action(SaberMotion.clip_name(model_anim, stage, in_cruise_form()))
+	# R7: Simulation never enters FlightBody's saber CHARGE state, so light the blade here (kept across stages).
+	if _blade == null or not is_instance_valid(_blade): _show_blade()
 	Audio.play_self("beam_saber", -3.0)
 
-# shortcut: no S2/S3 lunge toward the target yet (mot007 §A.4); without one every stage swings in place.
+## Moves the hull toward lunge_target until LUNGE_STOP_M; the CharacterBody commit in _physics_process collides it.
+func _tick_lunge(delta: float) -> void:
+	if lunge_target == null or not is_instance_valid(lunge_target) or slash_time > SLASH_STAGES[slash_stage]["impact"]:
+		lunge_target = null
+		return
+	var to: Vector3 = lunge_target.global_position - dynamics.position
+	var step := minf(LUNGE_SPEED * delta, to.length() - LUNGE_STOP_M)
+	if step <= 0.0:
+		lunge_target = null
+		return
+	dynamics.position += to.normalized() * step
+
 func _slash_strike(damage_mult := 1.0, reach_mult := 1.0) -> void:
 	var forward := -global_basis.z
 	for unit in Game.live_hostiles_of(self):
@@ -336,21 +416,208 @@ func _slash_strike(damage_mult := 1.0, reach_mult := 1.0) -> void:
 		if to.length() <= SLASH_REACH * reach_mult and forward.angle_to(to) <= SLASH_CONE:
 			unit.take_damage(profile.saber_damage * damage_mult, self, Damage.Type.SABER)
 
-func funnel_per_shot() -> int:
-	return _funnel_override if _funnel_override > 0 else super.funnel_per_shot()
+## R6 / F14: Xi's own launchers, knee armour front + forearm end, 3 tubes each, 21 rounds per launcher (3 x 7 loads, 84 total).
+## No dedicated bones: muzzle = the port decal (FX.PORT_DECALS, bone-local on Shin.* / LowerArm.*) pushed
+## MUZZLE_OUT_M out along its normal; launch direction = that normal (R7-I: one source for decal and muzzle);
+## the 3 tubes sit TUBE_SPACING x target_height apart across the body.
+## F = full salvo: 4 launchers x 3 tubes = 12, rippled 37.5 ms; 1.2 s before the next salvo; saber / shield /
+## stagger cut the rest of the ripple. Space+F = single (tap 1, hold streams), knees alternating L/R, an empty
+## knee falls back to its forearm. H = rear-skirt funnel missiles (funnel_L/R anchors), 10 rounds, one per side
+## per press, held = a pair every 0.12 s. All leave at 40 m/s and ignite/guide after 0.08 s (no pop-out pause).
+const FUNNEL_DEPLOY_S := 0.08
+const MICRO_EJECT_SPEED := 40.0
+const TUBE_SPACING := 0.012
+const LAUNCHER_BONE := {"msl_knee_L": "Shin.L", "msl_knee_R": "Shin.R", "msl_arm_L": "LowerArm.L", "msl_arm_R": "LowerArm.R"}
+const MUZZLE_OUT_M := 0.3
+## Design launch directions [fwd, up, out] in the body frame (motion spec; R7-I elbows). Only a fallback when a
+## launcher has no port decal, and the reference the tests compare the decal normals against.
+const LAUNCHER_DIR := {"knee": [0.98, -0.17, 0.0], "arm": [0.95, -0.29, 0.10]}
+const LAUNCHER_ROUNDS := 21 # 3 tubes x 7 loads
+const SALVO_ORDER := ["msl_knee_L", "msl_knee_R", "msl_arm_L", "msl_arm_R"]
+const SALVO_RIPPLE_S := 0.0375
+const SALVO_COOLDOWN_S := 1.2
+const SINGLE_INTERVAL_S := 0.2
+const FUNNEL_ROUNDS := 10
+const FUNNEL_INTERVAL_S := 0.12
+## Motion: xi_msl_salvo pose modifier; the first launch waits for its launch time (0.24 s), then the 37.5 ms ripple.
+var salvo_pose: MissileSalvoModifier
+var salvo_first_shot_s := 0.0
+## HUD (read-only): rounds left per launcher, rear-skirt funnel rounds, salvo cooldown.
+var missile_ammo := {"msl_knee_L": LAUNCHER_ROUNDS, "msl_knee_R": LAUNCHER_ROUNDS, "msl_arm_L": LAUNCHER_ROUNDS, "msl_arm_R": LAUNCHER_ROUNDS}
+var skirt_funnels_left := FUNNEL_ROUNDS
+var missiles_left := LAUNCHER_ROUNDS * 4 # sum of missile_ammo (HUD F row)
+var salvo_cooldown_left := 0.0
+var salvo_queue: Array = [] # pending [launcher, tube]
+var last_launch_slot := "" # e.g. "msl_knee_L#1" / "funnel_R", for tests/demo
+signal missile_refused(cooldown_left: float) # F during a salvo or its cooldown
+var _salvo_clock := 0.0
+var _single_side := 0
+var _single_timer := 0.0
+var _single_pending := "" # launcher waiting for the single-shot fold
+var _funnel_timer := 0.0
 
-func _launch_missiles(count: int, target: Node3D) -> void:
+func missile_ammo_total() -> int:
+	var n := 0
+	for k in missile_ammo: n += missile_ammo[k]
+	return n
+
+## Salvo pose (or, without the clip, the ripple) is running: rifle and vulcan hold fire.
+func salvoing() -> bool:
+	return salvo_pose.active() if salvo_pose != null else not salvo_queue.is_empty()
+
+func _tick_missiles(delta: float, target: Node3D) -> void:
+	if salvo_pose != null: salvo_pose.advance(delta)
+	salvo_cooldown_left = maxf(salvo_cooldown_left - delta, 0.0)
+	_single_timer = maxf(_single_timer - delta, 0.0)
+	_funnel_timer = maxf(_funnel_timer - delta, 0.0)
+	var ready_ := alive and not weapons_locked() and not is_staggered() and projectile_container != null and not in_transform()
+	var busy := slash_left > 0.0 or shield_up # arms / legs committed elsewhere
+	if command.missile_salvo:
+		if not salvo_queue.is_empty() or salvo_cooldown_left > 0.0:
+			missile_refused.emit(salvo_cooldown_left if salvo_queue.is_empty() else SALVO_COOLDOWN_S)
+		elif ready_ and not busy:
+			_start_salvo()
+	if not salvo_queue.is_empty():
+		if not ready_ or busy:
+			salvo_queue.clear()
+			salvo_cooldown_left = SALVO_COOLDOWN_S
+			if salvo_pose != null: salvo_pose.interrupt()
+		else:
+			_salvo_clock += delta
+			while not salvo_queue.is_empty() and _salvo_clock >= 0.0:
+				var shot: Array = salvo_queue.pop_front()
+				_launch_one(shot[0], shot[1], target)
+				_salvo_clock -= SALVO_RIPPLE_S
+			if salvo_queue.is_empty(): salvo_cooldown_left = SALVO_COOLDOWN_S
+	elif not ready_ or busy:
+		_single_pending = ""
+	else:
+		# R7-C: Space+F folds the legs (knee slot) or arms (elbow fallback) first, fires at full fold (0.12 s);
+		# a held stream keeps that group folded between rounds.
+		if _single_pending == "" and (command.missile_single or (command.missile_stream and _single_timer <= 0.0)):
+			_single_pending = _pick_single()
+		var keep: String = _single_pending if _single_pending != "" else (_pick_single() if command.missile_stream else "")
+		if keep != "" and salvo_pose != null: salvo_pose.single(keep.begins_with("msl_knee_"))
+		if _single_pending != "" and (salvo_pose == null or salvo_pose.single_ready()):
+			_launch_single(_single_pending, target)
+			_single_pending = ""
+	if ready_ and (command.funnel_pressed or (command.funnel_held and _funnel_timer <= 0.0)) and skirt_funnels_left > 0:
+		_funnel_timer = FUNNEL_INTERVAL_S
+		for slot in ["funnel_L", "funnel_R"]:
+			if skirt_funnels_left > 0: _launch_one(slot, 0, target, "funnel")
+	missiles_left = missile_ammo_total()
+	funnel_count = missiles_left
+
+func _start_salvo() -> void:
+	for t in 3:
+		for l in SALVO_ORDER:
+			if t < missile_ammo[l]: salvo_queue.append([l, t])
+	if salvo_queue.is_empty(): return
+	_salvo_clock = -salvo_first_shot_s
+	if salvo_pose != null: salvo_pose.play()
+	Game.funnels_fired += 1
+
+## Next single-shot launcher: knees alternate L/R, an empty knee falls back to its forearm; "" = all empty.
+func _pick_single() -> String:
+	for i in 2:
+		var side: String = ["L", "R"][(_single_side + i) % 2]
+		for l in ["msl_knee_" + side, "msl_arm_" + side]:
+			if missile_ammo[l] > 0: return l
+	return ""
+
+func _launch_single(l: String, target: Node3D) -> void:
+	if missile_ammo[l] <= 0: return
+	var side := l.right(1)
+	_single_side = 0 if side == "R" else 1 # next round starts from the other side
+	_single_timer = SINGLE_INTERVAL_S
+	_launch_one(l, (LAUNCHER_ROUNDS - missile_ammo[l]) % 3, target)
+	if salvo_pose != null and l.begins_with("msl_knee_"): salvo_pose.kick("Thigh." + side, global_basis.z)
+
+## One round out of `slot` (a launcher, or funnel_L/R for kind "funnel"); no lock -> straight ahead.
+func _launch_one(slot: String, tube: int, target: Node3D, body_kind := "micro") -> void:
+	var local := launcher_anchor(slot, tube) if body_kind == "micro" else skirt_anchor(slot)
+	var side := signf(local.x) if local.x != 0.0 else 1.0
+	# Rear skirt: out backward-down, then the 0.08 s deploy ends and guidance turns it onto the target.
+	var dir := (-forward() * 0.6 - up() * 0.5 + right() * side * 0.3).normalized() if body_kind == "funnel" else (launcher_dir(slot) + up() * (tube - 1) * 0.03).normalized()
+	var origin := global_transform * local
 	var aim_node := target
 	if aim_node == null:
-		# No lock: a short-lived marker straight ahead so the existing missile path flies forward.
 		aim_node = Marker3D.new()
 		projectile_container.add_child(aim_node)
 		aim_node.global_position = global_position - global_basis.z * 3000.0
 		get_tree().create_timer(12.0, false).timeout.connect(aim_node.queue_free)
-	_funnel_override = count
-	var before := funnel_count
-	if fire_funnel(aim_node): missiles_launched += before - funnel_count
-	_funnel_override = -1
+	Missile.funnel(projectile_container, origin, dir, aim_node, self, profile.funnel_damage * damage_mult,
+		Missile.Trail.HIGH, FUNNEL_DEPLOY_S, MICRO_EJECT_SPEED, body_kind)
+	if body_kind == "funnel": skirt_funnels_left -= 1
+	else: missile_ammo[slot] -= 1
+	last_launch_slot = slot if body_kind == "funnel" else "%s#%d" % [slot, tube]
+	missiles_launched += 1
+	Game.missiles_fired += 1
+	FX.launch_flash(projectile_container, origin) # R6-A: ~1 m puff + 60 ms flash + small light (no 10 m smoke ball)
+	Audio.play_self(funnel_launch_sound, -3.0) # R7-H: per round; AudioDirector's thunder gap thins a salvo to ~4 claps
+	_on_funnel_launch()
+
+## Rear-skirt funnel launch point. The Xi model has no skirt mount (funnel_L/R resolves to the placeholder
+## rig's shoulder rack), so: Hips origin + back / down / side offsets x target_height (geometric estimate).
+const SKIRT_BACK := 0.10
+const SKIRT_DOWN := 0.06
+const SKIRT_SIDE := 0.07
+func skirt_anchor(slot: String) -> Vector3:
+	var h: float = profile.target_height
+	var left_x := signf(rig_anchor("Thigh.L").x)
+	var side := left_x if slot == "funnel_L" else -left_x
+	return rig_anchor("Hips") + Vector3(side * SKIRT_SIDE * h, -SKIRT_DOWN * h, SKIRT_BACK * h)
+
+## Body-local launcher position (tube 1 = centre).
+func launcher_anchor(launcher: String, tube := 1) -> Vector3:
+	var h: float = profile.target_height
+	var spread := Vector3((tube - 1) * TUBE_SPACING * h, 0, 0)
+	var bi := _bone_index(LAUNCHER_BONE[launcher])
+	if _model_skel == null or bi < 0 or not _launcher_local.has(launcher):
+		return rig_anchor(LAUNCHER_BONE[launcher]) + spread
+	var pose: Transform3D = salvo_pose.posed.get(bi, _model_skel.get_bone_global_pose(bi)) if salvo_pose != null else _model_skel.get_bone_global_pose(bi)
+	var off: Vector3 = _launcher_local[launcher]
+	var world := _model_skel.global_transform * (pose.origin + pose.basis * off)
+	return global_transform.affine_inverse() * world + spread
+
+## Body-frame vector from a [fwd, up, out] triple; out points to the launcher's own side.
+func _side_vec(launcher: String, v: Array) -> Vector3:
+	var left_x := signf(rig_anchor("Thigh.L").x)
+	if left_x == 0.0: left_x = -1.0
+	var out_x: float = left_x if launcher.ends_with("_L") else -left_x
+	return Vector3(v[2] * out_x, v[1], -v[0])
+
+## World launch direction: the port decal's normal on the posed bone; fallback = design table rotated with the model.
+func launcher_dir(launcher: String) -> Vector3:
+	var bi := _bone_index(LAUNCHER_BONE[launcher])
+	if _model_skel != null and bi >= 0 and _launcher_normal.has(launcher):
+		var pose: Transform3D = salvo_pose.posed.get(bi, _model_skel.get_bone_global_pose(bi)) if salvo_pose != null else _model_skel.get_bone_global_pose(bi)
+		var n: Vector3 = _launcher_normal[launcher]
+		return (_model_skel.global_basis * (pose.basis * n)).normalized()
+	return design_dir(launcher)
+
+## Body-frame design direction (LAUNCHER_DIR) rotated with the model (cruise lean pitches model_pivot).
+func design_dir(launcher: String) -> Vector3:
+	var v := _side_vec(launcher, LAUNCHER_DIR["knee" if launcher.begins_with("msl_knee_") else "arm"])
+	var b: Basis = model_pivot.global_basis.orthonormalized() if is_instance_valid(model_pivot) else global_basis
+	return (b * v).normalized()
+
+## Bone-local muzzle / normal per launcher, from FX.PORT_DECALS (skeleton units), so the muzzle sticks to the
+## knee armour / elbow port in any pose (salvo, Space+F fold, lean) and follows the decal if the artist moves it.
+var _launcher_local := {}
+var _launcher_normal := {}
+func _cache_launcher_offsets() -> void:
+	if _model_skel == null or salvo_pose == null or not is_instance_valid(model_pivot): return
+	var skel_scale: float = (model_pivot.global_basis.inverse() * _model_skel.global_basis).get_scale().x
+	for l in LAUNCHER_BONE:
+		var bi := _bone_index(LAUNCHER_BONE[l])
+		var dec: Array = FX.PORT_DECALS.get(l, [])
+		if bi < 0 or dec.is_empty() or dec[0] != LAUNCHER_BONE[l]: continue
+		var t: Transform3D = dec[1]
+		var n := t.basis.y.normalized() # Decal projects along -Y: +Y is the port's outward normal
+		salvo_pose.watch.append(bi)
+		_launcher_normal[l] = n
+		_launcher_local[l] = t.origin + n * (MUZZLE_OUT_M / maxf(skel_scale, 0.0001))
 
 func reload_rifle() -> bool:
 	return simulation_ready and alive and not get_tree().paused and combat.request_reload()
@@ -448,7 +715,43 @@ func motion_direction() -> Vector3:
 	if dynamics.linear_velocity.length() > ANIM_SPEED_MIN: return dynamics.linear_velocity.normalized()
 	return Vector3.ZERO
 
+## R7-H: in the cockpit the hull stays hidden (cockpit_show_body), but while the shield is up / lowering the
+## shield + left forearm show. The movie mesh has no separate shield object: these two parts are skinned 100 %
+## to LowerArm.L (shield and forearm plate), so they are duplicated as skinned instances on the same skeleton,
+## parented outside the hidden model_root.
+const COCKPIT_SHIELD_PARTS := ["tripo_part_9", "tripo_part_10"]
+var cockpit_shield: Node3D
+var _cockpit_shield_src := {} # duplicate -> source part (transform follows the lean every frame)
+
+func _sync_cockpit_shield() -> void:
+	var want: bool = alive and Settings.first_person and not input_adapter.cockpit_show_body \
+		and (shield_up or (model_fsm != null and model_fsm.current_action().begins_with("shield")))
+	if want and cockpit_shield == null and model_root != null and _model_skel != null:
+		cockpit_shield = Node3D.new()
+		cockpit_shield.name = "CockpitShield"
+		add_child(cockpit_shield)
+		for src in model_root.find_children("*", "MeshInstance3D", true, false):
+			if src.name not in COCKPIT_SHIELD_PARTS: continue
+			var mi := MeshInstance3D.new()
+			mi.name = src.name
+			mi.mesh = src.mesh
+			mi.skin = src.skin
+			mi.material_override = src.material_override
+			for i in src.get_surface_override_material_count(): mi.set_surface_override_material(i, src.get_surface_override_material(i))
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			cockpit_shield.add_child(mi)
+			mi.global_transform = src.global_transform
+			mi.skeleton = mi.get_path_to(_model_skel)
+			_cockpit_shield_src[mi] = src
+	if cockpit_shield != null:
+		cockpit_shield.visible = want
+		if want:
+			for mi in _cockpit_shield_src: mi.global_transform = _cockpit_shield_src[mi].global_transform
+
 func _update_visuals(delta: float) -> void:
+	_sync_cockpit_shield()
+	# R7-H: own nav lights off (they sit on placeholder-rig anchors and float beside the movie model); enemies keep theirs.
+	for item in _nav_lights: if is_instance_valid(item["node"]): item["node"].visible = false
 	# Reuse existing animation assets without InputPose's direct Input reads or
 	# the old effect pipeline's weapon/repair state. These never write physics.
 	boost_intensity = move_toward(boost_intensity, 1.0 if fm.boosting else 0.0, delta * 3.0)
@@ -456,6 +759,7 @@ func _update_visuals(delta: float) -> void:
 	cruise_override = 1.0 if (command != null and command.cruise) else 0.0
 	_tick_cruise_morph(delta)
 	_tick_model_anim(delta)
+	if _blade != null: _sync_blade_anchor() # R7: _tick_saber_visual (Classic) never runs here; hand_L mixer hook also syncs
 	if is_instance_valid(model_pivot):
 		var intent: Vector3 = command.translation
 		# G1 (V2): whole-body lean follows actual forward speed / top speed, smoothed; boost leans further.

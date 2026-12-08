@@ -16,7 +16,7 @@ const MAX_PITCH := deg_to_rad(85.0)
 var mode := Mode.HYBRID
 var zone := Zone.INDEPENDENT
 var active := false
-var yaw := 0.0 # world yaw about +Y, left positive
+var yaw := 0.0 # world yaw about +Y, left positive (readout; F10: steering happens on `direction`)
 var pitch := 0.0
 var direction := Vector3.FORWARD
 var h_error := 0.0 # body frame, aim left of nose positive
@@ -35,11 +35,26 @@ static func safe_basis(forward: Vector3, up_hint: Vector3, fallback: Vector3) ->
 	if absf(f.dot(up)) > 0.97: up = Vector3.RIGHT
 	return Basis.looking_at(f, up)
 
+## F10: mouse turns the aim about the VIEW's own axes (the ADS camera rolls with the hull: up = body up),
+## so on an inverted / rolled hull right is still screen-right and up is screen-up. `direction` stays world-frame;
+## elevation is limited to MAX_PITCH relative to the body up, not world up.
+static func steer(dir: Vector3, aim_delta: Vector2, up: Vector3) -> Vector3:
+	up = up.normalized()
+	var d := dir.normalized().rotated(up, aim_delta.x) # yaw-left positive about the view up
+	var right := d.cross(up)
+	if right.length_squared() < 0.000001: return d
+	d = d.rotated(right.normalized(), aim_delta.y).normalized() # pitch-up positive
+	var elevation := asin(clampf(d.dot(up), -1.0, 1.0))
+	if absf(elevation) > MAX_PITCH:
+		var flat := (d - up * d.dot(up)).normalized()
+		d = (flat * cos(MAX_PITCH) + up * sin(MAX_PITCH) * signf(elevation)).normalized()
+	return d
+
 func begin(view_direction: Vector3) -> void:
 	var d := view_direction.normalized()
 	pitch = asin(clampf(d.y, -1.0, 1.0))
 	yaw = atan2(-d.x, -d.z)
-	direction = direction_of(yaw, pitch)
+	direction = d
 	zone = Zone.INDEPENDENT
 	active = true
 
@@ -54,9 +69,9 @@ func _smooth(edge0: float, edge1: float, x: float) -> float:
 ## Returns the body turn request (yaw-left, pitch-up radians) for this tick.
 func update(aim_delta: Vector2, body: Basis, delta: float, force_independent: bool) -> Vector2:
 	forced_independent = force_independent
-	yaw = wrapf(yaw + aim_delta.x, -PI, PI)
-	pitch = clampf(pitch + aim_delta.y, -MAX_PITCH, MAX_PITCH)
-	direction = direction_of(yaw, pitch)
+	direction = steer(direction, aim_delta, body.y)
+	yaw = atan2(-direction.x, -direction.z) # world yaw/pitch: readouts only
+	pitch = asin(clampf(direction.y, -1.0, 1.0))
 	var local := body.inverse() * direction
 	h_error = atan2(-local.x, -local.z)
 	v_error = asin(clampf(local.y, -1.0, 1.0))

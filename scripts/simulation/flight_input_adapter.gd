@@ -9,8 +9,8 @@ var bindings := {
 	"boost": [KEY_SHIFT], "brake": [KEY_X], "hold_ctrl": [KEY_CTRL],
 	"cruise_toggle": [KEY_Z],
 	"vulcan": [KEY_2], "saber": [KEY_3],
-	"missile": [KEY_F], "cycle_target": [KEY_TAB],
-	"reload": [KEY_R], "toggle_fire_control": [KEY_C], "toggle_mouse_flight": [KEY_F4], "cycle_aim_mode": [KEY_F5], "toggle_spread_debug": [KEY_F3], "toggle_cockpit_body": [KEY_F2],
+	"missile": [KEY_F], "funnel_missile": [KEY_H], "cycle_target": [KEY_TAB],
+	"reload": [KEY_R], "toggle_fire_control": [KEY_C], "toggle_mouse_flight": [KEY_F4], "cycle_aim_mode": [KEY_F5], "toggle_spread_debug": [KEY_F3], "toggle_cockpit_body": [KEY_F2], "toggle_cockpit_console": [KEY_F11],
 }
 var held := {}
 var mouse_delta := Vector2.ZERO
@@ -30,10 +30,12 @@ var side_held := false # RMB + front side button (XBUTTON2) = forced independent
 var shield_held := false # back side button (XBUTTON1) held = shield up
 var saber_edge := false
 var wheel_steps := 0 # D7 rifle mode
+var cockpit_console_visible := false # G1 F11: in-cabin console screens in the single-screen cockpit (default hidden)
 var cockpit_show_body := false # D9 F2: show the own hull in the cockpit view (default hidden)
 var spread_debug := false # D5 debug circle, F3 (default hidden)
 var cycle_target_edge := false
-var missile_salvo_edge := false # F tap: 4-missile salvo
+var missile_salvo_edge := false # F tap: full salvo
+var funnel_edge := false # H tap
 var missile_single_edge := false # Space + F tap: one missile
 var _missile_hold := 0.0 # Space + F held: stream after MISSILE_STREAM_DELAY
 const MISSILE_STREAM_DELAY := 0.25
@@ -55,6 +57,7 @@ func clear() -> void:
 	cycle_target_edge = false
 	missile_salvo_edge = false
 	missile_single_edge = false
+	funnel_edge = false
 	saber_edge = false
 	wheel_steps = 0
 	_missile_hold = 0.0
@@ -81,7 +84,9 @@ func feed(event: InputEvent) -> void:
 				"saber": saber_edge = true
 				"toggle_spread_debug": spread_debug = not spread_debug
 				"toggle_cockpit_body": cockpit_show_body = not cockpit_show_body
+				"toggle_cockpit_console": cockpit_console_visible = not cockpit_console_visible
 				"cycle_target": cycle_target_edge = true
+				"funnel_missile": funnel_edge = true
 				"missile":
 					if is_down("roll_modifier"): missile_single_edge = true
 					else: missile_salvo_edge = true
@@ -146,6 +151,9 @@ func sample(tick_id: int, delta: float, _maximum_rate: float):
 	if is_down("missile") and is_down("roll_modifier"): _missile_hold += delta
 	else: _missile_hold = 0.0
 	command.missile_stream = _missile_hold >= MISSILE_STREAM_DELAY
+	command.funnel_pressed = funnel_edge
+	command.funnel_held = is_down("funnel_missile")
+	funnel_edge = false
 	command.shield_held = shield_held
 	cycle_target_edge = false
 	missile_salvo_edge = false

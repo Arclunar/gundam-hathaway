@@ -203,6 +203,8 @@ func weapon_rows(h) -> Array:
 			value_m = "%d/16舱" % (p.funnel_count/108)
 			if loading: value_m += " · +1 %.0fs" % ceilf(p.funnel_reload_left)
 		rows.append({"name":"导弹","value":value_m,"col":FIELD if loading else (INK if p.funnel_count>0 else AMBER),"bar":p.funnel_reload_progress() if loading else -1.0})
+		if "skirt_funnels_left" in p:  # R6-A: Xi rear-skirt funnel missiles (H), 10 rounds
+			rows.append({"name":"浮游导弹 H","value":str(p.skirt_funnels_left),"col":INK if p.skirt_funnels_left>0 else AMBER})
 	var full: bool = int(p.missile_mode)==PlayerController.MissileMode.FULL_SALVO
 	var secondary := "待命"
 	var secondary_col := DIM

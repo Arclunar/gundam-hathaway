@@ -246,7 +246,7 @@ const ACTION_NAMES := {
 	"transform": "变形", "look_back": "回头看", "toggle_invert": "俯仰反转",
 	"fire_primary": "使用当前武器", "fire_secondary": "拦截来袭飞弹",
 	"switch_weapon": "切换武器", "reload": "换弹",
-	"fire_gun": "火神炮", "fire_missile": "浮游导弹",
+	"fire_gun": "火神炮", "fire_missile": "导弹",
 	"repair": "修复", "shield": "举盾", "ride_pedal": "呼叫 / 搭乘踏板",
 	"flares": "干扰弹", "select_threat": "选来袭威胁",
 	"flight_assist": "辅助飞行", "missile_mode": "导弹系统模式",
@@ -626,7 +626,7 @@ const PAD_BINDINGS := {
 ##    （否则 `_prune_action()` 会把另一张表加的事件当成"多余绑定"剪掉）。
 const PAD_AXIS_BINDINGS := {
 	"fire_primary": [[JOY_AXIS_TRIGGER_RIGHT, 1]],     # R2 使用当前武器（光束步枪 / 光束军刀）
-	"fire_missile": [[JOY_AXIS_TRIGGER_LEFT, 1]],      # L2 浮游导弹（一次扳机 3 发）
+	"fire_missile": [[JOY_AXIS_TRIGGER_LEFT, 1]],      # L2 导弹（一次扳机 3 发）
 }
 
 ## 「加入锁定组」（批 1 · 多目标锁定）的长按时长（秒）。**键鼠与手柄共用这一个数**。
@@ -766,7 +766,7 @@ const HELP_SECTIONS := [
 			[[["kb", "switch_weapon"]], "切换武器（步枪 ⇄ 榴弹 ⇄ 军刀 · 榴弹 5 发 / 70 伤害）", "十字键 →"],
 			[[["kb", "reload"]], "光束步枪换弹", "Y"],
 			[[["kb", "fire_gun"]], "火神炮（无限弹 · 按住连发）", "R1"],
-			[[["kb", "fire_missile"]], "浮游导弹（需锁定 · 一次三发 · 弹夹 150 自动换弹）", "L2"],
+			[[["kb", "fire_missile"]], "导弹（需锁定 · 一次三发 · 弹夹 150 自动换弹）", "L2"],
 			# ⚠️ 第十五轮：拦截从 R2 挪到 **L1**，键位列因此从"R2"改成"L1"。
 			# ⚠️ **这一列只能放短标签**：面板第一列宽 112 px，描述从 x+112 起画且**不折行**
 			#    （见 `MainMenu._draw_help_panel`），"L1（点按拦一发·按住自动）"这种写法

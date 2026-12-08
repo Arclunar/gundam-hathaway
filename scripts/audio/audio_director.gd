@@ -76,6 +76,7 @@ const VOICE_DB := 0.0
 ## name → AudioStream（按 是否循环 分两份缓存）
 var _streams := {}
 var _last_play := {}
+var _voices := {} # name -> live players, oldest first (SoundBank.MAX_VOICES)
 var _bgm_players: Array[AudioStreamPlayer] = []
 var _bgm_active := 0
 var _bgm_kind := Bgm.NONE
@@ -797,6 +798,14 @@ func get_stream_for(name: String) -> AudioStream:
 
 ## 界面音 / 玩家自己的声音。非定位。
 func play_self(name: String, vol_db := 0.0, pitch := 1.0) -> void:
+	var voice := name
+	if name in SoundBank.MISSILE_LAUNCH_NAMES:
+		var v := _missile_variant("missile_self")
+		if v < 0: return
+		name = SoundBank.MISSILE_THUNDER[v]
+		vol_db += SoundBank.MISSILE_THUNDER_DB[v]
+		pitch *= 1.0 + randf_range(-SoundBank.MISSILE_PITCH_JITTER, SoundBank.MISSILE_PITCH_JITTER)
+		voice = "missile_self"
 	if _throttled(name):
 		return
 	var s := _stream(name, false)
@@ -815,6 +824,7 @@ func play_self(name: String, vol_db := 0.0, pitch := 1.0) -> void:
 	p.bus = _bus_for(name)
 	add_child(p)
 	_release_when_done(p, s)
+	_claim_voice(voice, p)
 	p.play()
 
 
@@ -840,6 +850,41 @@ func _release_when_done(p: Node, s: AudioStream) -> void:
 	guard.timeout.connect(p.queue_free)
 	p.add_child(guard)
 	guard.start()
+
+
+## Voice cap: keep at most SoundBank.max_voices(name) copies; the oldest is cut.
+func _claim_voice(name: String, p: Node) -> void:
+	var cap := SoundBank.max_voices(name)
+	if cap <= 0:
+		return
+	var live: Array = _voices.get(name, []).filter(func(v): return is_instance_valid(v) and not v.is_queued_for_deletion())
+	while live.size() >= cap:
+		live.pop_front().queue_free()
+	live.append(p)
+	_voices[name] = live
+
+
+## R7-H missile thunder: per side ("missile_self" / "missile_3d") game-time gap and last variant.
+## Game time (physics frames), not wall time: Movie Maker / slow frames must not change the rhythm.
+var _missile_last := {} # side -> [time_s, variant]
+var missile_plays := {"missile_self": 0, "missile_3d": 0} # for tests
+var missile_history: Array = [] # last variants (both sides), for tests
+
+func _missile_variant(side: String) -> int:
+	var now := float(Engine.get_physics_frames()) / Engine.physics_ticks_per_second
+	var last: Array = _missile_last.get(side, [-INF, -1])
+	if now - float(last[0]) < SoundBank.MISSILE_MIN_GAP_S - 0.0001:
+		return -1
+	var v := randi() % (SoundBank.MISSILE_THUNDER.size() - 1)
+	if v >= int(last[1]) and int(last[1]) >= 0: v += 1 # never the previous variant
+	_missile_last[side] = [now, v]
+	missile_plays[side] += 1
+	missile_history.append(v)
+	if missile_history.size() > 32: missile_history.pop_front()
+	return v
+
+func live_voices(name: String) -> int:
+	return _voices.get(name, []).filter(func(v): return is_instance_valid(v) and not v.is_queued_for_deletion()).size()
 
 
 ## 界面音：语义化入口，省得各处记音量。
@@ -903,6 +948,14 @@ func is_voice_playing() -> bool:
 
 ## 世界里的声音。定位。
 func play_3d(name: String, pos: Vector3, vol_db := 0.0, pitch := 1.0, max_distance := 4500.0) -> void:
+	var voice := name
+	if name in SoundBank.MISSILE_LAUNCH_NAMES:
+		var v := _missile_variant("missile_3d")
+		if v < 0: return
+		name = SoundBank.MISSILE_THUNDER[v]
+		vol_db += SoundBank.MISSILE_THUNDER_DB[v]
+		pitch *= 1.0 + randf_range(-SoundBank.MISSILE_PITCH_JITTER, SoundBank.MISSILE_PITCH_JITTER)
+		voice = "missile_3d"
 	if _throttled(name):
 		return
 	var s := _stream(name, false)
@@ -919,12 +972,16 @@ func play_3d(name: String, pos: Vector3, vol_db := 0.0, pitch := 1.0, max_distan
 	p.pitch_scale = pitch
 	p.max_distance = max_distance
 	p.unit_size = max_distance * 0.22
+	# F15: max_db is the absolute level cap. unit_size (990 m) makes every closer source want +20 dB or more,
+	# so with the +3 default every near shot played at +3 dB whatever vol_db said. Cap it at the authored level.
+	p.max_db = p.volume_db
 	p.attenuation_model = AudioStreamPlayer3D.ATTENUATION_INVERSE_DISTANCE
 	# ★63-23：定位通道与 `play_self` 是**两个函数体**，细分总线也必须两边都接。
 	p.bus = _bus_for(name)
 	parent.add_child(p)
 	p.global_position = pos
 	_release_when_done(p, s)
+	_claim_voice(voice, p)
 	p.play()
 
 

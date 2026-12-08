@@ -112,5 +112,33 @@ func _initialize() -> void:
 	cycle.pressed = true
 	adapter.feed(cycle)
 	check(adapter.sample(3, 0.016, 1.4).aim_mode == 1, "F5 cycles aim mode")
+	# F10: mouse right/up move the aim right/up ON SCREEN for any hull roll (ADS camera rolls with the hull).
+	# Adapter convention: mouse right -> aim_delta.x < 0, mouse up -> aim_delta.y > 0.
+	for roll in [0.0, 90.0, 180.0]:
+		var rolled := Basis(Vector3.FORWARD, deg_to_rad(roll))
+		var f10 = Aim.new()
+		f10.mode = Aim.Mode.INDEPENDENT
+		f10.begin(-rolled.z)
+		var cam: Basis = Aim.safe_basis(f10.direction, rolled.y, rolled.z)
+		f10.update(Vector2(-0.1, 0.0), rolled, 0.016, false)
+		var right_ok: bool = f10.direction.dot(cam.x) > 0.09 and absf(f10.direction.dot(cam.y)) < 0.001
+		f10.begin(-rolled.z)
+		f10.update(Vector2(0.0, 0.1), rolled, 0.016, false)
+		var up_ok: bool = f10.direction.dot(cam.y) > 0.09 and absf(f10.direction.dot(cam.x)) < 0.001
+		check(right_ok and up_ok, "F10 roll %d: mouse right -> screen right, mouse up -> screen up" % int(roll))
+	# F10: elevation limit is relative to the body up (inverted hull can aim toward its own top).
+	var inv := Basis(Vector3.FORWARD, PI)
+	var lim = Aim.new()
+	lim.mode = Aim.Mode.INDEPENDENT
+	lim.begin(-inv.z)
+	for i in 30: lim.update(Vector2(0.0, 0.1), inv, 0.016, false)
+	var elev := asin(clampf(lim.direction.dot(inv.y), -1.0, 1.0))
+	check(absf(elev - Aim.MAX_PITCH) < 0.001 and lim.direction.y < -0.99, "F10: inverted hull pitches up to 85 deg toward its own top (world down)")
+	# Upright: same as before (yaw about world up, pitch adds directly).
+	var up_aim = Aim.new()
+	up_aim.mode = Aim.Mode.INDEPENDENT
+	up_aim.begin(Aim.direction_of(0.3, 0.2))
+	up_aim.update(Vector2(0.25, -0.1), Basis.IDENTITY, 0.016, false)
+	check(up_aim.direction.distance_to(Aim.direction_of(0.55, 0.1)) < 0.0001, "F10: upright hull unchanged (yaw/pitch add like before)")
 	print("AIM_UNIT_RESULT ", passed, " PASS / ", failed, " FAIL")
 	quit(0 if failed == 0 else 1)

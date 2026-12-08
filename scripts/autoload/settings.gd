@@ -123,6 +123,14 @@ var alarm_muted := false
 var alarm_auto_gate := false
 var alarm_threat := false
 var engine_volume := 1.0
+## F4: other suits' engine loop (the fly-by whoosh), linear gain on top of the ENGINE bus. Default -9 dB.
+## Not a bus: the sub-bus suite pins every bus default to 100%. Console key: set_ext_engine_volume().
+var ext_engine_volume := 0.0  # 12-07 user: other suits silent by default; console ENG VOL raises it
+
+func set_ext_engine_volume(v: float) -> void:
+	ext_engine_volume = clampf(v, 0.0, 1.0)
+	save_config()
+	changed.emit()
 
 # ============================================================ 镜头（第十四轮 A4）
 #
@@ -595,6 +603,16 @@ func _ensure_buses() -> void:
 		AudioServer.add_bus(idx)
 		AudioServer.set_bus_name(idx, bus_name)
 		AudioServer.set_bus_send(idx, str(BUS_PARENT.get(bus_name, "Master")))
+	# F15: safety limiter on Master so any remaining overlap never clips (0 dBFS = audible distortion).
+	var has_limiter := false
+	for i in AudioServer.get_bus_effect_count(0):
+		has_limiter = has_limiter or AudioServer.get_bus_effect(0, i) is AudioEffectHardLimiter
+	if not has_limiter:
+		var lim := AudioEffectHardLimiter.new()
+		lim.ceiling_db = MASTER_CEILING_DB
+		AudioServer.add_bus_effect(0, lim)
+
+const MASTER_CEILING_DB := -1.0
 
 
 func bus_index(bus_name: String) -> int:
@@ -767,7 +785,7 @@ const PERSISTED_VARS := [
 	# ★63-23：六条音量细分通道。它们**必须**在这张表里，否则隔离期读的是
 	# 玩家自己拖过的值 ⇒ 「默认 100%」这类断言在别人机器上红。
 	"vulcan_volume", "saber_volume", "rifle_volume",
-	"funnel_volume", "alarm_volume", "engine_volume",
+	"funnel_volume", "alarm_volume", "engine_volume", "ext_engine_volume",
 	"alarm_muted",
 ]
 
@@ -836,6 +854,7 @@ func save_config() -> void:
 	cfg.set_value("audio", "alarm_volume", alarm_volume)
 	cfg.set_value("audio", "alarm_muted", alarm_muted)
 	cfg.set_value("audio", "engine_volume", engine_volume)
+	cfg.set_value("audio", "ext_engine_volume", ext_engine_volume)
 	cfg.set_value("camera", "roll_index", cam_roll_index)
 	cfg.set_value("camera", "shake_index", cam_shake_index)
 	cfg.set_value("camera", "reduce_motion", reduce_motion)
@@ -883,6 +902,7 @@ func load_config() -> void:
 		var vol_key := str(BUS_VAR[bus_name])
 		set(vol_key, clampf(float(cfg.get_value("audio", vol_key, get(vol_key))), 0.0, 1.0))
 	alarm_muted = bool(cfg.get_value("audio", "alarm_muted", alarm_muted))
+	ext_engine_volume = clampf(float(cfg.get_value("audio", "ext_engine_volume", ext_engine_volume)), 0.0, 1.0)
 	resolution_index = clampi(resolution_index, 0, RESOLUTIONS.size() - 1)
 	# 镜头：**索引必须夹取**，否则老存档里没有这几项、或以后档位数量变了，
 	# 会直接越界（`CAM_ROLL_STEPS[i]` 崩在这里，而设置页一进去就崩）

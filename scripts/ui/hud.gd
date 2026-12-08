@@ -1186,9 +1186,22 @@ func setup(p: PlayerController, cam: ChaseCamera, l: LockOnSystem) -> void:
 	lock = l
 	if p != null and not p.notice.is_connected(push_notice):
 		p.notice.connect(push_notice)
+	# R6-A: saber cooldown refusal -> REFUSED card (same key as the old testbed hook, so a double connect just refreshes it).
+	if p != null and p.has_signal("saber_refused") and not p.saber_refused.is_connected(_on_saber_refused):
+		p.saber_refused.connect(_on_saber_refused)
+	if p != null and p.has_signal("missile_refused") and not p.missile_refused.is_connected(_on_missile_refused):
+		p.missile_refused.connect(_on_missile_refused)
 	# 开局也抓一次快照：INTRO 画面要显示机体名，那会儿还没结算。
 	# 这也是"快照而不是实时读"的好处 —— 两个阶段共用同一份数据，不会有一处忘了取。
 	capture_result()
+
+
+func _on_saber_refused(left: float) -> void:
+	notify.push("saber_cd", notify.Kind.SABER, "SABER: REFUSED — COOLDOWN", "剩余 %.1f s" % left, left)
+
+
+func _on_missile_refused(left: float) -> void:
+	notify.push("msl_cd", notify.Kind.INFO, "MISSILE: REFUSED — SALVO COOLDOWN", "剩余 %.1f s" % left, maxf(left, 0.6))
 
 
 func push_notice(text: String, seconds := 1.4) -> void:
@@ -1290,6 +1303,9 @@ func _draw_third_person() -> void:
 	_begin_magnifier_ui()
 	if player != null and is_instance_valid(player):
 		ThirdPersonHUD.draw(self)
+		if _sim_player():  # R4: same markers / lock frame / missile triangles as the cockpit, over the 3D Y
+			preload("res://scripts/ui/xi_aim_markers.gd").targets(self)
+			preload("res://scripts/ui/xi_aim_markers.gd").incoming(self)
 		_draw_threat_layer()
 		_draw_allies()
 		_draw_beacons()
@@ -2077,9 +2093,7 @@ func _draw_threat_layer() -> void:
 	var engaged: Array = []
 	if player.has_method("threats"):
 		engaged = Interceptor.engaged_targets(player)
-	if _sim_player():  # V2-12: warm-white missile triangles (ART-005 item 3)
-		preload("res://scripts/ui/xi_aim_markers.gd").missiles(self, threat_list, sel)
-		return
+	if _sim_player(): return  # F6: Simulation draws missiles from _draw_target (its threat cache is not refreshed)
 	var me_px := Vector2(size.x * 0.5, size.y * 0.92)
 	if _visible(player.global_position):
 		me_px = _project(player.global_position)
@@ -2169,17 +2183,24 @@ func _draw_flight_path_marker() -> void:
 	if not _visible(fpm_world):
 		return
 	var p := _project(fpm_world)
-	draw_arc(p, 9.0, 0.0, TAU, 20, HUD_DIM, UILayout.LINE_STRUCT, true)
-	draw_line(p + Vector2(-14, 0), p + Vector2(-9, 0), HUD_DIM, UILayout.LINE_STRUCT, true)
-	draw_line(p + Vector2(9, 0), p + Vector2(14, 0), HUD_DIM, UILayout.LINE_STRUCT, true)
-	draw_line(p + Vector2(0, -14), p + Vector2(0, -9), HUD_DIM, UILayout.LINE_STRUCT, true)
+	var col := HUD_DIM
+	if _sim_player():  # F9: film grey-blue (pan_ink), only at speed: hidden < 80 m/s, fades in to full at 100 m/s
+		col = Color(0.784, 0.8, 0.863, 0.8 * smoothstep(80.0, 100.0, vel.length()))
+		if col.a <= 0.0: return
+		var casing := Color(0.043, 0.055, 0.102, col.a * 0.5)
+		draw_arc(p, 9.0, 0.0, TAU, 20, casing, UILayout.LINE_STRUCT + 2.0, true)
+	draw_arc(p, 9.0, 0.0, TAU, 20, col, UILayout.LINE_STRUCT, true)
+	draw_line(p + Vector2(-14, 0), p + Vector2(-9, 0), col, UILayout.LINE_STRUCT, true)
+	draw_line(p + Vector2(9, 0), p + Vector2(14, 0), col, UILayout.LINE_STRUCT, true)
+	draw_line(p + Vector2(0, -14), p + Vector2(0, -9), col, UILayout.LINE_STRUCT, true)
 
 
 # ============================================================ 目标
 
 func _draw_target() -> void:
-	if _sim_player():  # V2-12: Simulation markers / lock frame (xi_aim_markers.gd)
+	if _sim_player():  # V2-12: Simulation markers / lock frame + incoming missiles (xi_aim_markers.gd)
 		preload("res://scripts/ui/xi_aim_markers.gd").targets(self)
+		preload("res://scripts/ui/xi_aim_markers.gd").incoming(self)
 		return
 	if _compact_cockpit():
 		_cockpit_readouts.target(self)
@@ -3810,10 +3831,18 @@ func _draw_weapon_block() -> void:
 		# 这是需求里「火力分散」的**可见性**的一半：如果不显示，"锁了 3 个"在玩家看来
 		# 只是"导弹莫名其妙变弱了"。K = 1 时后缀是空串 ⇒ 单目标时的显示与改动前逐字相同。
 		var funnel_value := "本形态无"
+		var xi: bool = player.profile.id in [SuitProfile.Id.XI, SuitProfile.Id.XI_FINAL]
+		# R6-A (user 12-08): Xi's F row is the forearm/knee missiles (84); skirt funnels get their own row (H).
+		var msl_left := int(ThirdPersonHUD._ammo(player, "missiles_left", player.funnel_count)) if xi else player.funnel_count
 		if player.profile.has_missiles:
-			funnel_value = "%d  %s%s" % [player.funnel_count, lock_text, _salvo_spread_text()]
-		_weapon_row(y, _key("fire_missile"), "浮游导弹", funnel_value,
-			HUD if player.funnel_count > 0 else DANGER)
+			funnel_value = "%d  %s%s" % [msl_left, lock_text, _salvo_spread_text()]
+		_weapon_row(y, _key("fire_missile"), "导弹" if xi else "浮游导弹", funnel_value,
+			HUD if msl_left > 0 else DANGER)
+		if xi:
+			y += step
+			var skirt := int(ThirdPersonHUD._ammo(player, "skirt_funnels_left", 10))
+			_weapon_row(y, _key("funnel_missile") if InputMap.has_action("funnel_missile") else "H", "浮游导弹", "%d" % skirt,
+				HUD if skirt > 0 else DANGER)
 
 	y += step
 	_weapon_row(y, _key("flares"), "干扰弹", "装填 %.1fs" % player.flare_reload_left if player.flare_reload_left > 0 else "%d" % player.flare_count,
@@ -4551,6 +4580,9 @@ func _draw_warnings() -> void:
 	# 于是"字幕和语音是不是同一句"可以在测试里问 `warn_lines()`，
 	# 不需要去读 `_draw()` —— `_draw()` 在无头环境里画不出东西。
 	for row: Dictionary in warn_lines(_warn_state, _warn_clearance, _ground_word()):
+		if _sim_player():  # E5: no mid-screen text in Simulation; the warning rides a top-right card while it holds
+			notify.push("warn:" + str(row["key"]), notify.Kind.HIT, str(row["text"]), "告警持续中", 1.0)
+			continue
 		var st: Dictionary = WARN_STYLE[str(row["key"])]
 		var flash := float(st["flash"])
 		if flash <= 0.0 or int(_flash * flash) % 2 == 0:
@@ -4568,6 +4600,11 @@ func _feed_guard_cards() -> void:
 	var guard = player.melee_guard
 	if guard.impact_left > 0.0: notify.push("saber", notify.Kind.SABER, "光束军刀受限", "剩余 %.1f s" % guard.impact_left, guard.impact_left)
 	if guard.slow_left > 0.0: notify.push("slow", notify.Kind.SLOW, "减速 90%", "剩余 %.1f s" % guard.slow_left, guard.slow_left)
+	if guard.elapsed < guard.BAR_TIME and guard.result != "被近战命中":  # E5 (the hit has its own card below): the centre guard bar becomes a card; its countdown line = time left to react
+		var open: bool = absf(guard.elapsed - guard.center) <= guard.WINDOW * 0.5 and not guard.attempted
+		var title: String = guard.result if guard.result != "" else ("近战键：格挡（踏板上不能举盾）" if player.has_pedal() else "近战键：格挡 / 举盾键：防御")
+		notify.push("guard", notify.Kind.SABER, title,
+			"现在格挡！" if open else "剩余 %.1f s" % (guard.BAR_TIME - guard.elapsed), guard.BAR_TIME - guard.elapsed)
 	if guard.result != _guard_result_seen:
 		_guard_result_seen = guard.result
 		if guard.result == "被近战命中": notify.push("hit", notify.Kind.HIT, "被近战命中")

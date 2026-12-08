@@ -547,6 +547,7 @@ var model_fsm: ModelAnimFSM = ModelAnimFSM.create(null)
 ## 此时一切是空操作。与 `model_fsm` 的"永不 null"契约**不同**：
 ## 形态层是可选增强，多用一层哑机只会让 `_tick_cruise_morph()` 白白多判一次。
 var _cruise_form: CruiseFormModifier
+var _cruise_toe: CruiseToeModifier # F11 cruise toe point (Xi only)
 ## 巡航形态**曲线层**（`_cruise_form` 的升级版 · N42·十三）。与它**互斥**：
 ## 曲线层可用时走曲线层，否则回退 `_cruise_form`。
 ##
@@ -1892,6 +1893,12 @@ func _setup_cruise_form() -> void:
 	_form_curve = null
 	if _model_skel == null or model_anim == null or not model_anim.ready:
 		return
+	if _cruise_toe != null and is_instance_valid(_cruise_toe):
+		_cruise_toe.queue_free()
+	_cruise_toe = CruiseToeModifier.setup(_model_skel) if XiMovieMotion.supports(self) else null
+	if _cruise_toe != null:
+		_model_skel.add_child(_cruise_toe)
+		_cruise_toe.morph = cruise_morph
 	# ★★ N42·二十一 方案 B（2026-09-27）：形态改由**动作**表达 ⇒ 形态层让位。
 	#
 	# 两套载体（`SkeletonModifier3D` 与 `AnimationPlayer`）作用于**同一批骨**，
@@ -2884,6 +2891,7 @@ func _update_engine_audio(delta := 0.0) -> void:
 	# 敌机的引擎再按难度调低一点底噪，免得远距离糊住整个声场
 	if not is_player:
 		want_db -= 4.0
+		want_db += linear_to_db(maxf(Settings.ext_engine_volume, 0.001)) # F4: fly-by whoosh volume (console adjustable)
 	# ★ 起播淡入：从静音值升到 `want_db`，1.2 s 内走完。
 	#
 	# ⚠️ 在 **dB 空间**里插值（不是"把线性音量乘 ramp"）：
@@ -2894,6 +2902,7 @@ func _update_engine_audio(delta := 0.0) -> void:
 	#   稳态要是差了 1e-6 dB，全量回归里"稳态与旧公式逐位相同"那条判据就成了假绿。
 	var ramp := 1.0 if ENGINE_FADE_IN <= 0.0 else clampf(_engine_age / ENGINE_FADE_IN, 0.0, 1.0)
 	_engine.volume_db = want_db if ramp >= 1.0 else lerpf(ENGINE_SILENT_DB, want_db, ramp)
+	_engine.max_db = _engine.volume_db # F15: max_db is an absolute ceiling; the +3 default let near passes reach +3 dB
 
 
 func _build_collision() -> void:
@@ -3775,6 +3784,8 @@ func _tick_cruise_morph(delta: float) -> void:
 	# 曲线层与两点层**互斥**（`_setup_cruise_form()` 里二选一）⇒ 两个都推一遍，
 	# 另一个必是 null。两者的 `morph` 语义**逐字相同**
 	#（0 = 常态 = 完全空操作，1 = 巡航形态）。
+	if _cruise_toe != null:
+		_cruise_toe.morph = cruise_morph
 	if _form_curve != null:
 		_form_curve.morph = cruise_morph
 	elif _cruise_form != null:
@@ -4774,7 +4785,7 @@ func fire_funnel(target: Node3D, salvo_cooldown := -1.0) -> bool:
 			# 烟要留在**挂架那儿**才读得出"是从这里弹出去的"。
 			# ⚠️ 粒子数由 `FX.MISSILE_LAUNCH_PUFF` 压到 18 —— 一次扳机 3 发，
 			# 用 `smoke_burst` 的默认值 150 会变成 450 粒子只为"一小团烟"。
-			FX.smoke_burst(projectile_container, origin, 0.35, 1.2, FX.MISSILE_LAUNCH_PUFF)
+			FX.smoke_burst(projectile_container, origin, FX.MISSILE_LAUNCH_PUFF_SCALE, FX.MISSILE_LAUNCH_PUFF_LIFE, FX.MISSILE_LAUNCH_PUFF)
 			# 每一发离架都给一次反馈（基类是空实现，见 `_on_funnel_launch()`）。
 			# ⚠️ **必须逐发调**，不能在循环外面调一次：三发是**每隔 `funnel_interval`
 			# 一次扳机**打出去的，而一次扳机里这三发是同一帧出去的 ——
@@ -5543,7 +5554,11 @@ func _show_blade() -> void:
 	# 同上：柯西的主色是绿，其余机体的 `saber_beam_color` 是 alpha=0 ⇒ 老粉白。
 	# 长度不再写死 —— 双头剑（柯西：前 15 / 后 9）由 `SuitProfile` 给。
 	var rear: float = profile.saber_blade_rear if profile.saber_double else 0.0
-	_blade = FX.beam_blade_pair(profile.saber_blade_front, rear, profile.saber_beam_color)
+	if profile.id in [SuitProfile.Id.XI, SuitProfile.Id.XI_FINAL]:
+		# R7-F: less white core / energy so additive layers do not clip the green blade to white.
+		_blade = FX.beam_blade_pair(profile.saber_blade_front, rear, profile.saber_beam_color, FX.SABER_XI_CORE_WHITE, FX.SABER_XI_ENERGY)
+	else:
+		_blade = FX.beam_blade_pair(profile.saber_blade_front, rear, profile.saber_beam_color)
 	# Keep every variant's blade outside the hidden placeholder subtree, including
 	# Arizeus' unskinned flight form. Skeletal models follow their real hand.
 	_blade_anchor = Node3D.new()

@@ -16,6 +16,8 @@ const ART := {
 	"tag": ["hud/lock/lock_tag_blank.png", 150, 110, 480],
 	"y": ["hud/aim/reticle_y_normal.png", 500, 470, 1000],
 	"y_on": ["hud/aim/reticle_y_on_target.png", 500, 470, 1000],
+	"y3d": ["hud/aim/reticle_y_3d_normal.png", 500, 470, 1000],
+	"y3d_on": ["hud/aim/reticle_y_3d_on_target.png", 500, 470, 1000],
 	"muzzle": ["hud/aim/reticle_muzzle_normal.png", 55, 34, 110],
 	"muzzle_limit": ["hud/aim/reticle_muzzle_limit.png", 55, 34, 110],
 	"spread": ["hud/aim/spread_circle.png", 150, 150, 300],
@@ -107,6 +109,17 @@ static func targets(h) -> void:
 			if tr.unit.get_ref() == tgt and tr.identified: name = str(tgt.display_name)
 	h._text(tag_at + Vector2(150, 10) * f * 0.6, name, fs, Color(LABEL, 0.95))
 	h._text(tag_at + Vector2(150, 10) * f * 0.6 + Vector2(0, fs * 1.2), dist_text(h.lock.range_to_target()), fs, Color(INK, 0.85))
+
+## F6: Simulation never refreshes PlayerController's threat cache, so read the live missiles aimed at us directly;
+## "tti" here is range / closing speed (range if not closing), only used to pick the tracked one.
+static func incoming(h) -> void:
+	var list := []
+	for m in h.get_tree().get_nodes_in_group("missiles"):
+		if not (m is Node3D) or not is_instance_valid(m) or m.get("target") != h.player: continue
+		var d: float = m.global_position.distance_to(h.player.global_position)
+		var closing: float = float(m.get("speed")) if m.get("speed") != null else 0.0
+		list.append({"missile": m, "tti": d / closing if closing > 1.0 else d})
+	if not list.is_empty(): missiles(h, list, null)
 
 ## hud._draw_threat_layer() for the Simulation player: warm-white triangle along the missile's screen heading.
 static func missiles(h, threat_list: Array, sel) -> void:

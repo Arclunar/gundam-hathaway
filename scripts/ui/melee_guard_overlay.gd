@@ -13,7 +13,7 @@ func _draw():
 		draw_string(font,Vector2(size.x*0.5-95,size.y*0.585),"光束军刀受限  %.1fs"%guard.impact_left,HORIZONTAL_ALIGNMENT_LEFT,-1,15,Color(1,0.65,0.35))
 	if guard.slow_left>0 and not cards:
 		draw_string(font,Vector2(size.x*0.5-95,size.y*0.605),"减速90%%  %.1fs"%guard.slow_left,HORIZONTAL_ALIGNMENT_LEFT,-1,14,Color(1,0.74,0.42))
-	if guard.elapsed>=guard.BAR_TIME:return
+	if guard.elapsed>=guard.BAR_TIME or cards:return # E5: Simulation shows the guard prompt as a top-right card (hud._feed_guard_cards)
 	var rect=Rect2(Vector2(size.x*0.5-140,size.y*0.56),Vector2(280,10)) # above the cockpit centre screen (SPD/ALT)
 	draw_style_box(panel(),rect.grow(7))
 	draw_rect(rect,Color(0.12,0.18,0.23,0.95))

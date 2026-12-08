@@ -1,3 +1,5 @@
+# SUPERSEDED by build_r7d_shield_front.py (R7-D, 2026-12-08): it now builds the *_cruise shield clips with their own
+# left-arm solve. Do NOT re-run this script - it would overwrite them with the normal-form arm on the cruise body.
 # MOT-006 cruise variants: shield_{up,hold,down}_cruise.
 # Body = movie rig's embedded cruise_idle (the clip that actually plays at runtime: the main instance
 # wins over same-named extras). Left-arm chain = per-frame local pose of the delivered MOT-006 clips.

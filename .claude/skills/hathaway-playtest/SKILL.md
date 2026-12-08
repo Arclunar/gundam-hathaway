@@ -12,7 +12,9 @@ Godot 4.7.1. Console exe (use this for tests, it prints to stdout):
 1. 程序员 and 美术师 may run Godot, one process at a time (shared `.godot` cache). Before running, create `work/godot.lock` containing your role + time; delete it when done. If it exists, wait.
 2. Prefer `--headless`. Windowed runs pop a game window on the user's screen: at most one windowed round per stage, announce it in the delivery, never rerun to "make it pass".
 3. Run only the tests related to the change. No full-suite runs unless the architect asks (stage S7).
-4. Report PASS/FAIL/NOT RUN with the real command and counts. A failure is reported, not retried away.
+4. Never send OS-level input (PowerShell mouse_event/SendInput, window focus tricks) — it can hit the user's own running game. Inject input only inside Godot (Input.parse_input_event / viewport.push_input) in a process you launched, and only kill processes whose PID you started.
+5. Never read, write or run `D:\Life_Program\Hathaway_play` — it is the user's isolated playtest copy (synced by `xi_play_sync.cmd`, own .godot and user dir).
+6. Report PASS/FAIL/NOT RUN with the real command and counts. A failure is reported, not retried away.
 
 ## Headless unit tests
 ```

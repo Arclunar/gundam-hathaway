@@ -11,7 +11,7 @@ const HOLD := 0.11
 const FADE := 0.45 # spec §8 v2b
 const WIDTH := 4.4
 const FLASH_ENERGY := 1.5 # spec §8: impact/muzzle flash energy 6 -> 9, relative to the texture's own level
-const RING_COLOR := Color("#FFE0F0")
+const RING_COLOR := Color("#8CFFA6") # R7-F: Xi beam is green
 const RING_ALPHA := 0.45
 const MUZZLE_FLASH_M := 12.0
 static var _material: ShaderMaterial
@@ -74,6 +74,7 @@ var host: Node3D # D1: the whole beam rides the shooter's translation; direction
 var host_offset := Vector3.ZERO
 var length_m := RANGE
 var width_m := WIDTH # D7: charge shots are wider
+var fade_s := FADE
 var age := 0.0
 var _beam: MeshInstance3D
 var _flash: Sprite3D
@@ -84,6 +85,7 @@ static func spawn(container: Node, shooter: Node3D, from: Vector3, dir: Vector3,
 	var fx: Node3D = preload("res://scripts/simulation/xi_beam.gd").new()
 	fx.host = shooter
 	fx.width_m = WIDTH * width_mult
+	fx.fade_s = FADE * (1.0 + 0.5 * (width_mult - 1.0)) # E11: charge afterglow lasts longer (x1.75 at full)
 	fx.length_m = maxf(from.distance_to(end), 1.0)
 	container.add_child(fx)
 	fx.global_position = from
@@ -100,6 +102,7 @@ func _build(end: Vector3, hit: bool) -> void:
 	var quad := QuadMesh.new()
 	quad.size = Vector2(1, 1)
 	quad.center_offset = Vector3(0, 0.5, 0)
+	quad.subdivide_depth = 63 # E4: 64 segments along the beam (spaced cubically in the shader)
 	_beam.mesh = quad
 	_beam.material_override = _shared_material()
 	_beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -108,7 +111,7 @@ func _build(end: Vector3, hit: bool) -> void:
 	_beam.set_instance_shader_parameter("length_m", length_m)
 	_beam.set_instance_shader_parameter("width_m", width_m)
 	_beam.set_instance_shader_parameter("hold", HOLD)
-	_beam.set_instance_shader_parameter("fade", FADE)
+	_beam.set_instance_shader_parameter("fade", fade_s)
 	_beam.set_instance_shader_parameter("age", 0.0)
 	_flash = Sprite3D.new()
 	_flash.texture = MUZZLE_FLARE
@@ -135,7 +138,7 @@ func _process(delta: float) -> void:
 	# D1: hold and afterglow both stay in the shooter's moving frame (translation only).
 	if is_instance_valid(host): global_position = host.global_position + host_offset
 	if is_instance_valid(_beam): _beam.set_instance_shader_parameter("age", age)
-	_shared_material().set_shader_parameter("root_fade_m", 25.0 if Settings.first_person else 4.0) # spec §10.1
+	_shared_material().set_shader_parameter("root_fade_m", 8.0 if Settings.first_person else 4.0) # spec §10.6: 1P 25 -> 8 m (near end read too dark vs film)
 	if is_instance_valid(_flash):
 		var level := muzzle_style(_flash, MUZZLE_FLASH_M) * FLASH_ENERGY
 		_flash.modulate = Color(level, level, level, 1.0 - clampf(age / HOLD, 0.0, 1.0))
@@ -156,5 +159,5 @@ func _process(delta: float) -> void:
 		_impact[0].modulate = Color(flash_level, flash_level, flash_level, pow(1.0 - decay, 2.0))
 		_impact[1].pixel_size = capped_pixel_size(_impact[1], lerpf(20.0, 200.0, ease_ring) * distance_gain, 0.10)
 		_impact[1].modulate = Color(RING_COLOR, RING_ALPHA * (1.0 - k_ring))
-	if age > HOLD + FADE: queue_free()
+	if age > HOLD + fade_s: queue_free()
 

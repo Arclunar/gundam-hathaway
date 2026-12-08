@@ -4,8 +4,6 @@ extends RefCounted
 ## graduations move with the world (compass for heading, horizon for pitch). Drawn every frame.
 const INK := Color("#C8CCDC")
 const CASING := Color("#0B0E1A")
-const HEADING_EL := 14.0
-const HEADING_WINDOW := 12.0
 const PITCH_AZ := 8.0
 const PITCH_WINDOW := 20.0
 
@@ -39,25 +37,7 @@ static func draw(h) -> void:
 	var att := attitude(h.player.global_basis)
 	var font := _font()
 	var font_px := maxi(int(h.size.y * 0.012), 10)
-	# ---- heading tape: tick k drawn at az = k - heading, wraps 0/360
-	var heading := att.x
-	for k in range(int(floor(heading - HEADING_WINDOW)), int(ceil(heading + HEADING_WINDOW)) + 1):
-		var az: float = wrapf(float(k) - heading, -180.0, 180.0)
-		if absf(az) > HEADING_WINDOW: continue
-		var fade := clampf((HEADING_WINDOW - absf(az)) / 3.0, 0.0, 1.0)
-		var deg := posmod(k, 360)
-		var long := deg % 5 == 0
-		_seg(h, _point(h, az, HEADING_EL), _point(h, az, HEADING_EL + (0.68 if long else 0.36)), 0.75 * fade)
-		if deg % 10 == 0:
-			var label: String = {0: "N", 90: "E", 180: "S", 270: "W"}.get(deg, "%03d" % deg)
-			var p := _point(h, az, HEADING_EL + 1.04)
-			if p.is_finite(): h.draw_string(font, p - Vector2(font_px * 0.9, 0), label, HORIZONTAL_ALIGNMENT_CENTER, font_px * 1.8, font_px, Color(INK, 0.6 * fade))
-	_seg(h, _point(h, 0.0, 17.0), _point(h, 0.0, 13.2), 0.7)
-	var caret := _point(h, 0.0, HEADING_EL - 0.5)
-	if caret.is_finite():
-		var s := font_px * 0.45
-		_seg(h, caret + Vector2(-s, s), caret, 0.9)
-		_seg(h, caret, caret + Vector2(s, s), 0.9)
+	# F5 (user 12-07): the short heading tape is gone; heading now reads off the world-fixed long bus (cockpit_panorama).
 	# ---- pitch ladder: graduation P at el = P - pitch; negative pitch drawn broken
 	var pitch := att.y
 	for side: float in [-1.0, 1.0]:

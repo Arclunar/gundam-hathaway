@@ -241,3 +241,29 @@ max_width_frac 改为 0.05 的实验也有用：如果可见宽度不减半，�
 
 ### 10.5 v3.5 charge width cap (2026-12-05)
 Freeze frame `work/xi_testbed/d7_charge_full_beam_3p.png` (150 m, across the view): with the v3.4 cap a full-charge shot (width ×2.5) read the same as a normal shot, because both hit `max_width_frac`. New uniforms: `base_width_m` 4.4 (= xi_beam.gd WIDTH) and `charge_cap_mult` 1.6. The cap becomes `max_width_frac × clamp(width_m / base_width_m, 1, 1.6)`, so a full charge may reach 16% H. Normal shots are unchanged. Status: Original.
+
+### 10.6 E4 / E11 review (美术师, 2026-12-07)
+Compared: `work/beam_shape/e4b_1p_hit.png` and `e11_side150_x1.0/x2.5.png` against the film still 射击敌人准星和光束 (comparison `work/art/cmp_e4_row1.png`, `cmp_e11_row.png`).
+- E4 shape: passes. No kink along the beam, and the tail now fades out softly instead of cutting off hard.
+- E11 charge: passes. At 150 m the full-charge shot is visibly about 2.5× the normal width: white core, pink band and blue-violet edge all scale up together, with no hard strip edge.
+- Gap to the film (not changed): in the film the first-person beam is brightest and widest at the end nearest the viewer (about 12% H at the screen edge). In-game the first-person near end is dimmed by `root_fade_m` = 25 m (set by xi_beam.gd), so the beam appears to start mid-screen and has less presence. Suggestion for the programmer: lower first-person root_fade_m to about 8 m, then compare again. Shader parameters unchanged in this round.
+
+## R7-F 绿色光束（2026-12-08，用户："柯西高达的光束是绿色的"）
+取代上文所有粉色 / 品红 / 蓝紫色值（v3.2 的 `bloom_color #9E80FF` 依据的「放大对象特效」剧照不是柯西开火画面）。
+
+影片依据：`assets/arts/visual/射击敌人准星和光束.png`（本地剧照，B 站转载截图；**时间码未记录 —— Pending**，需在本地影片里补查）。
+光束横截面取样（x = 1500 列，从中心向外）：`#FEFEFE`（焰心，削顶白）→ `#BDFBE6` → `#7EFCAF` → `#59F689` → `#4FF27B` → `#32DB5D`（饱和绿外晕）→ `#149F38` → `#0F6931`（深绿泛光边缘）。
+
+| 部位 | 旧值 | R7-F | 位置 |
+|---|---|---|---|
+| core_color | `#FFE8FF` | `#E8FFED`（白偏薄荷，影片焰心削顶后的边缘色） | xi_beam.gdshader |
+| halo_color | `#FF4DD9` | `#38F266`（取 #4FF27B–#32DB5D，略提饱和，避免被白芯吞掉） | 同上 |
+| bloom_color | `#9E80FF` | `#149E45`（#149F38 → #0F6931） | 同上 |
+| 蓄力光束 | 同一 shader | 同上（不另设色） | — |
+| 枪口闪光 `muzzle_flare(_nostar).png`、命中环 `impact_ring.png` | 粉 / 淡紫边 | 色相旋转到绿（ImageMagick `-modulate 100,160,8` 再 `100,130,78`） | assets/vfx/xi_beam/ |
+| 命中闪光 `impact_flash.png` | 奶白 | 淡绿（`-modulate 100,220,139`） | 同上 |
+| 命中环 RING_COLOR | `#FFE0F0` | **`#8CFFA6`**（交程序员改 xi_beam.gd:14） | scripts/simulation/xi_beam.gd |
+| 武器块 MAG / 模式条 | `#FF9AE8` | `#7DF29A` | scripts/ui/xi_weapon_block.gd |
+| 军刀刀身 | 外刃 = 主色、芯 = 主色→白 0.72，两层加法叠加后削顶成白 | 柯西：芯只向白混 0.15，两层颜色 ×0.55（unshaded 材质只吃颜色不吃 emission energy）—— `FX.beam_blade_pair(front, rear, tint, FX.SABER_XI_CORE_WHITE, FX.SABER_XI_ENERGY)`；其他机体用默认参数，外观不变 | scripts/world/fx.gd（调用点 flight_body.gd:5557 归程序员） |
+
+证据：`work/art/r7f_compare_sheet.png`（影片 / 1P 光束 / 1P 蓄力 / 3P 光束 / 军刀 旧 vs 柯西）；测试 `tests/test_ui_r7f_sim.gd`。

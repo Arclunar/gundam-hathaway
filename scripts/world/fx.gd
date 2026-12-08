@@ -491,14 +491,23 @@ static func beam_blade(length := 15.0, tint := Color(0.0, 0.0, 0.0, 0.0)) -> Nod
 ##
 ## 用户原话：「光束军刀刀身在游戏内不显示（柯西是双头剑，上长下短）」
 ## ⇒ 长度来自 `SuitProfile.saber_blade_front / saber_blade_rear`，不再写死在调用点。
+## R7-F: `core_white` (how far the inner core is pushed to white) and `energy_scale` default to the old look,
+## so every existing caller is unchanged; the Xi passes SABER_XI_CORE_WHITE / SABER_XI_ENERGY to keep its green.
 static func beam_blade_pair(front := 15.0, rear := 0.0,
-		tint := Color(0.0, 0.0, 0.0, 0.0)) -> Node3D:
+		tint := Color(0.0, 0.0, 0.0, 0.0), core_white := 0.72, energy_scale := 1.0) -> Node3D:
 	var root := Node3D.new()
 	root.name = "SaberBlade"
-	_add_blade_half(root, front, tint, -1.0)      # 前刃：沿 −Z
+	_add_blade_half(root, front, tint, -1.0, core_white, energy_scale)      # 前刃：沿 −Z
 	if rear > 0.0:
-		_add_blade_half(root, rear, tint, 1.0)    # 后刃：沿 +Z
+		_add_blade_half(root, rear, tint, 1.0, core_white, energy_scale)    # 后刃：沿 +Z
 	return root
+
+static func _scaled(c: Color, k: float) -> Color:
+	return c if k == 1.0 else Color(c.r * k, c.g * k, c.b * k, c.a)
+
+## Xi saber (R7-F, film: green blade with a pale-green, not white, core).
+const SABER_XI_CORE_WHITE := 0.15
+const SABER_XI_ENERGY := 0.55  # colour scale: outer + core sum stays under 1 except the green channel
 
 
 ## 造**一半**刀刃（外层刃 + 内层芯）并挂进 `root`。
@@ -510,7 +519,7 @@ static func beam_blade_pair(front := 15.0, rear := 0.0,
 ## ⚠️ 这条"刃尖朝外"不是装饰：`top_radius` 0.42 / `bottom_radius` 0.16 是
 ## 靠着**收细的那一端**去读"刀往哪边劈"的（见上面 `beam_blade` 的老注释）。
 ## 前后两半如果都朝同一侧收细，双头剑看起来就是"两根长短不一的棍子连着"。
-static func _add_blade_half(root: Node3D, length: float, tint: Color, dir: float) -> void:
+static func _add_blade_half(root: Node3D, length: float, tint: Color, dir: float, core_white := 0.72, energy_scale := 1.0) -> void:
 	# 外层刃：主色半透明，粗——远处也读得出「一道光刃」。
 	# 「没指定」时 `saber_tint_of()` 返回老粉白，所以老机体的画面逐位不变。
 	var blade := MeshInstance3D.new()
@@ -520,7 +529,9 @@ static func _add_blade_half(root: Node3D, length: float, tint: Color, dir: float
 	cyl.height = length
 	cyl.radial_segments = 8
 	cyl.rings = 1
-	cyl.material = _additive(saber_tint_of(tint), 7.0)
+	# Unshaded additive: emission energy is ignored, colour is what's drawn; outer + core add up, so the Xi
+	# recipe scales the colours (not the energy) to keep the sum under 1 and the blade reading green.
+	cyl.material = _additive(_scaled(saber_tint_of(tint), energy_scale), 7.0)
 	blade.mesh = cyl
 	# 圆柱默认沿 Y；转到 Z 轴并沿 `dir` 从握把向外伸出
 	blade.rotation_degrees = Vector3(-90.0 * dir, 0, 0)
@@ -535,7 +546,7 @@ static func _add_blade_half(root: Node3D, length: float, tint: Color, dir: float
 	core_mesh.height = length * 0.94
 	core_mesh.radial_segments = 6
 	core_mesh.rings = 1
-	core_mesh.material = _additive(saber_core_of(tint), 12.0)
+	core_mesh.material = _additive(_scaled(saber_core_of(tint) if tint.a <= 0.0 else saber_tint_of(tint).lerp(Color.WHITE, core_white), energy_scale), 12.0)
 	core.mesh = core_mesh
 	core.rotation_degrees = blade.rotation_degrees
 	core.position = blade.position
@@ -1973,6 +1984,10 @@ static func damage_smoke(parent: Node3D, offset: Vector3, scale := 1.0) -> GPUPa
 ## 导弹**挂架弹射**那一小团烟的粒子数（DESIGN §4.4「另加两处小东西」①）。
 ## ⚠️ 远小于 `smoke_burst` 的默认值 150 —— 见那个函数 `amount` 那一段的账。
 const MISSILE_LAUNCH_PUFF := 18
+## Launch-puff size / life (R6-A 2026-12-08): scale 0.35 gave a ~10 m cloud that hid the knee launcher
+## in close third person; 0.15 keeps it to ~1 m spheres (emission r 1.2 m, 6 m/s max) that clear in 0.8 s.
+const MISSILE_LAUNCH_PUFF_SCALE := 0.15
+const MISSILE_LAUNCH_PUFF_LIFE := 0.8
 
 ## 被干扰弹骗走的弹，在烟里自爆时**多叠的那一层烟**的粒子数（DESIGN §4.4 另加②）。
 ## 比弹射那团大、比一整团掩体烟小：它的作用是"把已有的烟搅大一圈"，
@@ -2193,7 +2208,15 @@ static func missile_trail(parent: Node3D, scale := 0.5,
 	# ⚠️ 半长与偏移都取 `簇间距 / 2` ⇒ 盒子覆盖弹后方 `[0, 簇间距]`。
 	# ⚠️ 按**峰值速度**标定：弹速低时盒子比实际簇距长，相邻簇会交错重叠 ——
 	# 那只会更密、不会更稀，方向是安全的（与 `lifetime` 那条同一个道理）。
-	const EMIT_SPAN := 135.4
+	var EMIT_SPAN := 135.4
+	# R6-C: Xi micro missiles leave the film's thin grey line (ribbon) plus faint small puffs, not dense balls;
+	# no particles for the first ~15 m so the salvo doesn't bury the suit. funnel / std keep the dense column.
+	var micro: bool = "kind" in parent and str(parent.get("kind")) == "micro"
+	if micro:
+		scale *= 0.15
+		EMIT_SPAN = 24.0
+		p.emitting = false
+		parent.get_tree().create_timer(0.2, false).timeout.connect(func(): if is_instance_valid(p): p.emitting = true)
 	pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
 	pm.emission_box_extents = Vector3(0.0, 0.0, EMIT_SPAN * 0.5)
 	pm.emission_shape_offset = Vector3(0.0, 0.0, EMIT_SPAN * 0.5)
@@ -2228,15 +2251,141 @@ static func missile_trail(parent: Node3D, scale := 0.5,
 	# 2026-09-22 增厚：alpha 0.80 → 0.88 / 0.48 → 0.56 —— 弹幕里烟要读得出来，
 	# 但仍不许到 1.0（叠满一屏就糊了；suite 的"起点 < 0.95"守卫也卡着）。
 	var ramp := Gradient.new()
-	ramp.set_color(0, Color(0.86, 0.86, 0.89, 0.88))
-	ramp.add_point(0.45, Color(0.74, 0.74, 0.78, 0.56))
+	ramp.set_color(0, Color(0.70, 0.70, 0.73, 0.35) if micro else Color(0.86, 0.86, 0.89, 0.88))
+	ramp.add_point(0.45, Color(0.62, 0.62, 0.66, 0.18) if micro else Color(0.74, 0.74, 0.78, 0.56))
 	ramp.set_color(1, Color(0.62, 0.62, 0.67, 0.0))
 	pm.color_ramp = _ramp(ramp)
 	p.process_material = pm
 	p.draw_pass_1 = _trail_mesh()
 	parent.add_child(p)
+	missile_glow(parent)
 	return p
 
+
+## R4 (2026-12-07): the glow on the missile tail, per the film stills (docs/references/missiles.md).
+## Xi (own forearm/knee micro missiles, film full-salvo frame): yellow 4-point star flare.
+## Penelope (funnel missiles, the white blob coming at the Xi in the film): white jagged blob, dark core.
+## Everyone else: smaller orange exhaust glow (Original). Screen-constant size so it reads at any range, like the film.
+## Only on real missiles (needs `shooter`); test fixtures that pass a bare Node3D get nothing.
+static func missile_glow(parent: Node3D) -> Sprite3D:
+	if not "shooter" in parent: return null
+	var s = parent.get("shooter")
+	var prof = s.get("profile") if s != null and is_instance_valid(s) else null
+	var ids := preload("res://scripts/data/suit_profile.gd").Id
+	var id: int = prof.id if prof != null else -1
+	# `kind` ("micro" / "funnel") is set by the launcher; without it fall back to the shooter's suit.
+	var kind: String = str(parent.get("kind")) if "kind" in parent else ""
+	if kind == "":
+		kind = "micro" if id in [ids.XI, ids.XI_FINAL] else ("funnel" if id == ids.PENELOPE else "std")
+	var g := Sprite3D.new()
+	g.name = "MissileGlow"
+	if kind == "micro":
+		g.texture = preload("res://assets/vfx/missile/xi_star.png")
+		g.pixel_size = 0.05 / 256.0
+		g.position = Vector3(0, 0, 0.5)  # xi_micro_missile tail (1.0 m body)
+	elif kind == "funnel":
+		g.texture = preload("res://assets/vfx/missile/funnel_glow.png")
+		g.pixel_size = 0.06 / 256.0  # ~3.7 %H at fov 75 (film)
+		g.position = Vector3(0, 0, 1.0)  # xi_funnel_missile tail (2.0 m body)
+	else:
+		g.texture = preload("res://assets/vfx/missile/std_flame.png")
+		g.pixel_size = 0.04 / 256.0
+		g.position = Vector3(0, 0, 0.8)  # std_missile tail (1.6 m body)
+	g.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	g.shaded = false
+	g.double_sided = true
+	g.fixed_size = true
+	g.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	g.alpha_cut = SpriteBase3D.ALPHA_CUT_DISABLED
+	g.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(g)
+	# R7-A plume under the glow (moves with it onto exhaust_anchor). Sizes match the real bodies
+	# (micro 1.0 m / funnel 2.0 m / std 1.6 m); colours per docs/references/missiles.md "尾焰".
+	var ex := preload("res://assets/vfx/missile/missile_exhaust.gd").new()
+	ex.name = "Exhaust"
+	match kind:
+		"micro": ex.setup(parent, 0.055, 0.9, 0.6, Color(1.0, 0.92, 0.45), Color(1.0, 0.55, 0.08), Color(1.0, 0.99, 0.9))
+		"funnel": ex.setup(parent, 0.11, 1.7, 1.1, Color(1.0, 0.98, 0.92), Color(0.95, 0.85, 0.7), Color(1.0, 1.0, 1.0))
+		_: ex.setup(parent, 0.12, 1.4, 0.9, Color(1.0, 0.78, 0.4), Color(1.0, 0.4, 0.08), Color(1.0, 0.95, 0.8))
+	g.add_child(ex)
+	if kind == "funnel":
+		# R7-A1: film head-on blob is 3-4x the 0.39 m body. The fixed-size dot can't grow with distance, so a
+		# world-sized copy (blob ~1.4 m) takes over inside the 150 m LOD; the dot stays for far range.
+		var near := Sprite3D.new()
+		near.name = "FunnelGlowNear"
+		near.texture = g.texture
+		near.pixel_size = 2.3 / 256.0  # blob fills ~60 % of the texture -> ~1.4 m
+		near.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		near.shaded = false
+		near.double_sided = true
+		near.alpha_cut = SpriteBase3D.ALPHA_CUT_DISABLED
+		near.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+		near.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		near.visibility_range_end = 150.0
+		g.add_child(near)
+	return g
+
+
+## Launch-port flash used instead of moving hatches (knee / forearm / rear skirt, user 2026-12-08):
+## a white-yellow glint plus a short light for 60 ms, and the white-blue launch puff.
+## R7-E: dark three-tube port decals on the Xi knee-armour fronts and elbow ends, one BoneAttachment3D per
+## launcher so they follow Shin.* / LowerArm.*. Transforms are bone-local, calibrated from the salvo pose at full
+## weight (launch points: docs/references/motion/r6_missile_salvo.md §2.2; tubes 0.25 m apart across the launcher;
+## decal -Y = into the armour along -launch direction). Recalibrate: tests/test_ui_r7e_sim.gd -- --calibrate.
+const PORT_DECAL_SIZE := Vector3(0.78, 2.0, 0.3) # m: 3 tubes x 0.25 m wide, 2 m projection depth (launch points are mesh-surface estimates)
+const PORT_DECALS := { # launcher -> [bone, Transform3D bone-local] (calibrated 2026-12-08)
+	"msl_knee_L": ["Shin.L", Transform3D(Basis(Vector3(0.03208510950208, 0.00417602062225, 0.01347624510527), Vector3(0.0140651287511, -0.01208933629096, -0.02974091470242), Vector3(0.00110470899381, 0.03263296186924, -0.0127424839884)), Vector3(0.00265502929688, -0.05399322509766, 0.0003662109375))],
+	"msl_knee_R": ["Shin.R", Transform3D(Basis(Vector3(-0.03208509832621, 0.00417602481321, 0.01347626186907), Vector3(-0.01406514830887, -0.01208933256567, -0.02974090538919), Vector3(0.00110471248627, -0.03263296931982, 0.01274247933179)), Vector3(-0.0633544921875, -0.06659889221191, -0.00076293945313))],
+	"msl_arm_L": ["LowerArm.L", Transform3D(Basis(Vector3(-0.00158095080405, 0.01762167736888, 0.03025688789785), Vector3(0.01315775047988, -0.0277688857168, 0.01686016842723), Vector3(0.03244806081057, 0.01211890205741, -0.00536263873801)), Vector3(0.01655197143555, -0.03100204467773, 0.04033660888672))],
+	"msl_arm_R": ["LowerArm.R", Transform3D(Basis(Vector3(0.00121944, 0.01693878, 0.03066311), Vector3(-0.01453407, -0.02767167, 0.01586427), Vector3(0.03187333, -0.0132662, 0.00606088)), Vector3(-0.05561, -0.03223, 0.02533))], # R7-I: measured on the skinned mesh by 动作设计 (the mesh is not mirror-symmetric)
+}
+static func xi_port_decals(skel: Skeleton3D, table := PORT_DECALS) -> Array:
+	var out := []
+	if skel == null: return out
+	var tex: Texture2D = load("res://assets/vfx/missile/xi_port_tubes.png")
+	for launcher in table:
+		var bone: String = table[launcher][0]
+		if skel.find_bone(bone) < 0: continue
+		var att := BoneAttachment3D.new()
+		att.name = "PortDecal_" + launcher
+		att.bone_name = bone
+		skel.add_child(att)
+		var d := Decal.new()
+		d.texture_albedo = tex
+		d.size = PORT_DECAL_SIZE
+		d.transform = table[launcher][1]
+		d.albedo_mix = 0.92
+		d.upper_fade = 0.15; d.lower_fade = 0.15
+		att.add_child(d)
+		out.append(d)
+	return out
+
+static func launch_flash(parent: Node, at: Vector3, puff_scale := MISSILE_LAUNCH_PUFF_SCALE) -> Node3D:
+	var root := Node3D.new()
+	root.name = "LaunchPortFlash"
+	root.top_level = true
+	parent.add_child(root)
+	root.global_position = at
+	var g := Sprite3D.new()
+	g.texture = preload("res://assets/vfx/missile/xi_star.png")
+	g.pixel_size = 1.6 / 256.0  # ~1.6 m glint on a 28 m suit
+	g.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	g.shaded = false
+	g.alpha_cut = SpriteBase3D.ALPHA_CUT_DISABLED
+	g.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(g)
+	var l := OmniLight3D.new()
+	l.light_color = Color(1.0, 0.9, 0.6)
+	l.light_energy = 4.0
+	l.omni_range = 4.0
+	l.shadow_enabled = false
+	root.add_child(l)
+	var t := root.create_tween().set_parallel()
+	t.tween_property(g, "modulate:a", 0.0, 0.06).set_ease(Tween.EASE_IN).set_delay(0.03)  # hold the peak ~2 frames
+	t.tween_property(l, "light_energy", 0.0, 0.06).set_delay(0.03)
+	t.chain().tween_callback(root.queue_free)
+	smoke_burst(parent, at, puff_scale, MISSILE_LAUNCH_PUFF_LIFE, MISSILE_LAUNCH_PUFF)
+	return root
 
 
 ## Lit, soft-edged volume appearance for burst/exhaust/damage smoke.

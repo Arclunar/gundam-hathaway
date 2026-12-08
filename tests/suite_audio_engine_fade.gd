@@ -55,7 +55,12 @@ static func run(t: T, host: Node) -> void:
 	t.suite("AudioEngineFade / ② 行为：玩家机起播不跳变（单帧 ≤ %.0f dB）" % MAX_STEP_DB)
 	await _behaviour(t, host, true)
 	t.suite("AudioEngineFade / ③ 行为：敌机同样淡入（它是 3D 定位那一路）")
+	# F4 (12-07): other suits' engine defaults to silent (Settings.ext_engine_volume = 0, -60 dB); the fade shape
+	# is measured at full volume.
+	var saved_ext: float = Settings.ext_engine_volume
+	Settings.ext_engine_volume = 1.0
 	await _behaviour(t, host, false)
+	Settings.ext_engine_volume = saved_ext
 
 
 # ================================================================ ① 源码

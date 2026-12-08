@@ -283,12 +283,14 @@ static func spawn(container: Node, from: Vector3, dir: Vector3, target_unit: Nod
 ## `trail`：尾迹档位（见 `Trail` 的注释）。默认 `HIGH`；
 ## **全弹发射的 100 发必须传 `LOW`**，否则 9000 粒子/秒会把帧率打下去。
 static func funnel(container: Node, from: Vector3, outward: Vector3, target_unit: Node3D,
-		shooter_unit: Node3D, damage_amount := 26.0, trail := Trail.HIGH) -> Missile:
+		shooter_unit: Node3D, damage_amount := 26.0, trail := Trail.HIGH,
+		deploy := 0.55, eject_speed := 90.0, body_kind := "") -> Missile:
 	var m := _configure(from, outward, target_unit, shooter_unit, damage_amount)
 	m.trail_level = trail
 	m.damage_type = Damage.Type.FUNNEL
-	m.deploy_time = 0.55
-	m.speed = 90.0
+	m.deploy_time = deploy
+	m.speed = eject_speed
+	m.kind = body_kind
 	m.accel_time = 1.7
 	m.turn_rate = FUNNEL_TURN_RATE
 	m.turn_decay = FUNNEL_TURN_DECAY
@@ -340,7 +342,46 @@ static func _attach(container: Node, m: Missile, from: Vector3) -> void:
 	m.look_at_from_position(from, from + m.direction_seed, Vector3.UP)
 
 
-static var _body_mesh: CapsuleMesh
+## F13: real-scale GLB bodies (Xi micro 1.0 m / Penelope funnel 2.0 m / std 1.6 m, nose -Z, scale 1). Visual only:
+## hits use fuse_radius / ray casts, never the mesh, so the old 7 m capsule had no gameplay role.
+const MODEL_DIR := "res://assets/models/missiles/"
+const LOD_SWITCH_M := 150.0
+static var _models := {}
+
+static func _model(file: String) -> PackedScene:
+	if not _models.has(file):
+		_models[file] = load(MODEL_DIR + file) if ResourceLoader.exists(MODEL_DIR + file) else null
+	return _models[file]
+
+## R6: body kind "micro" | "funnel" | "std"; empty = derived from the shooter in _ready (FX.missile_glow reads it too).
+var kind := ""
+const KIND_MODEL := {"micro": "xi_micro_missile", "funnel": "xi_funnel_missile", "std": "std_missile"}
+
+func _default_kind() -> String:
+	var prof = shooter.get("profile") if shooter != null and is_instance_valid(shooter) else null
+	var id: int = prof.id if prof != null else -1
+	return "micro" if id in [SuitProfile.Id.XI, SuitProfile.Id.XI_FINAL] else ("funnel" if id == SuitProfile.Id.PENELOPE else "std")
+
+func _add_body_model() -> void:
+	var base: String = KIND_MODEL.get(kind, "std_missile")
+	for lod in [0, 1]:
+		var ps := _model(base + ("_lod1" if lod else "") + ".glb")
+		if ps == null: continue
+		var m := ps.instantiate() as Node3D
+		m.name = "Body" if lod == 0 else "BodyLod1"
+		for mi: GeometryInstance3D in m.find_children("*", "GeometryInstance3D", true, false):
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			if lod == 0: mi.visibility_range_end = LOD_SWITCH_M
+			else: mi.visibility_range_begin = LOD_SWITCH_M
+		add_child(m)
+
+## Re-home FX.missile_glow (already placed at the tail offset) onto the GLB exhaust_anchor, zeroing its local offset.
+func _attach_glow_to_anchor() -> void:
+	var glow := get_node_or_null("MissileGlow") as Node3D
+	var anchor := find_child("exhaust_anchor", true, false) as Node3D
+	if glow == null or anchor == null: return
+	glow.reparent(anchor, false)
+	glow.position = Vector3.ZERO
 
 var thunder_sting:=false
 var direction_seed := Vector3.FORWARD
@@ -350,25 +391,15 @@ func _ready() -> void:
 	# 加速度由"爬升时间"反推：速度上限改了，加速度自动跟上
 	accel = maxf(max_speed - speed, 1.0) / maxf(accel_time, 0.1)
 	add_to_group("missiles")
-	var body := MeshInstance3D.new()
-	if _body_mesh == null:
-		_body_mesh = CapsuleMesh.new()
-		_body_mesh.radius = 0.7; _body_mesh.height = 7.0
-		_body_mesh.radial_segments = 8; _body_mesh.rings = 2
-		var mat := StandardMaterial3D.new()
-		mat.albedo_color = Color(0.86, 0.86, 0.9)
-		mat.metallic = 0.75; mat.roughness = 0.35
-		_body_mesh.material = mat
-	body.mesh = _body_mesh
-	body.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	body.rotation_degrees = Vector3(90, 0, 0)
-	add_child(body)
+	if kind == "": kind = _default_kind()
+	_add_body_model()
 	# 2026-09-22 增厚：scale 参数 0.55 → 0.65（与 fx.gd 的尺寸上调叠加，柱径约 +85%）。
 	# Budget only visual smoke; every missile retains full guidance and damage.
 	var smoke_allowed := Settings.effects_quality>0 or get_tree().get_node_count_in_group("budget_missile_smoke") < 64
 	if smoke_allowed:
 		var smoke := FX.missile_trail(self, 0.65, mini(trail_amount(trail_level),12) if Settings.effects_quality==0 else trail_amount(trail_level))
 		smoke.add_to_group("budget_missile_smoke")
+	_attach_glow_to_anchor()
 	# ---- 连续烟带（轮 40）：**长度**由它负责，上面那串粒子球负责近端的**体积感** ----
 	#
 	# 分工是用户 2026-09-28 定的（「烟带 + 烟团都做」）。两边各管一头：

@@ -123,7 +123,7 @@ static func draw(h) -> void:
 	_radar(h, g["radar"])
 	_status(h, v)
 	_contacts(h, v)
-	_target(h, u)
+	if not h._sim_player(): _target(h, u)  # R4: Simulation uses the panorama marker set (hud._draw_third_person)
 	_rifle_feedback(h, u)
 	_notices(h, v)
 	h.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
@@ -328,6 +328,11 @@ static func _thunderbolt_weapons(h,r:Rect2)->void:
 	_text(h,r.position+Vector2(0,151),"X 切换近战 · R 换弹",10,DIM)
 	if p.weapons_locked():_text(h,r.position+Vector2(0,-24),"武器封锁 %.1fs"%p.thunder_lock_left,13,RED)
 
+## Logic-layer ammo field if the player has it, else test-data meta, else the fallback.
+static func _ammo(p, field: String, fallback):
+	if field in p: return p.get(field)
+	return p.get_meta(field, fallback)
+
 static func _weapon_cell(h, r: Rect2, key: String, name: String, value: String, ratio := -1.0, col := WHITE, value_size := 18) -> void:
 	_text(h, r.position, name, 11, WHITE)
 	_right(h, Vector2(r.end.x, r.position.y + 2), value, value_size, col)
@@ -456,6 +461,12 @@ static func _weapons(h, r: Rect2) -> void:
 		missile_value = "%d/16" % (p.funnel_count/108)
 		if p.funnel_reload_left>0:
 			missile_value += " · %.0fs" % ceilf(p.funnel_reload_left)
+	var xi: bool = p.profile.id in [SuitProfile.Id.XI, SuitProfile.Id.XI_FINAL]
+	if xi and p.funnel_reload_left <= 0:  # R6-A: F = forearm/knee missiles, 84 rounds (user 12-08)
+		missile_name = "导弹"
+		var left := int(_ammo(p, "missiles_left", p.funnel_count))
+		missile_value = "%02d" % left
+		missile_ratio = left / 84.0
 	if p.is_regz():
 		missile_name = p.regz_weapons.mode_name()
 		missile_value = "%03d%%" % int(p.regz_weapons.charge/2.5*100) if p.regz_weapons.irradiation else ("LOCK" if is_instance_valid(p.regz_weapons.selected) else "右键瞄准")
@@ -477,6 +488,10 @@ static func _weapons(h, r: Rect2) -> void:
 		_weapon_cell(h, cell, h._key("fire_gun"), gun_name, gun_value, -1, RED if p.vulcan_overheated else WHITE)
 	cell.position.x += width + 24
 	_weapon_cell(h, cell, h._key("flares"), "干扰弹", "装填 %.1fs" % p.flare_reload_left if p.flare_reload_left > 0 else "%02d" % p.flare_count, -1, WHITE if p.flare_count > 0 else AMBER)
+	if xi:  # R6-A: rear-skirt funnel missiles on their own key (H), 10 rounds
+		var skirt := int(_ammo(p, "skirt_funnels_left", 10))
+		var skirt_key: String = h._key("funnel_missile") if InputMap.has_action("funnel_missile") else "H"
+		_weapon_cell(h, Rect2(r.position + Vector2(width + 24, 104), Vector2(width, 36)), skirt_key, "浮游导弹", "%02d" % skirt, skirt / 10.0, WHITE if skirt > 0 else AMBER)
 	# Penelope shares the primary trigger; make the cannon a readable weapon cell.
 	if p.profile.id == SuitProfile.Id.PENELOPE and p.cannon_available():
 		var cannon_value := "READY"

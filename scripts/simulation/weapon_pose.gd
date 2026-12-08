@@ -23,13 +23,14 @@ const TORSO_PITCH_LIMIT := deg_to_rad(12.0)
 var chest := -1
 # Head look layer (G6): fastest layer, only while RMB aiming; remainder after the torso twist.
 const HEAD_RESPONSE := 20.0
-const HEAD_YAW_LIMIT := deg_to_rad(60.0)
+const HEAD_YAW_LIMIT := deg_to_rad(30.0) # user 12-07: head turns at most 30 deg left/right
 const HEAD_PITCH_LIMIT := deg_to_rad(40.0)
+const HEAD_MAX_YAW_RATE := deg_to_rad(150.0) # F2: free look crossing behind (+70 -> -70 deg) turns, never snaps
 var head := -1
 var head_look := Vector2.ZERO
 ## V2-05: head follow for third-person free look (yaw-left+, pitch-up+ radians), null = none.
 var look_override = null
-const LOOK_YAW_LIMIT := deg_to_rad(70.0)
+const LOOK_YAW_LIMIT := deg_to_rad(30.0) # user 12-07: was 70
 const LOOK_UP_LIMIT := deg_to_rad(50.0)
 const LOOK_DOWN_LIMIT := deg_to_rad(30.0)
 var torso := Vector2.ZERO # applied yaw-left / pitch-up radians
@@ -142,7 +143,9 @@ func evaluate(command, raised: float, target: Vector3, dt: float):
 			want_head = Vector2(clampf(look_override.x,-LOOK_YAW_LIMIT,LOOK_YAW_LIMIT),clampf(look_override.y,-LOOK_DOWN_LIMIT,LOOK_UP_LIMIT))
 		elif command.fps_aim and to_target.length_squared() > 0.0001:
 			want_head = Vector2(clampf(atan2(-to_target.x,-to_target.z)-torso.x,-HEAD_YAW_LIMIT,HEAD_YAW_LIMIT),clampf(asin(clampf(to_target.normalized().y,-1.0,1.0))-torso.y,-HEAD_PITCH_LIMIT,HEAD_PITCH_LIMIT))
-		head_look = head_look.lerp(want_head,1.0-exp(-HEAD_RESPONSE*dt))
+		var next_head := head_look.lerp(want_head,1.0-exp(-HEAD_RESPONSE*dt))
+		next_head.x = move_toward(head_look.x, next_head.x, HEAD_MAX_YAW_RATE*dt)
+		head_look = next_head
 		if head_look.length() > 0.0005: _twist(head,Quaternion(by,head_look.x)*Quaternion(bx,head_look.y))
 	if slashing: return result # right-arm IK and gun grip yield to the slash clip
 	sk.force_update_all_bone_transforms()

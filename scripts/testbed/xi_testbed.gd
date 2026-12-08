@@ -9,6 +9,19 @@ var hud: FlightHUD
 var projectiles: Node3D
 var units: Node3D
 var banner: Label
+var build_id := "" # E10: git short hash (+"*" when the tree has local changes), shown on the banner
+
+## E10: which build is running. git may be missing (exported build) -> "unknown".
+static func git_build_id() -> String:
+	var out := []
+	if OS.execute("git", ["-C", ProjectSettings.globalize_path("res://"), "rev-parse", "--short", "HEAD"], out) != 0 or out.is_empty():
+		var stamp := FileAccess.get_file_as_string("res://build_id.txt").strip_edges().get_slice("
+", 0) # play copy has no .git; sync script writes this
+		return stamp if stamp != "" else "unknown"
+	var id := String(out[0]).strip_edges()
+	var dirty := []
+	OS.execute("git", ["-C", ProjectSettings.globalize_path("res://"), "status", "--porcelain", "--untracked-files=no"], dirty)
+	return id + ("*" if not dirty.is_empty() and not String(dirty[0]).strip_edges().is_empty() else "")
 var resetting := false
 var checks := 0
 var failures := 0
@@ -35,8 +48,9 @@ func _ready() -> void:
 	Settings.first_person = true
 	var args := OS.get_cmdline_user_args()
 	smoke = "--smoke" in args
-	focus_free = smoke or "--weapon-smoke" in args or "--enemy-smoke" in args or "--anim-smoke" in args or "--combat2-smoke" in args
+	focus_free = smoke or "--weapon-smoke" in args or "--enemy-smoke" in args or "--anim-smoke" in args or "--combat2-smoke" in args or "--beam-shape" in args or "--demo" in args or "--audio-probe" in args
 	simulation_mode = "--simulation" in args
+	build_id = git_build_id()
 	enemies_enabled = "--enemies" in args
 	var output_index := args.find("--output")
 	if output_index >= 0 and args.size() > output_index + 1:
@@ -88,12 +102,31 @@ func _ready() -> void:
 	_spawn_player()
 	await _frames(10)
 	if not is_instance_valid(player) or not is_instance_valid(hud.player) or chase.target != player or (simulation_mode and not player.simulation_ready):
-		banner.text = "STARTUP FAILED / player, camera or HUD initialization failed. See Godot log."
+		banner.text = "启动失败：玩家、相机或 HUD 初始化失败，请查看 Godot 日志。"
 		push_error("XI_TESTBED_STARTUP_FAILED")
 		if smoke: get_tree().quit(1)
 		return
 	print("XI_TESTBED_READY: one XI, Pacific night; mode=", "Simulation V0.2" if simulation_mode else "Classic")
 	if "--enemy-smoke" in args: await _enemy_smoke()
+	if "--beam-shape" in args: # E4/E11, windowed
+		var probe = preload("res://scripts/testbed/beam_shape_probe.gd").new()
+		add_child(probe)
+		var bad: int = await probe.run()
+		print("BEAM_SHAPE_RESULT ", probe.checks, " PASS / ", bad, " FAIL")
+		get_tree().quit(0 if bad == 0 else 1)
+		return
+	if "--audio-probe" in args: # loud fly-by diagnosis (windowed: needs a real mixer)
+		var ap = preload("res://scripts/testbed/xi_audio_probe.gd").new()
+		add_child(ap)
+		var res: Dictionary = await ap.run(self)
+		get_tree().quit(0 if res["fails"] == 0 else 1)
+		return
+	if "--demo" in args: # F12, recorded by xi_demo_record.cmd
+		var demo = preload("res://scripts/testbed/xi_demo.gd").new()
+		add_child(demo)
+		await demo.run(self)
+		get_tree().quit(0)
+		return
 	if "--anim-smoke" in args: await _anim_smoke()
 	if "--combat2-smoke" in args: await _combat2_smoke()
 	if smoke:
@@ -206,7 +239,7 @@ func _process(_delta: float) -> void:
 	chase.boost_amount = player.boost_intensity
 	player.set_model_visible((not Settings.first_person or (simulation_mode and player.input_adapter.cockpit_show_body)) and player.alive) # D9
 	chase.set_look_back(Input.is_action_pressed("look_back"))
-	banner.text = "XI / PACIFIC NIGHT | F1 cockpit / exterior | F7 reset | F8 screenshot | F9 dual screen | F10 QUIT\nW/S pitch · A/D roll · Q/E yaw · Shift boost · Ctrl hover · LMB rifle · R reload · Z transform\nEsc pause / resume | M instrument page | hold MMB head look | local damage unavailable"
+	banner.text = "XI / 太平洋夜间 | F1 驾驶舱/外视角 | F7 重置 | F8 截图 | F9 双屏 | F10 退出\nW/S 俯仰 · A/D 滚转 · Q/E 偏航 · Shift 加速 · Ctrl 悬停 · 左键 步枪 · R 换弹 · Z 变形\nEsc 暂停/继续 | M 仪表页 | 按住中键 转头 | 局部损伤：不可用"
 	if simulation_mode:
 		var adapter = player.input_adapter
 		var can_capture: bool = adapter.mouse_flight and player.controls_enabled and not get_tree().paused and get_window().has_focus() and not focus_free
@@ -216,20 +249,21 @@ func _process(_delta: float) -> void:
 			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 		elif can_capture and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
-		banner.text = "SIMULATION V0.2 | F6 Classic | F7 reset | F1 view | F8 capture | F9 dual | F10 QUIT
-W/S/A/D/Q/E thrust (air drag when released) · Space+A/D roll · mouse = target attitude · Z cruise form %s
-Shift stronger thrust · Ctrl/X brake · F4 mouse flight %s · MMB head look
-LMB rifle · hold 2 vulcan (with LMB) · 3 saber (press again for combo) · F missiles (Space+F single/stream)
-Tab target · back side button shield · RMB aim (+front side = independent) · F5 aim %s · R reload | %.1f m/s / %.2f rad/s" % ["ON" if adapter.cruise else "OFF", "ON" if adapter.mouse_flight else "OFF", ["Hybrid","Independent","Full Follow"][adapter.aim_mode], player.dynamics.linear_velocity.length(), player.dynamics.angular_velocity.length()]
+		banner.text = "模拟操控 V0.2 | F6 切到经典 | F7 重置 | F1 视角 | F8 截图 | F9 双屏 | F10 退出
+W/S/A/D/Q/E 推进（松开靠空气阻力减速）· Space+A/D 滚转 · 鼠标 = 目标姿态 · Z 巡航形态 %s
+Shift 加大推力 · Ctrl/X 制动 · F4 鼠标飞行 %s · 按住中键 转头 · F2 舱内显示机身 · F3 散布圈 · F11 舱内中控
+左键 步枪（滚轮切模式：%s）· 按住 2 火神炮（可与左键同时）· 3 光束军刀（再按连击）· F 导弹（Space+F 单发/连发）
+Tab 切目标 · 后侧键 举盾 · 右键 瞄准（+前侧键 = 独立瞄准）· F5 瞄准 %s · C 火控锁定 %s · R 换弹 | %.1f m/s / %.2f rad/s" % ["开" if adapter.cruise else "关", "开" if adapter.mouse_flight else "关", player.combat.MODE_NAMES[player.combat.mode], ["混合","独立","完全跟随"][adapter.aim_mode], "开" if adapter.automatic_fire_control else "关", player.dynamics.linear_velocity.length(), player.dynamics.angular_velocity.length()]
 	else:
-		banner.text = "CLASSIC | F6 Simulation | " + banner.text
+		banner.text = "经典 | F6 切到模拟 | " + banner.text
 	if enemies_enabled:
 		var alive_count := 0
 		for ai in enemy_nodes:
 			if is_instance_valid(ai) and ai.alive: alive_count += 1
-		banner.text += "\nENEMIES Gustav x2 | alive %d | N respawn | enemy shots %d | hits on Xi %d (Xi invincible)" % [alive_count, enemy_shots, player_hits]
-	if get_tree().paused: banner.text +="\nPAUSED — Esc resumes / F7 resets / F10 quits"
-	elif not player.alive: banner.text += "\nPLAYER DESTROYED — F7 resets"
+		banner.text += "\n敌机 古斯塔夫 ×2 | 存活 %d | N 重生 | 敌方射击 %d | 命中 Xi %d（Xi 无敌）" % [alive_count, enemy_shots, player_hits]
+	if get_tree().paused: banner.text +="\n已暂停 — Esc 继续 / F7 重置 / F10 退出"
+	elif not player.alive: banner.text += "\n机体被击毁 — F7 重置"
+	banner.text = "版本 %s | " % build_id + banner.text
 
 func _input(event: InputEvent) -> void:
 	if not event is InputEventKey or not event.pressed or event.echo: return
@@ -345,7 +379,7 @@ func _anim_smoke() -> void:
 	var head_yaw: float = player.weapon_pose.head_look.x
 	print("V2_ORBIT orbit=", chase.orbit, " head_look=", player.weapon_pose.head_look)
 	_check(absf(chase.orbit.x - deg_to_rad(120.0)) < 0.05, "MMB orbits the camera freely around the hull (120 deg, screen_relative)")
-	_check(head_yaw < 0.0 and absf(head_yaw) <= deg_to_rad(70.0) + 0.01 and absf(head_yaw) > deg_to_rad(60.0), "head follows right but stops at 70 deg")
+	_check(head_yaw < 0.0 and absf(head_yaw) <= deg_to_rad(30.0) + 0.01 and absf(head_yaw) > deg_to_rad(25.0), "head follows right but stops at 30 deg")
 	await _shot("v2_mmb_orbit")
 	mmb.pressed = false
 	Input.parse_input_event(mmb)
@@ -357,6 +391,16 @@ func _anim_smoke() -> void:
 	_check(player.cruise_morph > 0.99 and player.in_cruise_form(), "Z enters cruise form (morph %.2f)" % player.cruise_morph)
 	_check(absf(player.command.speed_scale - 1.5) < 0.01, "cruise raises the speed limit to 1.5x")
 	await _shot("v2_cruise_on")
+	# F11: cruise toe point — the modifier's written Foot.L rotation matches the GLB pose (<1 deg).
+	var toe = player._cruise_toe
+	_check(toe != null, "F11: CruiseToeModifier attached")
+	if toe != null:
+		await _render_frames(2)
+		var tq: Quaternion = toe.target_of("Foot.L")
+		var got: Quaternion = toe.last_written.get("Foot.L", Quaternion.IDENTITY)
+		var qdeg := func(a: Quaternion, b: Quaternion) -> float: return rad_to_deg(2.0 * acos(clampf(absf(a.dot(b)), 0.0, 1.0)))
+		_check(qdeg.call(got, tq) < 1.0 and qdeg.call(tq, Quaternion(-0.13052, -0.10653, -0.00155, 0.98570)) < 0.5, "F11: cruise Foot.L pose within 1 deg of the GLB pose (%.2f deg, table %.3f deg)" % [qdeg.call(got, tq), qdeg.call(tq, Quaternion(-0.13052, -0.10653, -0.00155, 0.98570))])
+		await _pose_shots("", 0.0, "f11_cruise_toe_%s", ["B"])
 	await _mouse_button(MOUSE_BUTTON_RIGHT, true)
 	await _frames(60)
 	_check(player.cruise_morph > 0.99, "D2: RMB aiming keeps cruise form")
@@ -372,7 +416,7 @@ func _anim_smoke() -> void:
 		await _frames(1)
 	# D2-c state 2: live, with runtime pose layers (AceMotion/GunMotion/weapon_pose) active, mid shield_hold_cruise.
 	if player.model_fsm.current_action() == "shield_hold_cruise":
-		_check_arm_keys("hold (live, runtime layers)", D2C_KEYS["hold"])
+		_check_arm_keys("hold (live, runtime layers)", _d2c_keys("hold", 1.0))
 	await _mouse_button(MOUSE_BUTTON_XBUTTON1, false)
 	for i in 60:
 		var act: String = player.model_fsm.current_action()
@@ -395,11 +439,14 @@ func _anim_smoke() -> void:
 	# D2-c: idle first (explicit cruise idle), every clip played without blend; bone angles vs the GLB keys.
 	var cruise_idle: String = player.model_anim.idle_cruise_action
 	for shot in [["idle", cruise_idle, 0.0], ["up", "shield_up_cruise", 0.267], ["hold", "shield_hold_cruise", 1.0], ["down", "shield_down_cruise", 0.133]]:
-		await _pose_shots(shot[1], shot[2], "d2b_%s_" + shot[0], ["A", "B"], D2C_KEYS.get(shot[0], {}))
+		await _pose_shots(shot[1], shot[2], "d2b_%s_" + shot[0], ["A", "B"], _d2c_keys(shot[0], shot[2]) if shot[0] != "idle" else {})
 	await _key(KEY_Z, true)
 	await _key(KEY_Z, false)
 	await _frames(90)
 	_check(player.cruise_morph < 0.01, "Z leaves cruise form")
+	if toe != null:
+		await _render_frames(2)
+		_check(toe.morph < 0.01 and toe.last_written.is_empty(), "F11: leaving cruise releases the feet (no override; morph %.4f, %d written)" % [toe.morph, toe.last_written.size()])
 	await _pose_shots("shield_hold", 1.0, "d2b_%s_hold_normal", ["A"])
 	await _shot("v2_cruise_off")
 	await _key(KEY_SHIFT, true)
@@ -409,6 +456,97 @@ func _anim_smoke() -> void:
 	await _key(KEY_W, false)
 	await _key(KEY_SHIFT, false)
 	_check(player._detect_timer == null or player._detect_timer.is_stopped(), "D3: no periodic xi_detect beep in Simulation")
+	# F2: 3P free look swinging the view across 180 deg behind: head yaw turns at <= HEAD_MAX_YAW_RATE.
+	Settings.first_person = false
+	await _mouse_button(MOUSE_BUTTON_MIDDLE, true)
+	chase.orbit = Vector2(deg_to_rad(178.0), 0.0)
+	await _frames(90)
+	var yaw0: float = player.weapon_pose.head_look.x
+	chase.orbit = Vector2(deg_to_rad(-178.0), 0.0)
+	var max_step := 0.0
+	var prev: float = yaw0
+	for i in 90:
+		await _frames(1)
+		max_step = maxf(max_step, absf(player.weapon_pose.head_look.x - prev))
+		prev = player.weapon_pose.head_look.x
+	await _mouse_button(MOUSE_BUTTON_MIDDLE, false)
+	var limit_step: float = player.weapon_pose.HEAD_MAX_YAW_RATE / 60.0 * 1.05
+	_check(absf(yaw0 - prev) > deg_to_rad(50.0) and max_step <= limit_step, "F2: head crosses %.0f -> %.0f deg at <= %.1f deg/frame (max %.1f)" % [rad_to_deg(yaw0), rad_to_deg(prev), rad_to_deg(limit_step), rad_to_deg(max_step)])
+	# E6: 3P Y reticle is a depth-tested billboard on the camera->aim ray, beyond the hull; hidden in 1P.
+	await _frames(5)
+	var yr: Sprite3D = player.y_reticle_3d
+	var eye: Vector3 = chase.global_position
+	var on_ray: float = (yr.global_position - eye).normalized().dot((player.desired_aim_point - eye).normalized()) if yr else 0.0
+	_check(yr != null and yr.visible and not yr.no_depth_test and on_ray > 0.9999 and eye.distance_to(yr.global_position) > eye.distance_to(player.global_position), "E6: 3P Y reticle billboard on the aim ray, behind the hull, depth-tested")
+	await _shot("e6_y_reticle_3d")
+	# F1: cockpit camera up follows the hull at 90 / 180 deg roll.
+	Settings.first_person = true
+	for roll in [90.0, 180.0]:
+		player.dynamics.attitude = Basis(Vector3.FORWARD, deg_to_rad(roll))
+		player.dynamics.target_attitude = player.dynamics.attitude
+		player.dynamics.cruise_heading = player.dynamics.attitude
+		await _frames(30)
+		var up_dot: float = chase.global_basis.y.dot(player.global_basis.y)
+		_check(up_dot > 0.98, "F1: cockpit camera up = hull up at %d deg roll (dot %.3f)" % [roll, up_dot])
+		if roll == 180.0: await _shot("f1_cockpit_inverted")
+	_check(not player.y_reticle_3d.visible, "E6: 3D Y reticle hidden in the cockpit view")
+	player.dynamics.attitude = Basis.IDENTITY
+	player.dynamics.target_attitude = Basis.IDENTITY
+	player.dynamics.cruise_heading = Basis.IDENTITY
+	# G1: in-cabin console screens hidden by default, F11 toggles, F9 dual screen always hides.
+	await _frames(10)
+	var composite: Control = get_tree().root.find_child("XiCabinComposite", true, false)
+	_check(composite != null and not composite.visible, "G1: cockpit console screens hidden by default")
+	await _key(KEY_F11, true)
+	await _key(KEY_F11, false)
+	await _frames(3)
+	_check(composite != null and composite.visible, "G1: F11 shows the cockpit console screens")
+	var cabin = composite.get_parent() if composite else null
+	if cabin: cabin.touch_console.active = true # what F9 dual screen sets
+	await _frames(3)
+	_check(composite != null and not composite.visible, "G1: dual screen keeps them hidden even when F11 is on")
+	if cabin: cabin.touch_console.active = false
+	await _frames(3)
+	await _shot("g1_cockpit_console_on")
+	await _key(KEY_F11, true)
+	await _key(KEY_F11, false)
+	await _frames(3)
+	_check(composite != null and not composite.visible, "G1: F11 again hides them")
+	await _shot("g1_cockpit_console_off")
+	# R7-H: cockpit hull stays hidden, but the shield (+ left forearm) shows while it is up / lowering.
+	var parts_ok := true
+	for src in player.model_root.find_children("*", "MeshInstance3D", true, false):
+		if src.name not in player.COCKPIT_SHIELD_PARTS: continue
+		var arr: Array = src.mesh.surface_get_arrays(0)
+		var bones: PackedInt32Array = arr[Mesh.ARRAY_BONES]
+		var wts: PackedFloat32Array = arr[Mesh.ARRAY_WEIGHTS]
+		var n: int = (arr[Mesh.ARRAY_VERTEX] as PackedVector3Array).size()
+		var per: int = bones.size() / n
+		var la := 0
+		for v in range(0, n, 7): # sampled
+			var best := 0
+			for k in per:
+				if wts[v * per + k] > wts[v * per + best]: best = k
+			if player._model_skel.get_bone_name(src.skin.get_bind_bone(bones[v * per + best])) == "LowerArm.L" or src.skin.get_bind_name(bones[v * per + best]) == &"LowerArm.L": la += 1
+		parts_ok = parts_ok and la >= int(ceil(n / 7.0)) * 0.95
+	_check(parts_ok, "R7-H: the cockpit shield parts are skinned to LowerArm.L (shield + forearm plate)")
+	await _mouse_button(MOUSE_BUTTON_XBUTTON1, true)
+	await _frames(40)
+	var cs: Node3D = player.cockpit_shield
+	_check(player.shield_up and cs != null and cs.is_visible_in_tree() and cs.get_child_count() == 2 and not player.model_visible(), "R7-H: cockpit + shield up -> only the shield parts show, hull stays hidden")
+	await _shot("r7h_cockpit_shield")
+	await _mouse_button(MOUSE_BUTTON_XBUTTON1, false)
+	for i in 90:
+		if not player.model_fsm.current_action().begins_with("shield"): break
+		await _frames(1)
+	await _frames(2)
+	_check(cs != null and not cs.visible, "R7-H: shield lowered -> the cockpit shield parts hide again")
+	# R7-H: the guard prompt counts down in Simulation (melee_guard.tick was never called; card froze at 2.0 s).
+	player.melee_guard.elapsed = 0.0
+	await _frames(30)
+	_check(player.melee_guard.elapsed > 0.4, "R7-H: guard prompt timer advances in Simulation (%.2f s after 0.5 s)" % player.melee_guard.elapsed)
+	Settings.first_person = false
+	await _frames(20)
 	# D6: inverted hull + E -> "up" in the body frame (matches thrust).
 	var dyn = player.dynamics
 	dyn.attitude = Basis(Vector3.FORWARD, PI)
@@ -573,27 +711,177 @@ func _combat2_smoke() -> void:
 	var guns_after: int = guns[0]
 	await _frames(20)
 	_check(guns[0] == guns_after, "vulcan stops when 2 is released")
-	# Missiles: F = 4, Space+F tap = 1, Space+F hold = stream
+	# R6/F14 missiles: F = 12-round full salvo (4 launchers x 3 tubes, 37.5 ms ripple, 1.2 s cooldown),
+	# Space+F tap = 1 / hold = stream (knees alternate, empty knee -> forearm), H = rear-skirt funnel pair.
 	await _frames(90)
+	var tps := Engine.physics_ticks_per_second
+	var refused_m := [0]
+	player.missile_refused.connect(func(_left): refused_m[0] += 1)
+	_check(player.missile_ammo_total() == 84 and player.funnel_count == 84, "R6: 84 missiles (4 launchers x 3 tubes x 7), funnel_count mirrors it (%d)" % player.missile_ammo_total())
 	var m0: int = player.missiles_launched
+	var beams := [0]
+	player.beam_fired.connect(func(): beams[0] += 1)
+	var b0: int = beams[0]
+	var snd0: int = Audio.missile_plays["missile_self"]
+	Audio.missile_history.clear()
 	await _key(KEY_F, true)
 	await _key(KEY_F, false)
-	await _frames(5)
-	_check(player.missiles_launched - m0 == 4, "F tap launches 4 (%d)" % (player.missiles_launched - m0))
-	await _frames(90)
+	await _mouse_button(MOUSE_BUTTON_LEFT, true) # trigger held through the salvo: ignored, not queued
+	# Clip time at the first launch (key helpers wait render frames, so wall-clock frame counts drift when windowed).
+	var first_t := -1.0
+	for i in int(0.5 * tps):
+		if player.missiles_launched > m0:
+			first_t = player.salvo_pose.t if player.salvo_pose != null else -1.0
+			break
+		await _frames(1)
+	_check(first_t >= 0.24 - 1.0 / tps and first_t < 0.24 + 2.0 / tps, "R6: first round waits for the clip's launch time 0.24 s (first out at clip t %.3f s)" % first_t)
+	await _frames(int(0.25 * tps))
+	var sp: MissileSalvoModifier = player.salvo_pose
+	var arm_err := -1.0
+	if sp != null and sp.last_written.has("UpperArm.R") and sp.last_t >= 0.25 and sp.last_t <= 0.9:
+		var q: Quaternion = sp.last_written["UpperArm.R"]
+		arm_err = rad_to_deg(2.0 * acos(clampf(absf(q.dot(sp.clip_rotation("UpperArm.R", sp.last_t))), 0.0, 1.0)))
+	_check(sp != null and arm_err >= 0.0 and arm_err < 0.1, "R6: mid-salvo right arm = clip pose, IK overridden (%.3f deg at t %.2f)" % [arm_err, sp.last_t if sp else -1.0])
+	# R7-C: muzzles = bone origin + measured offset. Ground truth = BoneAttachment3D (follows the modifier's
+	# output; get_bone_global_pose outside the modification pass would read the un-modified pose).
+	var h: float = player.profile.target_height
+	var atts := {}
+	for bn in ["Shin.L", "Shin.R", "LowerArm.L", "LowerArm.R", "Hand.L"]:
+		var att := BoneAttachment3D.new()
+		att.bone_name = bn
+		player._model_skel.add_child(att)
+		atts[bn] = att
+	await _frames(2)
+	var to_model: Basis = player.model_pivot.global_basis.orthonormalized().inverse()
+	var err := {}
+	var fwd_ok := true
+	var worst := 0.0
+	for l in player.LAUNCHER_BONE:
+		var att: BoneAttachment3D = atts[player.LAUNCHER_BONE[l]]
+		var want: Vector3 = att.global_transform * (player._launcher_local[l] as Vector3)
+		var got: Vector3 = player.global_transform * player.launcher_anchor(l)
+		worst = maxf(worst, got.distance_to(want))
+		err[l] = snappedf(got.distance_to(want), 0.01)
+		var d: Vector3 = to_model * (got - att.global_position)
+		if l.begins_with("msl_knee_"): fwd_ok = fwd_ok and d.z < 0.0
+	_check(worst < 0.3 and fwd_ok, "R7-C: mid-salvo muzzles = BoneAttachment pose + measured offset, in front of their bones (err m %s)" % [err])
+	var kz: float = (to_model * (player.global_transform * player.launcher_anchor("msl_knee_R"))).z
+	var az: float = (to_model * (player.global_transform * player.launcher_anchor("msl_arm_R"))).z
+	_check(kz < az, "R7-C: knees are the most forward launchers in the salvo pose (knee R %.1f, elbow R %.1f, model z)" % [kz, az])
+	var al_: Vector3 = player.global_transform * player.launcher_anchor("msl_arm_L")
+	_check(al_.distance_to(atts["LowerArm.L"].global_position) < al_.distance_to(atts["Hand.L"].global_position), "R7-C: arm muzzle sits at the elbow (LowerArm), not the wrist")
+	for att in atts.values(): att.queue_free()
+	var pivot_g: Basis = player.model_pivot.global_basis.orthonormalized().inverse()
+	var dk: Vector3 = pivot_g * player.launcher_dir("msl_knee_L")
+	var da: Vector3 = pivot_g * player.launcher_dir("msl_arm_R")
+	_check(dk.z < -0.9 and dk.y < 0.0 and da.z < -0.6 and da.y < -0.3 and signf(da.x) == signf(player.rig_anchor("LowerArm.R").x), "R7-C: (model frame) knee fires forward-down, elbow forward-down-out (knee %s, elbow R %s)" % [dk, da])
+	# F13: Xi micro missiles use the GLB (+LOD1), no capsule, glow on exhaust_anchor, short deploy.
+	var mine := get_tree().get_nodes_in_group("missiles").filter(func(m): return m.shooter == player)
+	var mm: Node3D = mine[-1] if not mine.is_empty() else null
+	_check(mm != null and mm.get_node_or_null("Body") != null and mm.get_node_or_null("BodyLod1") != null and mm.find_children("*", "MeshInstance3D", false, false).is_empty(), "F13: Xi missile = GLB body + LOD1, no capsule")
+	_check(mm != null and mm.kind == "micro" and str(mm.get_node("Body").scene_file_path).ends_with("xi_micro_missile.glb"), "R6: F missiles are kind micro -> xi_micro_missile.glb")
+	var anchor: Node3D = mm.find_child("exhaust_anchor", true, false) if mm != null else null
+	var glow: Node3D = anchor.get_node_or_null("MissileGlow") if anchor != null else null
+	_check(glow != null and glow.position == Vector3.ZERO and absf(anchor.position.z - 0.5) < 0.05, "F13: glow sits on exhaust_anchor (z %.2f), no double offset" % (anchor.position.z if anchor else -1.0))
+	_check(mm != null and mm.deploy_time <= 0.1, "R5: Simulation missile deploy <= 0.1 s (%.2f)" % (mm.deploy_time if mm else -1.0))
+	await _paused_side_shot("r6_salvo_mid", player.global_position, -player.global_basis.z, player.global_basis.y, player.profile.target_height * 1.8)
+	await _frames(int(0.3 * tps))
+	await _mouse_button(MOUSE_BUTTON_LEFT, false)
+	_check(beams[0] == b0, "R6: LMB during the salvo fires no beam (%d)" % (beams[0] - b0))
+	_check(player.missiles_launched - m0 == 12, "R6: F launches a 12-round salvo (%d)" % (player.missiles_launched - m0))
+	var claps: int = Audio.missile_plays["missile_self"] - snd0
+	var hist: Array = Audio.missile_history
+	var no_repeat := true
+	for i in range(1, hist.size()): no_repeat = no_repeat and hist[i] != hist[i - 1]
+	_check(claps >= 3 and claps <= 6, "R7-H: a 12-round salvo makes 3-6 thunder claps (MIN_GAP %.2f s): %d" % [SoundBank.MISSILE_MIN_GAP_S, claps])
+	_check(no_repeat and hist.size() >= 3, "R7-H: thunder variants rotate, never the same twice in a row (%s)" % [hist])
+	var cuts_ok := true
+	for n in SoundBank.MISSILE_THUNDER: cuts_ok = cuts_ok and ResourceLoader.exists(SoundBank.sfx_path(n))
+	_check(cuts_ok and SoundBank.SFX_LOCAL.is_empty() and "funnel_fire" in SoundBank.MISSILE_LAUNCH_NAMES, "R7-H: 4 thunder cuts exist; funnel_fire / xi_missile_launch both route to them, no local override")
+	var per_ok := true
+	for l in player.missile_ammo: per_ok = per_ok and player.missile_ammo[l] == player.LAUNCHER_ROUNDS - 3
+	_check(per_ok, "R6: each launcher spent 3 (%s)" % [player.missile_ammo])
+	await _key(KEY_F, true)
+	await _key(KEY_F, false)
+	await _frames(2)
+	_check(refused_m[0] == 1 and player.missiles_launched - m0 == 12 and player.salvo_cooldown_left > 0.0, "R6: F inside the 1.2 s cooldown is refused (%.2f s left)" % player.salvo_cooldown_left)
+	_check(_has_notice("MISSILE"), "R6: the salvo refusal shows a REFUSED card")
+	await _frames(int(0.5 * tps))
+	_check(sp != null and not sp.active() and sp.last_written.is_empty(), "R6: salvo pose weight back to 0 after 1.25 s")
+	await _frames(3)
+	b0 = beams[0]
+	await _mouse_button(MOUSE_BUTTON_LEFT, true)
+	await _frames(int(0.8 * tps))
+	await _mouse_button(MOUSE_BUTTON_LEFT, false)
+	_check(beams[0] > b0, "R6: rifle fires again after the salvo (mode %d, ammo %d, reload %.2f)" % [player.combat.mode, player.combat.ammo, player.combat.reload_left])
+	if is_instance_valid(mm):
+		# Side-on, 5 m: the nose (-Z) should point along the flight path (white glow at the tail).
+		await _paused_side_shot("f13_missile_closeup", mm.global_position, mm.global_basis.x, mm.global_basis.y, 5.0, 40.0)
+	await _frames(int(1.3 * tps))
+	# Space+F: tap = 1 from a knee, next tap = the other knee.
 	m0 = player.missiles_launched
 	await _key(KEY_SPACE, true)
 	await _key(KEY_F, true)
 	await _key(KEY_F, false)
-	await _frames(5)
-	_check(player.missiles_launched - m0 == 1, "Space+F tap launches 1 (%d)" % (player.missiles_launched - m0))
-	await _frames(90)
-	m0 = player.missiles_launched
+	await _frames(2)
+	var folding: bool = sp != null and player.missiles_launched == m0 and sp.single_w > 0.0 and sp.single_legs 		and sp.last_written.has("Shin.L") and not sp.last_written.has("UpperArm.R") and not sp.last_written.has("Chest")
+	_check(folding, "R7-C: Space+F first folds the legs only (no arms / Chest), round waits for the fold (w %.2f, out %d)" % [sp.single_w if sp else -1.0, player.missiles_launched - m0])
+	await _frames(int(0.2 * tps))
+	var first_slot: String = player.last_launch_slot
+	await _frames(int(0.3 * tps))
 	await _key(KEY_F, true)
-	await _frames(180)
+	await _key(KEY_F, false)
+	await _frames(int(0.2 * tps))
+	_check(player.missiles_launched - m0 == 2 and first_slot.begins_with("msl_knee_") and player.last_launch_slot.begins_with("msl_knee_") and first_slot.left(10) != player.last_launch_slot.left(10), "R6: Space+F tap = 1, knees alternate (%s, %s)" % [first_slot, player.last_launch_slot])
+	await _frames(int(0.3 * tps))
+	m0 = player.missiles_launched
+	player.missile_ammo["msl_knee_L"] = 1 # test setup: knees nearly empty so the stream reaches the forearm fallback
+	player.missile_ammo["msl_knee_R"] = 1
+	await _key(KEY_F, true)
+	await _frames(int(1.5 * tps))
+	var arms_group: bool = sp != null and not sp.single_legs and sp.single_w > 0.0
 	await _key(KEY_F, false)
 	await _key(KEY_SPACE, false)
-	_check(player.missiles_launched - m0 >= 2, "Space+F held streams one at a time (%d)" % (player.missiles_launched - m0))
+	_check(arms_group, "R7-C: forearm fallback folds the arm group instead of the legs")
+	_check(player.missiles_launched - m0 >= 4 and player.missile_ammo["msl_knee_L"] == 0 and player.missile_ammo["msl_knee_R"] == 0 and player.last_launch_slot.begins_with("msl_arm_"), "R6: Space+F held streams; empty knees fall back to the forearms (%d, %s)" % [player.missiles_launched - m0, [player.missile_ammo]])
+	# Interrupt: 3 (saber) during the ripple cuts the rest of the salvo.
+	await _frames(int(1.3 * tps))
+	m0 = player.missiles_launched
+	await _key(KEY_F, true)
+	await _key(KEY_F, false)
+	await _frames(int(0.33 * tps))
+	await _key(KEY_3, true)
+	await _key(KEY_3, false)
+	await _frames(int(0.6 * tps))
+	var cut: int = player.missiles_launched - m0
+	_check(cut > 0 and cut < 12 and player.salvo_queue.is_empty(), "R6: saber interrupts the remaining ripple (%d of %d fired)" % [cut, mini(12, player.missile_ammo_total() + cut)])
+	await _frames(int(1.0 * tps))
+	# H: rear-skirt funnel missiles, one per side per press, hold = pairs every 0.12 s, 10 rounds.
+	m0 = player.missiles_launched
+	var h_snd0: int = Audio.missile_plays["missile_self"]
+	await _key(KEY_H, true)
+	await _key(KEY_H, false)
+	await _frames(3)
+	var own_lights := player._nav_lights.filter(func(it): return is_instance_valid(it["node"]) and it["node"].visible)
+	var foe_lights := a._nav_lights.filter(func(it): return is_instance_valid(it["node"]) and it["node"].visible)
+	_check(own_lights.is_empty() and not foe_lights.is_empty(), "R7-H: own nav lights hidden in Simulation, the enemy keeps its (%d own, %d enemy)" % [own_lights.size(), foe_lights.size()])
+	_check(SoundBank.max_voices("boom_s") == 4 and SoundBank.max_voices("boom_m") == 4, "R7-H: explosion voices capped at 4")
+	_check(Audio.missile_plays["missile_self"] - h_snd0 == 1, "R7-H: an H pair (same frame) makes one thunder clap (%d)" % (Audio.missile_plays["missile_self"] - h_snd0))
+	mine = get_tree().get_nodes_in_group("missiles").filter(func(m): return m.shooter == player and m.kind == "funnel")
+	_check(player.missiles_launched - m0 == 2 and player.skirt_funnels_left == 8 and mine.size() == 2, "R6: H tap = one funnel missile per side (%d, %d left)" % [player.missiles_launched - m0, player.skirt_funnels_left])
+	var fm: Node3D = mine[0] if not mine.is_empty() else null
+	_check(fm != null and str(fm.get_node("Body").scene_file_path).ends_with("xi_funnel_missile.glb") and fm.deploy_time <= 0.1, "R6: H missile = kind funnel -> xi_funnel_missile.glb, deploy %.2f" % (fm.deploy_time if fm else -1.0))
+	var fl: Vector3 = player.skirt_anchor("funnel_L")
+	var hips: Vector3 = player.rig_anchor("Hips")
+	_check(player.anchor_from_model("Hips") and fl.z > hips.z and fl.y < hips.y and signf(fl.x) == signf(player.rig_anchor("Thigh.L").x), "R6: H launch point = rear skirt, behind/below the hips on the left (%s, hips %s)" % [fl, hips])
+	await _key(KEY_H, true)
+	await _frames(int(1.0 * tps))
+	await _key(KEY_H, false)
+	_check(player.skirt_funnels_left == 0 and player.missiles_launched - m0 == 10, "R6: H held empties the 10 funnel rounds (%d)" % (player.missiles_launched - m0))
+	# Classic path untouched: default Missile.funnel keeps the 0.55 s pop-out and derives kind from the shooter.
+	var classic := Missile.funnel(projectiles, a.global_position + Vector3(0, 500, 0), Vector3.UP, null, a)
+	_check(classic.deploy_time == 0.55 and classic.speed == 90.0 and classic.kind == "std", "R6: Classic Missile.funnel unchanged (deploy %.2f, kind %s)" % [classic.deploy_time, classic.kind])
+	classic.queue_free()
 	# Saber: locks rifle and shield; hits a target in reach.
 	a.global_position = player.global_position + (-player.global_basis.z) * 60.0
 	var saber_hits := [0]
@@ -605,6 +893,8 @@ func _combat2_smoke() -> void:
 	await _mouse_button(MOUSE_BUTTON_LEFT, false)
 	await _frames(5)
 	_check(player.slash_stage == 1 and player.slash_left > 0.0 and player.weapon_pose.slashing, "D4: pressing 3 starts a slash; pose layers yield")
+	_check(_blade_shown(), "R7: the saber blade is lit and visible in tree during stage 1 (%s)" % _blade_desc())
+	await _shot("r7_saber_s1")
 	var shots_mid: int = player.combat.shots.size()
 	var shield_before: bool = player.shield_up
 	await _mouse_button(MOUSE_BUTTON_XBUTTON1, true)
@@ -640,7 +930,9 @@ func _combat2_smoke() -> void:
 			if clip.begins_with("slash") and not stages.has(clip): stages.append(clip)
 			if player.slash_stage == press + 1 and player.slash_time >= (0.30 if press == 0 else 0.15): break
 			await _frames(1)
-		if press == 1: await _shot("d4_combo_s2_cruise")
+		if press == 1:
+			_check(_blade_shown(), "R7: cruise combo stage 2 shows the blade (%s)" % _blade_desc())
+			await _shot("d4_combo_s2_cruise")
 	for i in 120:
 		var clip: String = player.model_fsm.current_action()
 		if clip.begins_with("slash") and not stages.has(clip): stages.append(clip)
@@ -649,7 +941,42 @@ func _combat2_smoke() -> void:
 	_check(stages == ["slash_cruise", "slash_2_cruise", "slash_3_cruise"], "D4: 3-press combo plays the three cruise stages in order (%s)" % [stages])
 	_check(player.input_adapter.cruise and player.cruise_morph > 0.99, "D4: the combo keeps cruise form")
 	_check(player.slash_stage == 0 and player.slash_left == 0.0, "combo ends after stage 3")
+	_check(player._blade == null, "R7: the blade is put away when the combo ends")
 	_check(player.anim_has("slash_2") and player.anim_has("slash_3") and player.anim_has("slash_cruise"), "normal and cruise combo clips are built")
+	# R5: after the combo a 0.6 s cooldown refuses 3 (signal -> REFUSED card), then a new combo is allowed.
+	var refused := [0]
+	player.saber_refused.connect(func(_left): refused[0] += 1)
+	await _key(KEY_3, true)
+	await _key(KEY_3, false)
+	await _frames(2)
+	_check(player.slash_stage == 0 and refused[0] == 1 and player.saber_cooldown_left > 0.0, "R5: 3 during the post-combo cooldown is refused (%.2f s left)" % player.saber_cooldown_left)
+	_check(hud.notify.has_method("push") and _has_notice("SABER"), "R5: the refusal shows a REFUSED card")
+	await _frames(40)
+	_check(player.saber_cooldown_left == 0.0, "R5: cooldown clears after 0.6 s")
+	# R5: stage 2 lunges at a locked target within 400 m and stops inside slash reach.
+	a.global_position = player.global_position + (-player.global_basis.z) * 300.0
+	await _frames(5)
+	var locked_a: bool = player.lock.target == a
+	var d0: float = player.global_position.distance_to(a.global_position)
+	await _key(KEY_3, true)
+	await _key(KEY_3, false)
+	for i in 60:
+		if player.slash_stage == 1 and player.slash_time >= 0.30: break
+		await _frames(1)
+	await _key(KEY_3, true)
+	await _key(KEY_3, false)
+	var lunged := false
+	for i in 60:
+		lunged = lunged or player.lunge_target == a
+		if player.slash_stage == 2 and player.slash_time >= 0.3: break
+		await _frames(1)
+	var d1: float = player.global_position.distance_to(a.global_position)
+	_check(locked_a and lunged and d1 < d0 - 100.0 and d1 >= player.LUNGE_STOP_M - 5.0 and d1 <= player.SLASH_REACH, "R5: stage 2 lunges at the locked target (%.0f -> %.0f m)" % [d0, d1])
+	a.global_position = player.global_position + (-player.global_basis.z) * 2000.0
+	for i in 150:
+		if player.slash_stage == 0: break
+		await _frames(1)
+	await _frames(40)
 	# A press outside the window does not chain (stage 1 only).
 	await _key(KEY_3, true)
 	await _key(KEY_3, false)
@@ -662,6 +989,16 @@ func _combat2_smoke() -> void:
 		if player.slash_stage == 0: break
 		await _frames(1)
 	_check(max_stage == 1, "a press before the window opens does not chain (max stage %d)" % max_stage)
+	await _frames(40) # R5 cooldown
+	# R7: a stagger mid-slash ends the combo and hides the blade.
+	await _key(KEY_3, true)
+	await _key(KEY_3, false)
+	await _frames(5)
+	var lit: bool = _blade_shown()
+	player._stagger_timer = 0.3
+	await _frames(2)
+	_check(lit and player.slash_stage == 0 and player._blade == null, "R7: stagger mid-slash ends the combo and hides the blade")
+	await _frames(40)
 	await _mouse_button(MOUSE_BUTTON_LEFT, true)
 	await _mouse_button(MOUSE_BUTTON_LEFT, false)
 	_check(player.input_adapter.cruise, "D2: rifle fire keeps cruise")
@@ -716,6 +1053,13 @@ func _combat2_smoke() -> void:
 	var track_rows: Array = player.targeting.list()
 	_check(not track_rows.is_empty() and track_rows[0].has("bearing"), "track list rows carry a bearing (%s)" % [track_rows[0] if not track_rows.is_empty() else "none"])
 	await _d7_d8_d9(a)
+	# R3: a Gustav missile at the Xi shows up in threats() (Simulation skips _think).
+	var m_from: Vector3 = player.global_position - player.global_basis.z * 900.0 + Vector3.UP * 60.0
+	preload("res://scripts/combat/missile.gd").spawn(player.projectile_container, m_from, (player.global_position - m_from).normalized(), player, b)
+	await _frames(5)
+	_check(not player.threats().is_empty(), "R3: incoming Gustav missile appears in threats() (%d)" % player.threats().size())
+	var gm := get_tree().get_nodes_in_group("missiles").filter(func(m): return m.shooter == b)
+	_check(not gm.is_empty() and str(gm[-1].get_node("Body").scene_file_path).ends_with("std_missile.glb"), "F13: Gustav missile uses std_missile.glb")
 	# V2-09 capture: hit / saber-restricted / slow cards stacked.
 	hud.notify.push("hit", hud.notify.Kind.HIT, "被近战命中")
 	hud.notify.push("saber", hud.notify.Kind.SABER, "光束军刀受限", "剩余 3.0 s", 3.0)
@@ -778,11 +1122,69 @@ func _enemy_smoke() -> void:
 	_check(closest >= ENEMY_MIN_SEPARATION - 0.5, "Gustavs keep >= %.0f m from the Xi (closest %.1f m)" % [ENEMY_MIN_SEPARATION, closest])
 	_check(hit_reactions > 0, "non-saber hits trigger the hit reaction (G7)")
 	_check(player_hits > 0, "enemy fire connected with the Xi (hull or I-field feedback)")
+	# F4: other suits' engine (fly-by whoosh) follows Settings.ext_engine_volume (default 0 = off); own engine untouched.
+	var ai0: BanditAI = enemy_nodes[0]
+	var saved_ext: float = Settings.ext_engine_volume
+	Settings.ext_engine_volume = 1.0
+	await _frames(3)
+	var loud: float = ai0._engine.volume_db
+	var own_loud: float = player._engine.volume_db
+	Settings.ext_engine_volume = 0.35
+	await _frames(3)
+	var quiet: float = ai0._engine.volume_db
+	_check(absf((loud - quiet) - 9.1) < 1.5 and absf(player._engine.volume_db - own_loud) < 1.5, "F4: fly-by engine volume field lowers other suits only (%.1f -> %.1f dB, own %.1f -> %.1f)" % [loud, quiet, own_loud, player._engine.volume_db])
+	Settings.ext_engine_volume = 0.0
+	await _frames(3)
+	_check(minf(ai0._engine.volume_db, ai0._engine.max_db) <= -50.0, "F15: ext_engine_volume 0 -> enemy engine capped at %.1f dB (<= -50, any distance)" % minf(ai0._engine.volume_db, ai0._engine.max_db))
+	Settings.ext_engine_volume = saved_ext
+	# F15: a close enemy vulcan burst stacked 17 copies of a 3.24 s sample at +3 dB; now <= 3 copies at the authored level.
+	for i in 8:
+		Audio.reset_throttle()
+		Audio.play_3d("vulcan", player.global_position + Vector3(0, 0, -30), -10.0)
+	await _frames(1)
+	var vul3d := get_tree().current_scene.find_children("*", "AudioStreamPlayer3D", false, false).filter(func(p): return is_instance_valid(p) and not p.is_queued_for_deletion() and p.stream != null and p.stream.resource_path.ends_with("vulcan.mp3"))
+	_check(Audio.live_voices("vulcan") <= 3 and vul3d.size() <= 3, "F15: vulcan voices capped at 3 (%d live)" % vul3d.size())
+	_check(not vul3d.is_empty() and vul3d.all(func(p): return p.max_db <= p.volume_db + 0.001), "F15: play_3d caps the level at its authored volume (max_db = volume_db)")
+	var lim := false
+	for i in AudioServer.get_bus_effect_count(0): lim = lim or AudioServer.get_bus_effect(0, i) is AudioEffectHardLimiter
+	_check(lim, "F15: Master has a hard limiter")
 	print("ENEMY_SMOKE_RESULT ", checks, " PASS / ", failures, " FAIL")
 	get_tree().quit(0 if failures == 0 else 1)
 
 func _frames(count: int) -> void:
 	for i in count: await get_tree().physics_frame
+
+## Pause the world, hide the HUD and shoot from `side` at `dist` (testbed process mode keeps rendering).
+func _paused_side_shot(tag: String, center: Vector3, side: Vector3, up: Vector3, dist: float, fov := 50.0) -> void:
+	get_tree().paused = true
+	var layers := find_children("*", "CanvasLayer", false, false)
+	for l in layers: l.visible = false
+	var cam := Camera3D.new()
+	cam.fov = fov
+	add_child(cam)
+	cam.global_position = center + side.normalized() * dist
+	cam.look_at(center, up)
+	cam.make_current()
+	await _shot(tag)
+	chase.make_current()
+	cam.queue_free()
+	for l in layers: l.visible = true
+	get_tree().paused = false
+
+func _has_notice(word: String) -> bool:
+	return hud.notify.cards.any(func(c): return word in c.title)
+
+## R7: visible-in-tree (not just "exists"), has a mesh, and sits at the Xi's hand (within one body height).
+func _blade_shown() -> bool:
+	var b: Node3D = player._blade
+	if b == null or not is_instance_valid(b) or not b.is_visible_in_tree(): return false
+	var meshes := b.find_children("*", "GeometryInstance3D", true, false)
+	return not meshes.is_empty() and meshes[0].is_visible_in_tree() 		and b.global_position.distance_to(player.global_position) < player.profile.target_height
+
+func _blade_desc() -> String:
+	var b: Node3D = player._blade
+	if b == null or not is_instance_valid(b): return "no blade"
+	return "visible_in_tree=%s dist=%.1f m" % [b.is_visible_in_tree(), b.global_position.distance_to(player.global_position)]
 
 func _check(condition: bool, text: String) -> void:
 	if condition: checks += 1
@@ -790,12 +1192,17 @@ func _check(condition: bool, text: String) -> void:
 	print("XI_TESTBED ", "PASS " if condition else "FAIL ", text)
 
 ## D2-b: play `clip` (empty = current idle), seek to `t`, freeze the hull and shoot from the named cameras.
-## D2-c: GLB local rotation keys (xyzw) of the cruise shield clips, from the motion designer.
-const D2C_KEYS := {
-	"up": {"UpperArm.L": Quaternion(-0.2007,-0.6855,0.0597,0.6974), "LowerArm.L": Quaternion(-0.0806,0.3533,-0.1002,0.9266), "Hand.L": Quaternion(-0.0140,-0.0734,0.0649,0.9951)},
-	"hold": {"UpperArm.L": Quaternion(-0.2007,-0.6855,0.0597,0.6974), "LowerArm.L": Quaternion(-0.0806,0.3533,-0.1002,0.9266), "Hand.L": Quaternion(-0.0140,-0.0734,0.0649,0.9951)},
-	"down": {"UpperArm.L": Quaternion(-0.3213,-0.6371,0.1749,0.6785), "LowerArm.L": Quaternion(-0.0194,0.1466,-0.0028,0.9890), "Hand.L": Quaternion(-0.0140,-0.0734,0.0649,0.9951)},
-}
+## D2-c: left-arm local rotation keys of shield_<name>_cruise at `t`, read from the imported GLB clip
+## (R7-D replaced the clips; a hard-coded table went stale).
+func _d2c_keys(name: String, t: float) -> Dictionary:
+	var a: Animation = player.model_anim.player.get_animation("shield_%s_cruise" % name)
+	var out := {}
+	for tr in a.get_track_count():
+		if a.track_get_type(tr) != Animation.TYPE_ROTATION_3D: continue
+		var p: NodePath = a.track_get_path(tr)
+		var bone := str(p.get_subname(0)) if p.get_subname_count() > 0 else ""
+		if bone in ["UpperArm.L", "LowerArm.L", "Hand.L"]: out[bone] = a.rotation_track_interpolate(tr, t)
+	return out
 
 func _check_arm_keys(label: String, keys: Dictionary) -> void:
 	var skel: Skeleton3D = player._model_skel
@@ -920,6 +1327,15 @@ func _d7_d8_d9(a: BanditAI) -> void:
 	_check(not player.semi_auto() and not player.assist_snapped and not player.assist_locked, "D8: C turns semi-auto off (no snap, no lock state)")
 	await _key(KEY_C, true)
 	await _key(KEY_C, false)
+	# E2: hull turned 30 deg off the target; the vulcan aims at the Y reticle point (snapped to the target).
+	player.dynamics.reset(player.global_position, Basis.looking_at(a.global_position - player.global_position, Vector3.UP) * Basis(Vector3.UP, deg_to_rad(30.0)))
+	await _frames(5)
+	var gun_origin: Vector3 = player.global_position
+	var gun_dir: Vector3 = (player.aim_point(gun_origin, a, false, 1000.0) - gun_origin).normalized()
+	var off_deg := rad_to_deg(gun_dir.angle_to((a.global_position - gun_origin).normalized()))
+	var nose_deg := rad_to_deg((-player.global_basis.z).angle_to((a.global_position - gun_origin).normalized()))
+	_check(player.assist_snapped and off_deg < 1.0 and nose_deg > 20.0, "E2: vulcan aims at the reticle/target (%.1f deg off) not the nose (%.1f deg off)" % [off_deg, nose_deg])
+	player.dynamics.reset(player.global_position, Basis.looking_at(a.global_position - player.global_position, Vector3.UP))
 	# D7
 	player.combat.ammo = player.combat.capacity
 	await _mouse_button(MOUSE_BUTTON_WHEEL_DOWN, true)
@@ -940,6 +1356,7 @@ func _d7_d8_d9(a: BanditAI) -> void:
 	for n in player.projectile_container.get_children():
 		if n.get_script() == preload("res://scripts/simulation/xi_beam.gd") and n.host == player: beam_fx = n
 	await _shot("d7_charge_beam")
+	_check(beam_fx != null and is_equal_approx(float(beam_fx._beam.get_instance_shader_parameter("width_m")), beam_fx.WIDTH * 2.5), "E11: live charge shot passes width x2.5 to the shader instance (%s)" % [beam_fx._beam.get_instance_shader_parameter("width_m") if beam_fx else null])
 	_check(player.last_beam.get("charge", 0.0) > 0.9 and beam_fx != null and beam_fx.width_m > beam_fx.WIDTH * 2.0 and ammo0 - player.combat.ammo == 3, "D7: release fires a wide charge shot costing 3 energy (charge %.2f, width %s, cost %d)" % [player.last_beam.get("charge", 0.0), beam_fx.width_m if beam_fx else -1, ammo0 - player.combat.ammo])
 	_check(player.last_beam.collider == null or player.last_hit_tick == player.last_beam.tick, "HUD hit stamp: last_hit_tick matches a hitting beam (%s, %d)" % [player.last_beam.collider, player.last_hit_tick])
 	await _mouse_button(MOUSE_BUTTON_WHEEL_UP, true)

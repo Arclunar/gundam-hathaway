@@ -232,35 +232,44 @@ func _build_body() -> void:
 	body.mesh=_finish_mesh()
 
 func _equatorial_bus(ink: Color, faint: Color) -> void:
+	if not xi_rails: _bus_lines(ink, -10.0, 6.0)
+	_bus_markers(ink, faint, 0.0 if xi_rails else -10.0)  # F5: Xi keeps only the nose markers in the body, on the level line
+
+## Double bus with U-shaped expansion joints and ticks, centred on elevation `el`; `gap` = half-width of the front gap
+## (0 = full ring). F5: for Xi it lives in the world rails, so it turns with pitch / roll / heading like a compass.
+func _bus_lines(ink: Color, el: float, gap: float) -> void:
 	var lower := PackedVector3Array()
 	var conductor := PackedVector3Array()
-	var upper := PackedVector3Array([sphere_dir(6,-9.4)])
-	for n in 175:
-		lower.append(sphere_dir(6+n*2,-10.6))
-		conductor.append(sphere_dir(6+n*2,-10.0))
-	for az in range(10,351,10):
-		upper.append(sphere_dir(az-0.18,-9.4))
-		upper.append(sphere_dir(az-0.18,-8.95))
-		upper.append(sphere_dir(az+0.18,-8.95))
-		upper.append(sphere_dir(az+0.18,-9.4))
-	upper.append(sphere_dir(354,-9.4))
+	var upper := PackedVector3Array([sphere_dir(gap,el+0.6)])
+	var steps := int((360.0-2.0*gap)/2.0)+1
+	for n in steps:
+		lower.append(sphere_dir(gap+n*2,el-0.6))
+		conductor.append(sphere_dir(gap+n*2,el))
+	for az in range(10,351 if gap>0 else 361,10):
+		upper.append(sphere_dir(az-0.18,el+0.6))
+		upper.append(sphere_dir(az-0.18,el+1.05))
+		upper.append(sphere_dir(az+0.18,el+1.05))
+		upper.append(sphere_dir(az+0.18,el+0.6))
+	upper.append(sphere_dir(360-gap,el+0.6))
 	_line(lower,0.12,Color(ink,0.50))
 	_line(upper,0.12,Color(ink,0.50))
 	_line(conductor,0.06,Color(0.65,0.38,0.47,0.18))
 	for n in 144:
 		var az := n*2.5
-		if az<6 or az>354: continue
-		_line(PackedVector3Array([sphere_dir(az,-9.0),sphere_dir(az,-8.0 if n%4==0 else -8.5)]),0.09,Color(ink,0.45))
-		_line(PackedVector3Array([sphere_dir(az,-10.9),sphere_dir(az,-11.5 if n%4==0 else -11.2)]),0.075,Color(ink,0.30))
-	# Paired clipped end blocks and inward amber chevrons at the front bus gap.
+		if gap>0 and (az<gap or az>360-gap): continue
+		_line(PackedVector3Array([sphere_dir(az,el+1.0),sphere_dir(az,el+(2.0 if n%4==0 else 1.5))]),0.09,Color(ink,0.45))
+		_line(PackedVector3Array([sphere_dir(az,el-0.9),sphere_dir(az,el-(1.5 if n%4==0 else 1.2))]),0.075,Color(ink,0.30))
+
+## Paired clipped end blocks and inward amber chevrons at the front bus gap (body-fixed nose reference).
+func _bus_markers(ink: Color, faint: Color, el: float) -> void:
 	for side: float in [-1.0,1.0]:
 		var center := side*7.5
 		var outline := [Vector2(-1.1,-0.7),Vector2(0.4,-1.1),Vector2(1.1,-0.5),Vector2(1.1,0.5),Vector2(0.4,1.1),Vector2(-1.1,0.7),Vector2(-1.1,-0.7)]
 		for i in outline.size(): outline[i].x*=side
-		_patch(center,-10,outline.slice(0,6),Color(ink,0.14))
-		_symbol(center,-10,outline,0.10,ink)
-		_symbol(center,-10,[Vector2(-side*0.3,-0.3),Vector2(side*0.3,0),Vector2(-side*0.3,0.3)],0.07,faint)
-		_symbol(side*5.3,-10,[Vector2(side*0.45,-0.65),Vector2(-side*0.15,0),Vector2(side*0.45,0.65)],0.14,Color(0.86,0.76,0.43,0.58))
+		_patch(center,el,outline.slice(0,6),Color(ink,0.14))
+		_symbol(center,el,outline,0.10,ink)
+		_symbol(center,el,[Vector2(-side*0.3,-0.3),Vector2(side*0.3,0),Vector2(-side*0.3,0.3)],0.07,faint)
+		_symbol(side*5.3,el,[Vector2(side*0.45,-0.65),Vector2(-side*0.15,0),Vector2(side*0.45,0.65)],0.14,Color(0.86,0.76,0.43,0.58))
 
 func _build_world_rails() -> void:
 	if no_graduations:
@@ -278,6 +287,7 @@ func _build_world_rails() -> void:
 			var a := n*5.0
 			_line(PackedVector3Array([sphere_dir(a,el),sphere_dir(a,el+(1.0 if n%6==0 else 0.4))]),0.09,Color(0.74,0.77,0.84,0.06 if xi_rails else 0.26))
 	for n in 8: _meridian(n*45,0.06,Color(0.7,0.74,0.84,0.06 if xi_rails else 0.075))
+	if xi_rails: _bus_lines(Color(0.63,0.67,0.75,0.54) if family==0 else Color(0.64,0.61,0.80,0.54),0.0,0.0)  # F5: the long bus is the world horizon / compass ring
 	horizon.mesh=_finish_mesh()
 
 func _build_gp03_body() -> void:

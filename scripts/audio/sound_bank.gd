@@ -19,10 +19,14 @@ const SFX := {
 	"beam_rifle": "beam_rifle.mp3",
 	"beam_saber": "beam_saber.mp3",
 	"vulcan": "vulcan.mp3",
-	"funnel_fire": "funnel_fire.wav",
+	"funnel_fire": "res://assets/arts/sound/导弹发射打雷声_1.wav", # R7-H: played as the MISSILE_THUNDER variants (AudioDirector)
+	"missile_thunder_1": "res://assets/arts/sound/导弹发射打雷声_1.wav",
+	"missile_thunder_2": "res://assets/arts/sound/导弹发射打雷声_2.wav",
+	"missile_thunder_3": "res://assets/arts/sound/导弹发射打雷声_3.wav",
+	"missile_thunder_4": "res://assets/arts/sound/导弹发射打雷声_4.wav",
 	# V2-13 Xi-only replacements (full res:// paths are allowed in this table)
 	"xi_beam_rifle": "res://assets/arts/sound/光束发射.wav",
-	"xi_missile_launch": "res://assets/arts/sound/导弹发射.wav",
+	"xi_missile_launch": "res://assets/arts/sound/导弹发射打雷声_1.wav", # 12-08 user thunder; played as the variants
 	# ---- 爆炸 ----
 	# 这三条**不是"三档大小"**，而是三种不同的用途（用户指定）：
 	#   boom_m = 远处导弹爆炸    boom_s = 近处导弹爆炸    boom_l = 机体爆炸
@@ -406,6 +410,20 @@ const MIN_INTERVAL_MS := {
 	"alarm_critical": 1200,
 }
 
+## F15 (2026-12-08): most copies of one sound allowed to ring at once (play_self and play_3d share the count);
+## a new one stops the oldest. vulcan.mp3 is a 3.24 s shot with a long tail, fired every 62 ms: a close enemy
+## burst stacked 17 copies and drove the VULCAN bus to +8 dBFS (the distorted fly-by roar).
+const MAX_VOICES := {
+	"vulcan": 3,
+	"missile_self": 4, # voice keys of the missile thunder (AudioDirector), per listener side
+	"missile_3d": 4,
+	"boom_s": 4, # R7-H: 12 missiles hitting together held Master on the -1 dB limiter for 0.7 s
+	"boom_m": 4,
+}
+
+static func max_voices(name: String) -> int:
+	return int(MAX_VOICES.get(name, 0))
+
 ## 逐条音效的**增益偏移**（dB）。表里没有的名字 = `0.0`（原样播）。
 ##
 ## ## 为什么要有这张表
@@ -477,6 +495,10 @@ const SFX_BUS := {
 	"funnel_fire": "FUNNEL",
 	"xi_beam_rifle": "RIFLE",
 	"xi_missile_launch": "FUNNEL",
+	"missile_thunder_1": "FUNNEL",
+	"missile_thunder_2": "FUNNEL",
+	"missile_thunder_3": "FUNNEL",
+	"missile_thunder_4": "FUNNEL",
 	# ---- 警报（三种合成告警 + 四条座舱语音；语音缺素材时降级到的也是这三条）----
 	"alarm_lock": "ALARM",
 	"alarm_missile": "ALARM",
@@ -542,7 +564,24 @@ static func voice_or_fallback(name: String, fallback := "") -> String:
 	return str(VOICE_FALLBACK.get(name, ""))
 
 
+## R5/F3: optional local film-derived sounds (assets/arts/sound/原声/ is gitignored; built by work/f3_audio/thunder.py).
+## Used only when present, so a fresh clone falls back to the SFX table entry silently.
+const SFX_LOCAL := {}
+
+## R7-H (user): every missile launch sound (player xi_missile_launch, everyone's funnel_fire) = the user's thunder
+## (导弹发射打雷声.mp3), cut at its 4 onsets (0.026 / 0.178 / 0.275 / 0.429 s, gaps 0.152 / 0.097 / 0.154 s) into
+## 4 variants. AudioDirector rotates them (never the same twice), pitch +-MISSILE_PITCH_JITTER, and skips a launch
+## sound closer than MISSILE_MIN_GAP_S to the previous one (missile still fires): a 12-round 37.5 ms salvo becomes
+## 4 claps, like the source. Player (play_self) and world (play_3d) keep separate gaps and voice caps.
+const MISSILE_LAUNCH_NAMES := ["funnel_fire", "xi_missile_launch"]
+const MISSILE_THUNDER := ["missile_thunder_1", "missile_thunder_2", "missile_thunder_3", "missile_thunder_4"]
+const MISSILE_THUNDER_DB := [5.4, 1.3, -0.1, -0.4] # RMS-levels the 4 cuts to ~-19 dBFS (cut 1 is the quiet first clap)
+const MISSILE_MIN_GAP_S := 0.08 # 0.6 x the 0.134 s mean clap gap, floored at 0.08 s
+const MISSILE_PITCH_JITTER := 0.03
+
 static func sfx_path(name: String) -> String:
+	if SFX_LOCAL.has(name) and ResourceLoader.exists(SFX_LOCAL[name]):
+		return SFX_LOCAL[name]
 	var f: String = SFX.get(name, "")
 	if f == "":
 		# 座舱语音在**另一张表**里（见 `VOICE` 的注释：它允许缺失，

@@ -2,6 +2,7 @@ extends Control
 const AIM = preload("res://scripts/ui/xi_aim_markers.gd")
 var host
 var camera: Camera3D
+var y_hidden := false  # last frame's E12 decision, for tests
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 func _process(_dt: float) -> void:
@@ -12,10 +13,17 @@ func _draw() -> void:
 	# V2-12 (ART-003 §2.8 / §2.8b): Y reticle on the desired aim, muzzle reticle on the real barrel point; no text.
 	var f := get_viewport_rect().size.y / 2160.0
 	var desired := AIM.desired_px(camera, host)
-	var locked: bool = is_instance_valid(host.lock) and host.lock.is_locked()
-	if desired.is_finite() and not locked:  # film: no Y reticle once the lock completes
-		# D8 semi-auto snapped onto the target, or hovering a marker -> the heavier on-target Y
-		var heavy: bool = (host.semi_auto() and host.assist_snapped) or AIM.hovered(camera, host, desired, f) != null
+	# E12: the Y hides only when semi-auto (C) has completed its lock; 12-08: RMB (manual aim, snap off) shows it again.
+	var hide_y: bool = host.semi_auto() and host.assist_locked and not host.command.fps_aim
+	y_hidden = hide_y
+	# D8 semi-auto snapped onto the target, or hovering a marker -> the heavier on-target Y
+	var heavy: bool = desired.is_finite() and ((host.semi_auto() and host.assist_snapped) or AIM.hovered(camera, host, desired, f) != null)
+	# E6: third person uses the depth-tested 3D Y (hull occludes it); same states, final bold texture.
+	var y3d: bool = not Settings.first_person and host.y_reticle_3d_enabled
+	if is_instance_valid(host.y_reticle_3d):
+		host.y_reticle_3d.texture = AIM.tex("y3d_on" if heavy else "y3d")
+		host.y_reticle_3d.visible = host.y_reticle_3d.visible and not hide_y
+	if desired.is_finite() and not hide_y and not y3d:
 		AIM.put(self, "y_on" if heavy else "y", desired, f, AIM.Y_SCALE)
 	var snap = host.muzzle_snapshot
 	if snap != null and snap.valid and not camera.is_position_behind(host.actual_aim_point):

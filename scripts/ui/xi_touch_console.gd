@@ -131,6 +131,14 @@ func _build() -> void:
 	# Right column: R4 ALARM (spec §4 R4), R6 EXIT (two-tap confirm)
 	view.alarm = view.add_side_key(3, "ALARM", func():
 		preload("res://scripts/simulation/console_command.gd").execute(hud, "toggle_alarm_voice"))
+	# F4: exterior engine volume (other suits' engines), R5; each tap steps up and wraps to OFF.
+	k_engvol = view.add_side_key(4, "ENG VOL", func():
+		var steps := [0.0, 0.2, 0.35, 0.5, 0.75, 1.0]
+		var i := 0
+		for j in steps.size():  # nearest step to the saved value
+			if absf(steps[j] - Settings.ext_engine_volume) < absf(steps[i] - Settings.ext_engine_volume): i = j
+		Settings.set_ext_engine_volume(steps[(i + 1) % steps.size()]))
+	view.keys.append(k_engvol)
 	view.exit_key = view.add_side_key(5, "EXIT", func():
 		if Time.get_ticks_msec() - int(view.exit_key.armed_ms) < 3000: set_enabled(false)
 		else: view.exit_key.armed_ms = Time.get_ticks_msec())
@@ -145,6 +153,7 @@ var k_text: Dictionary
 var k_reload: Dictionary
 var k_weapon: Dictionary
 var k_target: Dictionary
+var k_engvol: Dictionary
 var k_flare: Dictionary
 var k_form: Dictionary
 var k_repair: Dictionary
@@ -283,7 +292,9 @@ func _process(delta: float) -> void:
 		["RFL", "%d/%d" % [mag, cap], "normal"], ["MSL", str(p.funnel_count), "normal"],
 		["LOCK", "ON" if locked else "--", "active" if locked else "normal"], ["PAUSED" if not live else "LIVE", "", "normal"]]
 	# no model behind PWR/SNS/DMG: never faked. Slot 4 = ALARM key, slot 6 = EXIT key (drawn separately).
-	view.lamps_right = [["PWR", "N/A", "disabled"], ["SNS", "N/A", "disabled"], ["DMG", "N/A", "disabled"], [], ["", "", "disabled"]]
+	view.lamps_right = [["PWR", "N/A", "disabled"], ["SNS", "N/A", "disabled"], ["DMG", "N/A", "disabled"]]  # slot 4 = ALARM, 5 = ENG VOL, 6 = EXIT
+	k_engvol.sub = "OFF" if Settings.ext_engine_volume <= 0.0 else "%d%%" % roundi(Settings.ext_engine_volume * 100.0)
+	k_engvol.active = Settings.ext_engine_volume > 0.0
 	var fm = p.get("fm")
 	view.thrust01 = fm.throttle if fm != null else 0.0
 	view.roll_deg = hud.attitude_readout(p.global_transform.basis)["horizon_roll_deg"]

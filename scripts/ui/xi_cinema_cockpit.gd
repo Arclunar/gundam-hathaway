@@ -51,8 +51,10 @@ func sync(hud: Control, enabled: bool, delta: float) -> void:
 	eye.fov = hud.camera.fov
 	eye.keep_aspect = hud.camera.keep_aspect
 	view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
-	composite.visible = not touch_console.active
-	if touch_console.active: view.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	# G1: Simulation hides the in-cabin screens by default (F11 toggles); F9 dual screen always hides them.
+	var adapter = hud.player.get("input_adapter")
+	composite.visible = (adapter == null or adapter.cockpit_console_visible) and not touch_console.active
+	if not composite.visible: view.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	# Actual applied control/throttle, including flight assistance. Never write back.
 	stick.rotation = Vector3(hud.player.control_input.x * 0.24, 0, -hud.player.control_input.z * 0.24)
 	throttle_lever.rotation.x = lerpf(0.4, -0.4, clampf(hud.player.fm.throttle, 0, 1))

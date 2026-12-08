@@ -5,7 +5,7 @@ const W := 760.0
 const H := 240.0
 const INK := Color("#C8CCDC")
 const DIM := Color("#6E7396")
-const PINK := Color("#FF9AE8")
+const PINK := Color("#7DF29A")  # R7-F: beam accent follows the Xi beam (green); name kept for the call sites
 const AMBER := Color("#D6B055")
 const RED := Color("#C2453C")
 const PLATE := Color("#10131F")
@@ -51,7 +51,7 @@ static func draw(ci: CanvasItem, font: Font, o: Vector2, f: float, combat) -> vo
 		var cell := [Vector2(x + 10 * q, 76), Vector2(x + 34 * q, 76), Vector2(x + 24 * q, 126), Vector2(x, 126)]
 		if st == "full":
 			poly.call(cell, Color(PINK, 0.95), 2, Color(PINK, 0.55))
-			if q > 0.6: ci.draw_circle(P.call(x + 17 * q, 101), maxf(1.0, 4 * f), Color("#FFF0FC"))
+			if q > 0.6: ci.draw_circle(P.call(x + 17 * q, 101), maxf(1.0, 4 * f), Color("#F0FFF4"))
 		else:
 			poly.call(cell, Color(INK, 0.6 if st == "refill" else 0.4), 2)
 			if st == "refill": poly.call([Vector2(x + 5 * q, 101), Vector2(x + 29 * q, 101), Vector2(x + 24 * q, 126), Vector2(x, 126)], PINK, 0, Color(PINK, 0.4))
