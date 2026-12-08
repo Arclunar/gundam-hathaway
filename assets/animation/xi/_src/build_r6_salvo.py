@@ -51,7 +51,7 @@ def aim(n, child, d):
 
 UA = tuple(float(v) for v in os.environ.get("R6_UA", "0.45,0.75,0.48").split(","))
 ARM_FLEX = float(os.environ.get("R6_FLEX", "125"))               # elbow bend: forearm folds back so the elbow end (launcher face) points forward
-THIGH_RAISE, THIGH_OUT, KNEE_FLEX = 60.0, 0.12, float(os.environ.get("R6_KNEE", "108"))   # film (导弹发射膝部和后裙甲*.png): deep knee bend, knees close
+THIGH_RAISE, THIGH_OUT, KNEE_FLEX = float(os.environ.get("R6_THIGH", "60")), 0.12, float(os.environ.get("R6_KNEE", "108"))   # film (导弹发射膝部和后裙甲*.png): deep knee bend, knees close
 
 def local_axis_world(n, i):
     return (P(n).matrix.to_3x3() @ Vector([1 if k == i else 0 for k in range(3)])).normalized()
@@ -105,6 +105,24 @@ for s_, ox in (("L", 1), ("R", -1)):
         d = (P(c + "." + s_).head - P(n + "." + s_).head).normalized()
         DIRS[n + "." + s_] = {"fwd": round(-d.y, 2), "out": round(d.x * ox, 2), "up": round(d.z, 2)}
     DIRS["elbow_deg." + s_] = round(math.degrees((P("LowerArm." + s_).head - P("UpperArm." + s_).head).angle(P("Hand." + s_).head - P("LowerArm." + s_).head)), 1)
+# knee tip = outer bisector of the knee angle; knee end face = calibrated port decal normal (fx.gd PORT_DECALS, Shin-local)
+B2G = Matrix(((1, 0, 0), (0, 0, 1), (0, -1, 0)))
+_b = open(MOVIE, "rb").read(); _n = struct.unpack_from("<I", _b, 12)[0]; _g = json.loads(_b[20:20 + _n])
+_par = {c: i for i, nd in enumerate(_g["nodes"]) for c in nd.get("children", [])}
+def _nrot(nd): q = nd.get("rotation", [0, 0, 0, 1]); return Quaternion((q[3], q[0], q[1], q[2])).to_matrix()
+def _grot(name):
+    i = next(k for k, nd in enumerate(_g["nodes"]) if nd["name"] == name); R = _nrot(_g["nodes"][i])
+    while i in _par: i = _par[i]; R = _nrot(_g["nodes"][i]) @ R
+    return R
+KNEE_DECAL_Y = {"L": Vector((0.0140651287511, -0.01208933629096, -0.02974091470242)), "R": Vector((-0.01406514830887, -0.01208933256567, -0.02974090538919))}
+KNEE = {}
+for s_ in "LR":
+    A_, J_, C_ = (P(n + "." + s_).head for n in ("Thigh", "Shin", "Foot"))
+    bis = ((J_ - A_).normalized() + (J_ - C_).normalized()).normalized()
+    Kc = (B2G @ marm.data.bones["Shin." + s_].matrix_local.to_3x3()).inverted() @ _grot("Shin." + s_)
+    dn = (B2G.transposed() @ B2G @ P("Shin." + s_).matrix.to_3x3() @ Kc @ KNEE_DECAL_Y[s_]).normalized()
+    KNEE[s_] = {"tip_bisector(fwd,up)": [round(-bis.y, 3), round(bis.z, 3)], "end_face_normal(fwd,up)": [round(-dn.y, 3), round(dn.z, 3)],
+                "knee_ahead_of_foot": round(C_.y - J_.y, 3), "foot_minus_hips_z": round(C_.z - P("Hips").head.z, 3), "foot_behind_hips": round(C_.y - P("Hips").head.y, 3)}
 for s_ in "LR":   # elbow end must lead: elbow ahead of hand and of shoulder
     assert P("LowerArm." + s_).head.y < P("Hand." + s_).head.y and P("LowerArm." + s_).head.y < P("UpperArm." + s_).head.y, s_
 
@@ -160,7 +178,7 @@ for c in keep: c["sampler"] = remap[c["sampler"]]
 a["channels"] = keep
 js = json.dumps(g, separators=(",", ":")).encode(); js += b" " * (-len(js) % 4); rest = b[20 + n:]
 open(OUT, "wb").write(struct.pack("<4sII", b"glTF", 2, 20 + len(js) + len(rest)) + struct.pack("<I4s", len(js), b"JSON") + js + rest)
-report = {"dirs": DIRS, "roll": ROLL, "root": [g["nodes"][i]["name"] for i in g["scenes"][0]["nodes"]],
+report = {"knee": KNEE, "dirs": DIRS, "roll": ROLL, "root": [g["nodes"][i]["name"] for i in g["scenes"][0]["nodes"]],
           "bones": sorted({g["nodes"][c["target"]["node"]]["name"] for c in keep}), "frames": nf + 1, "fps": FPS,
           "shots": [(round(ts, 4), kd, tube) for ts, kd, tube in shots]}
 

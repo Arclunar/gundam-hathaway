@@ -1,0 +1,24 @@
+{
+  "max_enemies": 8,
+  "maps": [
+    {"code":"PACIFIC","name":"太平洋群岛（默认夜海）"},
+    {"code":"ULURU","name":"艾尔斯岩"},
+    {"code":"RANGE","name":"废墟靶场"},
+    {"code":"OENBELLI","name":"奥恩贝利"},
+    {"code":"DAVAO","name":"达沃"},
+    {"code":"LEO","name":"低地球轨道"},
+    {"code":"ADELAIDE","name":"阿德莱德"},
+    {"code":"AXIS","name":"阿克西斯表面"},
+    {"code":"COLONY_RUINS","name":"殖民卫星废墟"}
+  ],
+  "suits": [
+    {"code":"GUSTAV00","name":"古斯塔夫00（武装版，默认）"},
+    {"code":"XI","name":"柯西高达"},
+    {"code":"PENELOPE","name":"佩涅罗佩"},
+    {"code":"ARIZEUS","name":"阿利宙斯"},
+    {"code":"MESSER_M01","name":"梅萨M01"},
+    {"code":"MESSER_CMD","name":"梅萨指挥官型"},
+    {"code":"MESSER_F01","name":"梅萨F01型"}
+  ],
+  "unsupported": "未开放：GP03D、GP03S、露维杰露、柯西最终样式、灵格斯特装型、ν高达、沙扎比、佐林·灵魂、全装备高达/精神力扎古（雷霆宙域）。本入口尚未验证其特殊武器/系统适配，不会替换成其他机体。"
+}

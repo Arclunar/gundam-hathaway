@@ -38,6 +38,10 @@ var _was_assist_locked := false
 func semi_auto() -> bool:
 	return input_adapter.automatic_fire_control
 const CHARGE_DAMAGE_GAIN := 2.0 # D7: full charge = x3 damage
+## R11 (user): the Xi's beam rifle kills a Gustav in one hit. Gustav00 armed = (hull 150 + I-field 120) x
+## DURABILITY_MULT 1.6 = 432, beam I-field efficiency 1.0 -> 2000 is a 4.6x margin. Simulation Xi only
+## (FlightBody.RIFLE_DAMAGE_MULT / profile.rifle_damage untouched, Classic unchanged).
+const SIM_RIFLE_DAMAGE := 2000.0
 const CHARGE_WIDTH_GAIN := 1.5 # D7: full charge = x2.5 beam width
 # V2-08 weapons
 const SLASH_REACH := 110.0 # m, hull-scale reach in front
@@ -192,6 +196,7 @@ func _physics_process(delta: float) -> void:
 		command.aim_ray_direction = aim.direction
 	command.speed_scale = lerpf(1.0, 1.5, cruise_morph) # cruise form raises the speed limit smoothly
 	_tick_weapons(delta) # existing vulcan/funnel/shield cooldowns and timers (Classic weapon clocks)
+	if infinite_ammo: flare_count = flare_mag_size()
 	melee_guard.tick(self, delta) # R7-H: FlightBody ticks it in the _physics_process this one replaces (guard card froze at 2.0 s)
 	targeting.update(self, command.cycle_target)
 	# R3: Simulation skips PlayerController._think, so refresh the incoming-missile table here (intercept, HUD).
@@ -241,6 +246,7 @@ func _physics_process(delta: float) -> void:
 		aim_target = lock.target.global_position # D8 semi-auto: snap the aim point to the target
 		assist_snapped = true
 	desired_aim_point = aim_target
+	_tick_fire_control_lock(delta)
 	weapon_pose.look_override = Vector2(-camera.orbit.x, -camera.orbit.y) if (is_instance_valid(camera) and camera.has_method("orbiting") and camera.orbiting()) else null
 	muzzle_snapshot = weapon_pose.evaluate(command,combat.raise_amount,aim_target,delta)
 	if muzzle_snapshot.valid:
@@ -295,22 +301,104 @@ func _tick_beam(delta: float) -> void:
 		_charge_sprite.global_position = muzzle_snapshot.transform.origin + muzzle_snapshot.forward * CHARGE_FORWARD
 		_charge_sprite.pixel_size = CHARGE_MAX_M * 0.3 / float(XiBeam.MUZZLE_FLARE_NOSTAR.get_width())
 
+## R13 (user): automatic fire control needs time to aim. While C is on with a target, lock_progress climbs
+## 0 -> 1 in LOCK_TIME_S if the target is inside the LOCK_ARC_DEG arc and unobstructed (otherwise it falls back);
+## target manoeuvre (its acceleration incl. turning, and the line-of-sight rate) slows it by (1 - maneuver), and a
+## jink above JINK_ACCEL pushes it back. At 1 the lock tone repeats and the next rifle shot is a guaranteed kill.
+## Manual (RMB, fps_aim) and an incomplete lock keep the normal hitscan rules. HUD reads lock_progress / maneuver.
+## Paused 12-08 (user: converge first). false = old fire control (snap + hitscan), lock_progress stays 0.
+var fire_control_lock := false
+const LOCK_TIME_S := 1.5
+const LOCK_DECAY_PER_S := 2.0 # progress lost per second out of arc / occluded
+const LOCK_ARC_DEG := 70.0 # = the rifle's reach (weapon_pose)
+const MANEUVER_ACCEL_FULL := 120.0 # m/s^2 target acceleration that counts as full manoeuvre
+const MANEUVER_LOS_FULL_DEG := 25.0 # deg/s line-of-sight rate that counts as full manoeuvre
+const MANEUVER_SMOOTH_S := 0.25
+const JINK_ACCEL := 200.0 # m/s^2: above this the lock slides back
+const JINK_DECAY_PER_S := 0.5
+const LOCK_TONE := "xi_detect" # placeholder until the user supplies a lock alarm file
+const LOCK_TONE_INTERVAL_S := 0.4
+const KILL_FX_KIND := "std" # FX.missile_explosion size at the kill-shot hit point
+var lock_progress := 0.0
+var maneuver := 0.0
+var fc_target: FlightBody
+var fc_lock_tones := 0 # tests
+var _fc_prev_vel := Vector3.ZERO
+var _fc_prev_los := Vector3.ZERO
+var _lock_tone_left := 0.0
+
+func fc_locked() -> bool:
+	return lock_progress >= 1.0 and is_instance_valid(fc_target) and fc_target.alive
+
+func _tick_fire_control_lock(delta: float) -> void:
+	var t: FlightBody = null
+	if fire_control_lock and command.automatic_fire_control and not command.fps_aim and is_instance_valid(lock) and lock.target is FlightBody and lock.target.alive:
+		t = lock.target
+	if t != fc_target:
+		fc_target = t
+		lock_progress = 0.0
+		maneuver = 0.0
+		if t != null:
+			_fc_prev_vel = t.velocity
+			_fc_prev_los = (t.global_position - global_position).normalized()
+	if t == null or delta <= 0.0:
+		_lock_tone_left = 0.0
+		return
+	var los := (t.global_position - global_position).normalized()
+	var acc := (t.velocity - _fc_prev_vel).length() / delta
+	var los_rate := rad_to_deg(_fc_prev_los.angle_to(los)) / delta
+	_fc_prev_vel = t.velocity
+	_fc_prev_los = los
+	var m_now := clampf(maxf(acc / MANEUVER_ACCEL_FULL, los_rate / MANEUVER_LOS_FULL_DEG), 0.0, 1.0)
+	maneuver = lerpf(maneuver, m_now, 1.0 - exp(-delta / MANEUVER_SMOOTH_S))
+	if forward().angle_to(los) > deg_to_rad(LOCK_ARC_DEG) or not _fc_clear(t):
+		lock_progress -= LOCK_DECAY_PER_S * delta
+	elif acc > JINK_ACCEL:
+		lock_progress -= JINK_DECAY_PER_S * delta
+	else:
+		lock_progress += delta / LOCK_TIME_S * (1.0 - maneuver)
+	lock_progress = clampf(lock_progress, 0.0, 1.0)
+	if fc_locked():
+		_lock_tone_left -= delta
+		if _lock_tone_left <= 0.0:
+			Audio.play_self(LOCK_TONE, -2.0)
+			fc_lock_tones += 1
+			_lock_tone_left = LOCK_TONE_INTERVAL_S
+	else:
+		_lock_tone_left = 0.0
+
+func _fc_clear(t: Node3D) -> bool:
+	var q := PhysicsRayQueryParameters3D.create(global_position, t.global_position)
+	q.exclude = [get_rid()]
+	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	return hit.is_empty() or hit.get("collider") == t
+
 ## Charge done: this tick's muzzle snapshot, full-range hit test, damage and visuals in the same tick.
 func _release_beam() -> void:
 	if not muzzle_snapshot.valid: return
 	var origin: Vector3 = muzzle_snapshot.transform.origin
 	var dir: Vector3 = spread_dir(muzzle_snapshot.forward) # D5: after the snapshot; the snapshot itself stays exact
-	var result := XiBeam.hitscan(self, origin, dir)
+	var kill := fc_locked() # R13: completed lock = guaranteed kill, no spread / lag / recoil
+	var result := {}
+	if kill:
+		var to_t: Vector3 = fc_target.global_position - origin
+		dir = to_t.normalized()
+		result = {"point": origin + dir * maxf(to_t.length() - fc_target.hull_radius(), 0.0), "collider": fc_target}
+	else:
+		result = XiBeam.hitscan(self, origin, dir)
 	var victim = result["collider"]
 	var charged: float = combat.charge if combat.mode == Combat.Mode.CHARGE else 0.0 # D7
 	if victim != null and victim != self and (not victim.has_method("is_hostile_to") or victim.is_hostile_to(self)):
-		victim.take_damage(profile.rifle_damage*damage_mult*RIFLE_DAMAGE_MULT*(1.0 + CHARGE_DAMAGE_GAIN*charged), self, Damage.Type.BEAM)
+		victim.take_damage(SIM_RIFLE_DAMAGE*damage_mult*(1.0 + CHARGE_DAMAGE_GAIN*charged), self, Damage.Type.BEAM)
+		if kill and victim.alive and not victim.invincible: victim.destroy(self, "fire-control kill") # a raised shield blocks beams
+		if kill: FX.missile_explosion(projectile_container, result["point"], KILL_FX_KIND)
 		last_hit_msec = Time.get_ticks_msec()
 		last_hit_tick = command.tick_id
 	else: victim = null
 	XiBeam.spawn(projectile_container, self, origin, dir, result["point"], victim != null, 1.0 + CHARGE_WIDTH_GAIN*charged)
-	last_beam = {"tick": command.tick_id, "origin": origin, "point": result["point"], "collider": victim, "charge": charged, "mode": combat.mode}
+	last_beam = {"tick": command.tick_id, "origin": origin, "point": result["point"], "collider": victim, "charge": charged, "mode": combat.mode, "kill": kill}
 	combat.committed(muzzle_snapshot)
+	if infinite_ammo and combat.ammo <= 0: combat.ammo = combat.capacity # R9: refill the instant it runs dry (heat / charge / R stay)
 	weapon_pose.fire_recoil()
 	Game.shots_fired += 1
 	Game.beam_shots += 1
@@ -445,6 +533,8 @@ var salvo_first_shot_s := 0.0
 ## HUD (read-only): rounds left per launcher, rear-skirt funnel rounds, salvo cooldown.
 var missile_ammo := {"msl_knee_L": LAUNCHER_ROUNDS, "msl_knee_R": LAUNCHER_ROUNDS, "msl_arm_L": LAUNCHER_ROUNDS, "msl_arm_R": LAUNCHER_ROUNDS}
 var skirt_funnels_left := FUNNEL_ROUNDS
+## R9 (user): testbed infinite ammo - missiles, funnels, flares, rifle magazine never run out; cooldowns stay.
+var infinite_ammo := false
 var missiles_left := LAUNCHER_ROUNDS * 4 # sum of missile_ammo (HUD F row)
 var salvo_cooldown_left := 0.0
 var salvo_queue: Array = [] # pending [launcher, tube]
@@ -548,7 +638,8 @@ func _launch_one(slot: String, tube: int, target: Node3D, body_kind := "micro") 
 		get_tree().create_timer(12.0, false).timeout.connect(aim_node.queue_free)
 	Missile.funnel(projectile_container, origin, dir, aim_node, self, profile.funnel_damage * damage_mult,
 		Missile.Trail.HIGH, FUNNEL_DEPLOY_S, MICRO_EJECT_SPEED, body_kind)
-	if body_kind == "funnel": skirt_funnels_left -= 1
+	if infinite_ammo: pass
+	elif body_kind == "funnel": skirt_funnels_left -= 1
 	else: missile_ammo[slot] -= 1
 	last_launch_slot = slot if body_kind == "funnel" else "%s#%d" % [slot, tube]
 	missiles_launched += 1
@@ -568,10 +659,19 @@ func skirt_anchor(slot: String) -> Vector3:
 	var side := left_x if slot == "funnel_L" else -left_x
 	return rig_anchor("Hips") + Vector3(side * SKIRT_SIDE * h, -SKIRT_DOWN * h, SKIRT_BACK * h)
 
+## R7-E3 / R9: knee launchers = the artist's hidden knee port node (FX.xi_port_decals -> KneePort_L/R, knee-angle
+## outer bisector on the posed bones). It only updates while open, so a closed port falls back to the bone.
+func knee_port(launcher: String) -> Node3D:
+	if _model_skel == null or not launcher.begins_with("msl_knee_"): return null
+	var kp := _model_skel.get_node_or_null("KneePort_" + launcher.right(1)) as Node3D
+	return kp if kp != null and float(kp.get("weight")) > 0.01 else null
+
 ## Body-local launcher position (tube 1 = centre).
 func launcher_anchor(launcher: String, tube := 1) -> Vector3:
 	var h: float = profile.target_height
 	var spread := Vector3((tube - 1) * TUBE_SPACING * h, 0, 0)
+	var kp := knee_port(launcher)
+	if kp != null: return global_transform.affine_inverse() * kp.global_position + spread
 	var bi := _bone_index(LAUNCHER_BONE[launcher])
 	if _model_skel == null or bi < 0 or not _launcher_local.has(launcher):
 		return rig_anchor(LAUNCHER_BONE[launcher]) + spread
@@ -589,6 +689,8 @@ func _side_vec(launcher: String, v: Array) -> Vector3:
 
 ## World launch direction: the port decal's normal on the posed bone; fallback = design table rotated with the model.
 func launcher_dir(launcher: String) -> Vector3:
+	var kp := knee_port(launcher)
+	if kp != null: return kp.global_basis.y.normalized()
 	var bi := _bone_index(LAUNCHER_BONE[launcher])
 	if _model_skel != null and bi >= 0 and _launcher_normal.has(launcher):
 		var pose: Transform3D = salvo_pose.posed.get(bi, _model_skel.get_bone_global_pose(bi)) if salvo_pose != null else _model_skel.get_bone_global_pose(bi)

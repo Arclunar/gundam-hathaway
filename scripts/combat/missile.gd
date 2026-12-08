@@ -410,7 +410,9 @@ func _ready() -> void:
 	# ⚠️ 挂 `get_parent()` 而不是 `self`（理由见 `_ribbon` 成员那段）。
 	# ⚠️ **全弹发射不开**：100 条 × 上百采样点会把顶点数推到六位数，
 	#    而弹幕的观感本来就是"一整片烟"、"单发看不清并不影响它"（与 LOW 档同一条理由）。
-	if trail_level != Trail.LOW and (Settings.effects_quality>0 or get_tree().get_node_count_in_group("budget_missile_ribbons") < 24):
+	var ribbon_count := get_tree().get_node_count_in_group("budget_missile_ribbons")
+	var detailed_salvo := kind in ["micro", "funnel"] and trail_level == Trail.LOW and ribbon_count < 12
+	if (trail_level != Trail.LOW or detailed_salvo) and (Settings.effects_quality > 0 or ribbon_count < 24):
 		var holder := get_parent()
 		if holder != null:
 			_ribbon = MissileRibbon.new()
@@ -731,7 +733,7 @@ func _detonate(explosive: bool, victim: Node3D = null, hurt := true) -> void:
 		_ribbon.release()
 	var parent := get_parent()
 	if explosive and parent != null:
-		FX.explosion(parent, global_position, 0.55)
+		FX.missile_explosion(parent, global_position, kind) # R7-K: artist's per-kind explosion (visual only)
 		# 「冲进烟里炸掉」这件事本身应该把烟**搅大一圈**（DESIGN §4.4「另加两处小东西」②）。
 		# 判据刻意用 `decoy`：它正好是"被干扰弹骗走的弹"这个语义的唯一标志。
 		# ⚠️ 不要改成"所有爆炸都叠烟" —— 那会让正常近炸也冒一团烟，

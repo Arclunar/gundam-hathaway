@@ -17,6 +17,7 @@
 | `xi_test_weapon.cmd` | 与 combat 完全相同 |
 | `xi_test_flight.cmd` | Simulation，无敌机（纯飞行练习） |
 | `xi_test.cmd` | Classic 模式，作对照用 |
+| `xi_test_combat_custom.cmd` | 可选敌机数量（0–8）、机体类型和地图（12-08 Codex 新增）；也可带参数 `-EnemyCount 2 -EnemyType GUSTAV00 -Map PACIFIC -NonInteractive` |
 
 **隔离试玩版（推荐你自己玩时用）：** 先运行 `xi_play_sync.cmd`，把当前最新改动同步到 `D:\Life_Program\Hathaway_play`。这份副本有自己的导入缓存和存档目录，和 agent 跑测试互不影响。然后运行 `xi_play.cmd`（有敌机），或 `xi_play.cmd flight`（无敌机）。想要更新时，重新运行同步脚本即可。
 
@@ -119,6 +120,7 @@
 ## 11. 已知问题
 
 - 测试台不保存设置：每次启动都从默认值开始（例如 ENG VOL 回到 OFF）。
+- 测试台默认**无限弹药**（12-08 你的要求）：导弹、浮游导弹、干扰弹不减，步枪打空瞬间补满；热量、过热、蓄力、冷却照常。HUD 一直显示满值。启动参数加 `--finite-ammo` 可恢复有限弹量。
 - 有来袭导弹时按 B 可选中拦截目标，之后 F 改为发射拦截弹（沿用经典模式逻辑，Simulation 下未专门设计）。
 
 - 第三人称仍使用旧目标框，新标记只在驾驶舱。

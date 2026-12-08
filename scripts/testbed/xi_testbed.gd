@@ -37,8 +37,13 @@ var enemy_locks: Array[LockOnSystem] = []
 var enemy_shots := 0
 var player_hits := 0
 var hit_reactions := 0
+var launch_settings: Dictionary = {}
+var enemy_label := "古斯塔夫00"
 @export var alarm_range := 3000.0 # m, V2-01 auto alarm distance
 const ENEMY_MIN_SEPARATION := 80.0 # m, Gustavs dogfight outside this (cockpit view stays clear)
+## R11 (user): Simulation-testbed Gustavs fly slower so the rifle can be aimed: top speed, accel / brake and
+## turn rates x this. Classic untouched.
+const GUSTAV_SPEED_FACTOR := 0.6
 const TESTBED_MAGAZINE := 30 # V2-02 testbed-only; SuitProfile data untouched
 var weapon_overlay: Control
 
@@ -48,23 +53,29 @@ func _ready() -> void:
 	Settings.first_person = true
 	var args := OS.get_cmdline_user_args()
 	smoke = "--smoke" in args
-	focus_free = smoke or "--weapon-smoke" in args or "--enemy-smoke" in args or "--anim-smoke" in args or "--combat2-smoke" in args or "--beam-shape" in args or "--demo" in args or "--audio-probe" in args
+	focus_free = Settings.automated # R-NC: single source (Settings.is_automated_args)
 	simulation_mode = "--simulation" in args
+	if launch_settings.is_empty(): launch_settings = preload("res://scripts/testbed/combat_launch_config.gd").parse(args)
+	if not launch_settings.ok:
+		push_error(launch_settings.error)
+		get_tree().quit(2)
+		return
+	enemy_label = SuitProfile.by_id(launch_settings.suit).display_name
 	build_id = git_build_id()
 	enemies_enabled = "--enemies" in args
 	var output_index := args.find("--output")
 	if output_index >= 0 and args.size() > output_index + 1:
 		out_dir = args[output_index + 1]
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(out_dir))
-	DisplayServer.window_set_title("XI / Night sea testbed")
+	DisplayServer.window_set_title("XI / " + MapDef.by_id(launch_settings.map).name_cn)
 	Game.reset()
 	Game.active_suit = SuitProfile.Id.XI
-	Game.active_map = MapDef.pacific()
+	Game.active_map = MapDef.by_id(launch_settings.map)
 	Game.active_time_of_day = Game.active_map.time_of_day
 	Game.active_difficulty = Difficulty.make(Difficulty.Level.EASY)
 	world = WorldBuilder.new()
-	world.name = "PacificNight"
-	world.initial_map = MapDef.Id.PACIFIC
+	world.name = Game.active_map.code
+	world.initial_map = launch_settings.map
 	world.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(world)
 	units = Node3D.new()
@@ -107,6 +118,16 @@ func _ready() -> void:
 		if smoke: get_tree().quit(1)
 		return
 	print("XI_TESTBED_READY: one XI, Pacific night; mode=", "Simulation V0.2" if simulation_mode else "Classic")
+	if "--launch-verify" in args:
+		const LAUNCH_VERIFY_PATH := "res://tests/combat_launch_verify.gd"
+		if ResourceLoader.exists(LAUNCH_VERIFY_PATH):
+			var verifier = load(LAUNCH_VERIFY_PATH)
+			if verifier != null:
+				await verifier.run(self)
+				return
+		push_error("XI_TESTBED_LAUNCH_VERIFY_MISSING: %s" % LAUNCH_VERIFY_PATH)
+		get_tree().quit(1)
+		return
 	if "--enemy-smoke" in args: await _enemy_smoke()
 	if "--beam-shape" in args: # E4/E11, windowed
 		var probe = preload("res://scripts/testbed/beam_shape_probe.gd").new()
@@ -129,6 +150,29 @@ func _ready() -> void:
 		return
 	if "--anim-smoke" in args: await _anim_smoke()
 	if "--combat2-smoke" in args: await _combat2_smoke()
+	if "--cruise-shot" in args: # R7-P: cruise form front / back / side / top captures (Z = input_adapter.cruise)
+		Settings.first_person = false
+		player.input_adapter.cruise = true
+		for i in 240:
+			if player.cruise_morph >= 0.999: break
+			await get_tree().process_frame
+		await _frames(30)
+		var h: float = player.profile.target_height * 2.2
+		var c: Vector3 = player.global_position
+		var f: Vector3 = -player.global_basis.z
+		var u: Vector3 = player.global_basis.y
+		print("CRUISE_SHOT morph=%.2f" % player.cruise_morph)
+		await _paused_side_shot("r7p_cruise_ingame_front_after", c, f, u, h)
+		await _paused_side_shot("r7p_cruise_ingame_back_after", c, -f, u, h)
+		await _paused_side_shot("r7p_cruise_ingame_side_after", c, player.global_basis.x, u, h)
+		await _paused_side_shot("r7p_cruise_ingame_top_after", c, u, f, h)
+		get_tree().quit(0)
+	if "--manual-display" in args: # R-NC: does the picture fill a window sized by the user's display settings?
+		for i in 90: await get_tree().process_frame
+		print("MANUAL_DISPLAY os_window=%s window.size=%s viewport=%s visible_rect=%s" % [DisplayServer.window_get_size(), get_window().size, get_viewport().size, get_viewport().get_visible_rect().size])
+	if "--r10-probe" in args: # R10 rifle hit-rate measurement (windowed)
+		await preload("res://scripts/testbed/r10_probe.gd").run(self)
+		get_tree().quit(0)
 	if smoke:
 		if simulation_mode: await _flight_smoke_run()
 		else: await _smoke_run()
@@ -143,11 +187,15 @@ func _spawn_player() -> void:
 	player.projectile_container = projectiles
 	units.add_child(player)
 	player.global_position = Vector3(3000, 1800, 1500)
+	if launch_settings.map != MapDef.Id.PACIFIC:
+		player.global_position = world.spawn_point(-95.0, world.match_spawn_radius(), world.match_player_alt())
+		player.look_at(Vector3(0, player.global_position.y, 0), Vector3.UP)
 	if simulation_mode:
 		player.require_window_focus = not focus_free
 		player.initialize_simulation()
 		player.combat.capacity = TESTBED_MAGAZINE
 		player.combat.ammo = TESTBED_MAGAZINE
+		player.infinite_ammo = "--finite-ammo" not in OS.get_cmdline_user_args() # R9: testbed default on
 	player.assist_on = false
 	player.controls_enabled = true
 	Game.mark_player(player)
@@ -175,26 +223,42 @@ func _spawn_player() -> void:
 ## shortcut: no flight pedal and no formation logic; both enemies simply hunt the Xi.
 func _spawn_enemies() -> void:
 	_clear_enemies()
-	var suit := SuitProfile.by_id(SuitProfile.Id.GUSTAV00)
-	for i in 2:
-		var ai := BanditAI.new()
-		ai.name = "Gustav%d" % i
+	for i in int(launch_settings.count):
+		var suit := SuitProfile.by_id(launch_settings.suit)
+		var slowed := simulation_mode and suit.id == SuitProfile.Id.GUSTAV00
+		if slowed: suit.turn_scale *= GUSTAV_SPEED_FACTOR # R11: Gustav only
+		# GUS-001: only this Simulation fixture opts in; --gustav-baseline
+		# retains the original policy and spawn speed for measured comparison.
+		var upgraded := slowed and "--gustav-baseline" not in OS.get_cmdline_user_args()
+		var ai: BanditAI = preload("res://scripts/ai/gustav_test_ai.gd").new() if upgraded else BanditAI.new()
+		if upgraded: ai.policy_seed = 8100 + i
+		ai.name = ("Gustav%d" if suit.id == SuitProfile.Id.GUSTAV00 else "Enemy%d") % i
 		ai.team = 1
 		ai.profile = suit
 		ai.difficulty = Difficulty.make(Difficulty.Level.NORMAL)
 		ai.display_name = suit.display_name
-		ai.min_separation = ENEMY_MIN_SEPARATION
+		ai.min_separation = ENEMY_MIN_SEPARATION if suit.id == SuitProfile.Id.GUSTAV00 and not upgraded else 0.0
 		ai.projectile_container = projectiles
 		units.add_child(ai)
-		var side := -1.0 if i == 0 else 1.0
-		var pos: Vector3 = player.global_position + Vector3(side * 350.0, 40.0 * i, -2200.0)
+		if slowed:
+			ai.set_enemy_speed_mult(GUSTAV_SPEED_FACTOR) # R11: top speed (+ accel / brake, rederived)
+		var lateral := (float(i) - float(launch_settings.count - 1) * 0.5) * 700.0
+		var pos: Vector3 = player.global_position + player.right()*lateral + Vector3.UP*(40.0*i) + player.forward()*2200.0
+		if launch_settings.map == MapDef.Id.COLONY_RUINS:
+			var base_foe: Vector3 = world.spawn_point_foe(player.global_position, 85.0, world.match_spawn_radius())
+			var col_offset := float(i) - float(launch_settings.count - 1) * 0.5
+			var row_depth := float(i % 2) * 260.0
+			pos = base_foe + Vector3(clampf(col_offset * 32.0, -110.0, 110.0), (float(i % 3) - 1.0) * 35.0, -row_depth)
+		elif launch_settings.map != MapDef.Id.PACIFIC:
+			pos = world.spawn_point_foe(player.global_position, rad_to_deg(atan2(pos.z,pos.x)), Vector2(pos.x,pos.z).length())
 		ai.global_position = pos
 		ai.look_at(player.global_position, Vector3.UP)
 		ai.fm.speed = SuitProfile.spawn_speed()
+		if upgraded: ai.fm.speed = minf(ai.fm.speed * GUSTAV_SPEED_FACTOR, ai.fm.max_speed)
 		ai.fm.throttle = 0.78
 		ai.fm.align_velocity(ai.forward())
 		var lk := LockOnSystem.new()
-		lk.name = "Gustav%dLockOn" % i
+		lk.name = "%sLockOn" % ai.name
 		lk.process_mode = Node.PROCESS_MODE_PAUSABLE
 		add_child(lk)
 		lk.setup(ai)
@@ -242,7 +306,7 @@ func _process(_delta: float) -> void:
 	banner.text = "XI / 太平洋夜间 | F1 驾驶舱/外视角 | F7 重置 | F8 截图 | F9 双屏 | F10 退出\nW/S 俯仰 · A/D 滚转 · Q/E 偏航 · Shift 加速 · Ctrl 悬停 · 左键 步枪 · R 换弹 · Z 变形\nEsc 暂停/继续 | M 仪表页 | 按住中键 转头 | 局部损伤：不可用"
 	if simulation_mode:
 		var adapter = player.input_adapter
-		var can_capture: bool = adapter.mouse_flight and player.controls_enabled and not get_tree().paused and get_window().has_focus() and not focus_free
+		var can_capture: bool = adapter.mouse_flight and player.controls_enabled and not get_tree().paused and get_window().has_focus() and Settings.can_capture_mouse()
 		# Automated runs never capture: capturing warps the OS cursor and the jump arrives as a real
 		# mouse-motion event that steers the hull (this was the V2-B-r1 window-only failure).
 		if not can_capture and Input.mouse_mode != Input.MOUSE_MODE_VISIBLE:
@@ -260,7 +324,8 @@ Tab 切目标 · 后侧键 举盾 · 右键 瞄准（+前侧键 = 独立瞄准�
 		var alive_count := 0
 		for ai in enemy_nodes:
 			if is_instance_valid(ai) and ai.alive: alive_count += 1
-		banner.text += "\n敌机 古斯塔夫 ×2 | 存活 %d | N 重生 | 敌方射击 %d | 命中 Xi %d（Xi 无敌）" % [alive_count, enemy_shots, player_hits]
+		banner.text += "\n敌机 %s ×%d | 存活 %d | N 重生 | 敌方射击 %d | 命中 Xi %d（Xi 无敌）" % [enemy_label, launch_settings.count, alive_count, enemy_shots, player_hits]
+	banner.text += "\n环境：" + MapDef.by_id(launch_settings.map).name_cn
 	if get_tree().paused: banner.text +="\n已暂停 — Esc 继续 / F7 重置 / F10 退出"
 	elif not player.alive: banner.text += "\n机体被击毁 — F7 重置"
 	banner.text = "版本 %s | " % build_id + banner.text
@@ -304,7 +369,7 @@ func _reset() -> void:
 	for node in projectiles.get_children(): node.free()
 	Game.reset()
 	Game.active_suit = SuitProfile.Id.XI
-	Game.active_map = MapDef.pacific()
+	Game.active_map = MapDef.by_id(launch_settings.map)
 	Game.active_time_of_day = Game.active_map.time_of_day
 	Game.active_difficulty = Difficulty.make(Difficulty.Level.EASY)
 	_spawn_player()
@@ -379,6 +444,12 @@ func _anim_smoke() -> void:
 	var head_yaw: float = player.weapon_pose.head_look.x
 	print("V2_ORBIT orbit=", chase.orbit, " head_look=", player.weapon_pose.head_look)
 	_check(absf(chase.orbit.x - deg_to_rad(120.0)) < 0.05, "MMB orbits the camera freely around the hull (120 deg, screen_relative)")
+	chase.set_head_look_active(true) # the chase-camera head-look path that used to capture unconditionally
+	var nc_mode := Input.mouse_mode
+	chase.set_head_look_active(false)
+	_check(Settings.automated and nc_mode == Input.MOUSE_MODE_VISIBLE and Input.mouse_mode == Input.MOUSE_MODE_VISIBLE, "R-NC: automated run - MMB orbit + head look leave the mouse VISIBLE (mode %d / %d)" % [nc_mode, Input.mouse_mode])
+	var manual_args := PackedStringArray(["--simulation", "--enemies"])
+	_check(not Settings.is_automated_args(manual_args, manual_args) and Settings.is_automated_args(PackedStringArray(["--no-capture"]), PackedStringArray()) and Settings.is_automated_args(PackedStringArray(["--gustav-probe"]), PackedStringArray()) and Settings.is_automated_args(PackedStringArray(), PackedStringArray(["--script", "res://tests/x.gd"])), "R-NC: manual launcher args capture; --no-capture / *-probe / --script runs do not")
 	_check(head_yaw < 0.0 and absf(head_yaw) <= deg_to_rad(30.0) + 0.01 and absf(head_yaw) > deg_to_rad(25.0), "head follows right but stops at 30 deg")
 	await _shot("v2_mmb_orbit")
 	mmb.pressed = false
@@ -587,6 +658,7 @@ func _anim_smoke() -> void:
 ## V2-B: lock/Tab/track store, weapons and mutual exclusion, missiles, same-tick beam, Xi-only audio.
 func _combat2_smoke() -> void:
 	Settings.first_person = false
+	player.infinite_ammo = false # ammo-count checks below; R9 check at the end turns it back on
 	var a: BanditAI = enemy_nodes[0]
 	var b: BanditAI = enemy_nodes[1]
 	await _frames(60) # live spawn: both Gustavs tracked with real range and distinct names
@@ -756,7 +828,7 @@ func _combat2_smoke() -> void:
 	var err := {}
 	var fwd_ok := true
 	var worst := 0.0
-	for l in player.LAUNCHER_BONE:
+	for l in player._launcher_local: # elbows; knees = KneePort (R9 check below)
 		var att: BoneAttachment3D = atts[player.LAUNCHER_BONE[l]]
 		var want: Vector3 = att.global_transform * (player._launcher_local[l] as Vector3)
 		var got: Vector3 = player.global_transform * player.launcher_anchor(l)
@@ -764,17 +836,24 @@ func _combat2_smoke() -> void:
 		err[l] = snappedf(got.distance_to(want), 0.01)
 		var d: Vector3 = to_model * (got - att.global_position)
 		if l.begins_with("msl_knee_"): fwd_ok = fwd_ok and d.z < 0.0
-	_check(worst < 0.3 and fwd_ok, "R7-C: mid-salvo muzzles = BoneAttachment pose + measured offset, in front of their bones (err m %s)" % [err])
+	_check(worst < 0.3 and fwd_ok, "R7-C: mid-salvo muzzles = BoneAttachment pose + port decal offset, in front of their bones (err m %s)" % [err])
 	var kz: float = (to_model * (player.global_transform * player.launcher_anchor("msl_knee_R"))).z
 	var az: float = (to_model * (player.global_transform * player.launcher_anchor("msl_arm_R"))).z
 	_check(kz < az, "R7-C: knees are the most forward launchers in the salvo pose (knee R %.1f, elbow R %.1f, model z)" % [kz, az])
 	var al_: Vector3 = player.global_transform * player.launcher_anchor("msl_arm_L")
 	_check(al_.distance_to(atts["LowerArm.L"].global_position) < al_.distance_to(atts["Hand.L"].global_position), "R7-C: arm muzzle sits at the elbow (LowerArm), not the wrist")
+	# R7-I: launch direction = the port decal normal (+Y) on the posed bone; report the gap to the design table.
+	var dir_err := 0.0
+	var vs_design := {}
+	for l in player._launcher_normal:
+		var att: BoneAttachment3D = atts[player.LAUNCHER_BONE[l]]
+		var want_d: Vector3 = (att.global_basis * (player._launcher_normal[l] as Vector3)).normalized()
+		var got_d: Vector3 = player.launcher_dir(l)
+		dir_err = maxf(dir_err, rad_to_deg(got_d.angle_to(want_d)))
+		vs_design[l] = snappedf(rad_to_deg(got_d.angle_to(player.design_dir(l))), 0.1)
+	_check(player._launcher_normal.size() == 2 and dir_err < 1.0, "R7-I: launch dir = posed port-decal normal (max %.2f deg); vs design dir deg %s" % [dir_err, vs_design])
 	for att in atts.values(): att.queue_free()
-	var pivot_g: Basis = player.model_pivot.global_basis.orthonormalized().inverse()
-	var dk: Vector3 = pivot_g * player.launcher_dir("msl_knee_L")
-	var da: Vector3 = pivot_g * player.launcher_dir("msl_arm_R")
-	_check(dk.z < -0.9 and dk.y < 0.0 and da.z < -0.6 and da.y < -0.3 and signf(da.x) == signf(player.rig_anchor("LowerArm.R").x), "R7-C: (model frame) knee fires forward-down, elbow forward-down-out (knee %s, elbow R %s)" % [dk, da])
+	_knee_port_ok("full salvo")
 	# F13: Xi micro missiles use the GLB (+LOD1), no capsule, glow on exhaust_anchor, short deploy.
 	var mine := get_tree().get_nodes_in_group("missiles").filter(func(m): return m.shooter == player)
 	var mm: Node3D = mine[-1] if not mine.is_empty() else null
@@ -827,6 +906,7 @@ func _combat2_smoke() -> void:
 	var folding: bool = sp != null and player.missiles_launched == m0 and sp.single_w > 0.0 and sp.single_legs 		and sp.last_written.has("Shin.L") and not sp.last_written.has("UpperArm.R") and not sp.last_written.has("Chest")
 	_check(folding, "R7-C: Space+F first folds the legs only (no arms / Chest), round waits for the fold (w %.2f, out %d)" % [sp.single_w if sp else -1.0, player.missiles_launched - m0])
 	await _frames(int(0.2 * tps))
+	_knee_port_ok("Space+F single")
 	var first_slot: String = player.last_launch_slot
 	await _frames(int(0.3 * tps))
 	await _key(KEY_F, true)
@@ -1066,10 +1146,165 @@ func _combat2_smoke() -> void:
 	hud.notify.push("slow", hud.notify.Kind.SLOW, "减速 90%", "剩余 2.0 s", 2.0)
 	await _frames(30)
 	await _shot("v2_notify_stack")
+	await _r9_infinite_ammo()
+	await _r11_one_shot()
+	# R13 paused 12-08 (user: converge first): _r13_fire_control() runs once fire_control_lock / crash_fall are on.
 	print("C2_RESULT ", checks, " PASS / ", failures, " FAIL")
 	get_tree().quit(0 if failures == 0 else 1)
 
+## R9 / R7-E3: knee muzzle and launch direction come only from the artist's KneePort_L/R node.
+func _knee_port_ok(tag: String) -> void:
+	var errs := {}
+	var ok := true
+	for side in ["L", "R"]:
+		var l: String = "msl_knee_" + side
+		var kp: Node3D = player._model_skel.get_node_or_null("KneePort_" + side)
+		if kp == null or player.knee_port(l) == null:
+			ok = false
+			errs[l] = "port closed/missing"
+			continue
+		var p_err: float = (player.global_transform * player.launcher_anchor(l)).distance_to(kp.global_position)
+		var a_err: float = rad_to_deg(player.launcher_dir(l).angle_to(kp.global_basis.y))
+		ok = ok and p_err < 0.01 and a_err < 1.0
+		errs[l] = [snappedf(p_err, 0.001), snappedf(a_err, 0.01), "vs design %.1f deg" % rad_to_deg(player.launcher_dir(l).angle_to(player.design_dir(l)))]
+	_check(ok, "R9: %s - knee muzzle = KneePort position, dir = KneePort +Y (m, deg) %s" % [tag, errs])
+
+## R13: fire-control lock takes LOCK_TIME_S on a still target, a manoeuvring one locks slower / not at all,
+## a completed lock = one-shot kill, the wreck falls and explodes, a wreck cannot be locked.
+func _r13_fire_control() -> void:
+	var e: BanditAI = enemy_nodes[0]
+	var tps := Engine.physics_ticks_per_second
+	player.input_adapter.automatic_fire_control = true
+	var ahead: Vector3 = player.global_position - player.global_basis.z * 600.0
+	e.global_position = ahead
+	e.velocity = Vector3.ZERO
+	player.lock.target = e
+	await get_tree().physics_frame
+	var t_lock := -1.0
+	for i in int(3.0 * tps):
+		if player.fc_locked():
+			t_lock = float(i) / tps
+			break
+		e.velocity = Vector3.ZERO
+		await get_tree().physics_frame
+	_check(t_lock > 0.0 and t_lock <= player.LOCK_TIME_S + 0.15, "R13: still target locks in LOCK_TIME_S (%.2f s, maneuver %.2f)" % [t_lock, player.maneuver])
+	var tones0: int = player.fc_lock_tones
+	await _frames(int(0.5 * tps))
+	_check(player.fc_lock_tones - tones0 >= 1, "R13: lock tone repeats while locked (%d in 0.5 s, '%s')" % [player.fc_lock_tones - tones0, player.LOCK_TONE])
+	# Manoeuvring: re-acquire while the target weaves hard (circle 600 m around the lock point, 250 m/s).
+	player.lock_progress = 0.0 # test setup: re-acquire from zero
+	var th := 0.0
+	var dt := 1.0 / tps
+	var prog_max := 0.0
+	var m_sum := 0.0
+	for i in int(3.0 * tps):
+		th += 250.0 / 150.0 * dt
+		var v := Vector3(cos(th), sin(th * 1.7), -sin(th)) * 250.0
+		e.velocity = v
+		e.global_position = ahead + Vector3(sin(th), 0.3 * sin(th * 1.7), cos(th)) * 150.0
+		await get_tree().physics_frame
+		prog_max = maxf(prog_max, player.lock_progress)
+		m_sum += player.maneuver
+	_check(prog_max < 0.8, "R13: hard-manoeuvring target does not lock in 3 s (max progress %.2f, mean maneuver %.2f)" % [prog_max, m_sum / (3.0 * tps)])
+	# Kill shot on a still, locked target.
+	e.global_position = ahead
+	e.velocity = Vector3.ZERO
+	for i in int(2.5 * tps):
+		if player.fc_locked(): break
+		e.velocity = Vector3.ZERO
+		await get_tree().physics_frame
+	e.invincible = false
+	e.set_physics_process(true) # wreck needs its physics tick to fall (AI stays off: it is dead)
+	player.combat.mode = player.combat.Mode.AUTO
+	player.combat.heat = 0.0
+	player.spread_hit_bloom = 3.0 # a kill shot ignores spread
+	var b0 := Game.beam_shots
+	var at_shot := [Vector3.ZERO]
+	var grab := func(): at_shot[0] = e.global_position
+	player.beam_fired.connect(grab)
+	await _mouse_button(MOUSE_BUTTON_LEFT, true)
+	for i in 30:
+		if Game.beam_shots > b0: break
+		await _frames(1)
+	await _mouse_button(MOUSE_BUTTON_LEFT, false)
+	var lb: Dictionary = player.last_beam
+	player.beam_fired.disconnect(grab)
+	var on_hull: float = (lb.get("point", Vector3.ZERO) as Vector3).distance_to(at_shot[0]) - e.hull_radius()
+	_check(lb.get("kill", false) and lb.get("collider") == e and not e.alive and e.crashing() and absf(on_hull) < 1.0, "R13: locked shot = one-shot kill on the hull (kill %s, alive %s, crashing %s, hull gap %.2f m)" % [lb.get("kill"), e.alive, e.crashing(), on_hull])
+	_check(player.lock.target != e and player.fc_target == null and not player.lock.add_lock(e), "R13: a disabled wreck cannot be (re)locked")
+	var y0: float = e.global_position.y
+	await _frames(int(0.5 * tps))
+	_check(is_instance_valid(e) and e.global_position.y < y0 - 1.0 and e.model_root.visible, "R13: wreck falls, still visible (dy %.1f m)" % (e.global_position.y - y0 if is_instance_valid(e) else 0.0))
+	var boomed := false
+	for i in int((FlightBody.CRASH_MAX_S + 0.5) * tps):
+		if not is_instance_valid(e) or not e.crashing():
+			boomed = true
+			break
+		await get_tree().physics_frame
+	_check(boomed and (not is_instance_valid(e) or not e.model_root.visible), "R13: wreck explodes at the sea or after CRASH_MAX_S (%.0f s)" % FlightBody.CRASH_MAX_S)
+
+## R11: one rifle hit destroys a full-health (hull + I-field) Gustav.
+func _r11_one_shot() -> void:
+	var e: BanditAI = enemy_nodes[1]
+	e.invincible = false
+	e.global_position = player.global_position - player.global_basis.z * 300.0
+	await _frames(2)
+	player.lock.target = e
+	player.combat.mode = player.combat.Mode.AUTO
+	player.combat.heat = 0.0
+	player.spread_hit_bloom = 0.0
+	var full: bool = e.hp >= e.max_hp - 0.01 and e.ifield_hp > 0.0
+	var hits := [0]
+	var on_beam := func(): if player.last_beam.get("collider") == e: hits[0] += 1
+	player.beam_fired.connect(on_beam)
+	await _frames(30)
+	await _mouse_button(MOUSE_BUTTON_LEFT, true)
+	for i in 180:
+		if not e.alive or hits[0] > 0: break
+		await _frames(1)
+	await _mouse_button(MOUSE_BUTTON_LEFT, false)
+	await _frames(5)
+	player.beam_fired.disconnect(on_beam)
+	_check(full and hits[0] == 1 and not e.alive, "R11: one rifle hit destroys a full-health Gustav (full %s, hits %d, alive %s, hp %.0f)" % [full, hits[0], e.alive, e.hp])
+
+## R9: infinite ammo on -> 10 back-to-back F salvos (cooldown respected) leave every count unchanged.
+func _r9_infinite_ammo() -> void:
+	player.infinite_ammo = true
+	player.missile_ammo = {"msl_knee_L": 21, "msl_knee_R": 21, "msl_arm_L": 21, "msl_arm_R": 21}
+	player.skirt_funnels_left = player.FUNNEL_ROUNDS
+	var before := [player.missile_ammo.duplicate(), player.skirt_funnels_left, player.flare_count, player.combat.ammo]
+	var m0: int = player.missiles_launched
+	var salvos := 0
+	for i in 10:
+		for f in 400: # wait out the clip + 1.2 s cooldown (game rhythm, not ammo)
+			if not player.salvoing() and player.salvo_queue.is_empty() and player.salvo_cooldown_left <= 0.0: break
+			await _frames(1)
+		await _key(KEY_F, true)
+		await _key(KEY_F, false)
+		salvos += 1
+	for f in 400:
+		if not player.salvoing() and player.salvo_queue.is_empty(): break
+		await _frames(1)
+	await _key(KEY_H, true)
+	await _frames(30)
+	await _key(KEY_H, false)
+	player.deploy_flares()
+	await _frames(2)
+	var after := [player.missile_ammo, player.skirt_funnels_left, player.flare_count, player.combat.ammo]
+	_check(salvos == 10 and player.missiles_launched - m0 >= 120 and after[0] == before[0] and after[1] == before[1] and after[2] == player.flare_mag_size(), "R9: infinite ammo - 10 F salvos + H + flares leave counts unchanged (%d rounds; %s -> %s)" % [player.missiles_launched - m0, before, after])
+	player.combat.mode = player.combat.Mode.AUTO
+	player.combat.heat = 0.0
+	player.combat.ammo = 1
+	var shots := [0]
+	player.beam_fired.connect(func(): shots[0] += 1)
+	await _mouse_button(MOUSE_BUTTON_LEFT, true)
+	await _frames(30)
+	await _mouse_button(MOUSE_BUTTON_LEFT, false)
+	await _frames(5)
+	_check(shots[0] > 0 and player.combat.ammo > 1, "R9: rifle magazine refills the instant it runs dry (%d shots, %d/%d)" % [shots[0], player.combat.ammo, player.combat.capacity])
+
 func _enemy_smoke() -> void:
+	player.infinite_ammo = false # rifle / flare consumption checks
 	_check(enemy_nodes.size() == 2 and enemy_nodes.all(func(a): return is_instance_valid(a) and a.alive), "two armed Gustav00 spawned")
 	_check(enemy_nodes[0].profile.rifle_count > 0 or enemy_nodes[0].profile.vulcan_ammo > 0, "enemy profile is the armed variant")
 	var start_distance: float = enemy_nodes[0].global_position.distance_to(player.global_position)
@@ -1119,7 +1354,12 @@ func _enemy_smoke() -> void:
 	_check(player.alive and player.hp > 0.0, "Xi survives (invincible)")
 	_check(enemy_shots > 0, "enemies fired at least once")
 	_check(near < start_distance, "enemies approached the Xi")
-	_check(closest >= ENEMY_MIN_SEPARATION - 0.5, "Gustavs keep >= %.0f m from the Xi (closest %.1f m)" % [ENEMY_MIN_SEPARATION, closest])
+	if simulation_mode and "--gustav-baseline" not in OS.get_cmdline_user_args():
+		# Physical passes may cross 80 m. The new contract is predictive input,
+		# not a teleport floor; detailed displacement checks live in test_gustav_gus001.
+		_check(enemy_nodes.all(func(a): return a.min_separation == 0.0), "GUS-001: hard position correction disabled; measured closest %.1f m" % closest)
+	else:
+		_check(closest >= ENEMY_MIN_SEPARATION - 0.5, "Gustavs keep >= %.0f m from the Xi (closest %.1f m)" % [ENEMY_MIN_SEPARATION, closest])
 	_check(hit_reactions > 0, "non-saber hits trigger the hit reaction (G7)")
 	_check(player_hits > 0, "enemy fire connected with the Xi (hull or I-field feedback)")
 	# F4: other suits' engine (fly-by whoosh) follows Settings.ext_engine_volume (default 0 = off); own engine untouched.

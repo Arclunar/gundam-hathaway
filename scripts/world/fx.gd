@@ -246,6 +246,128 @@ static func explosion(parent: Node, at: Vector3, scale := 1.0, color := Color(1.
 	return root
 
 
+## R7-K 导弹命中爆炸（参考 docs/references/missiles.md「爆炸」节）：白热球（0.23 s 长到 85%、0.4 s 满、
+## 0.5 s 后缩小淡出）→ 0.35 s 起花椰菜火球（橙红团块 + 黄白裂纹，2.2 s 内冷却成暗褐）→ 长时间烟。
+## 参考片里没有火星、碎片、冲击环，所以这里都不做。只给导弹命中用；FX.explosion 不变。
+## 半径按弹种（Approximation）：micro 4 m / std 5 m / funnel 6 m。离相机 >150 m 简化。
+const MISSILE_EXPL_R := {"micro": 4.0, "std": 5.0, "funnel": 6.0}
+static var _mexpl_cache: Dictionary = {}
+
+static func _mexpl_mat(tex: String, add: bool, particles: bool) -> StandardMaterial3D:
+	var key := tex + str(add) + str(particles)
+	if _mexpl_cache.has(key): return _mexpl_cache[key]
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	if add: m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	m.albedo_texture = load("res://assets/vfx/missile/%s.png" % tex)
+	m.vertex_color_use_as_albedo = true
+	m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES if particles else BaseMaterial3D.BILLBOARD_ENABLED
+	m.billboard_keep_scale = true
+	m.disable_receive_shadows = true
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	if add: m.render_priority = 1 # veins over the puff they share a particle with
+	_mexpl_cache[key] = m
+	return m
+
+static func _mexpl_quad(mat: Material) -> QuadMesh:
+	var key := "quad" + str(mat.get_instance_id())
+	if not _mexpl_cache.has(key):
+		var q := QuadMesh.new()
+		q.material = mat
+		_mexpl_cache[key] = q
+	return _mexpl_cache[key]
+
+static func _mexpl_process(r: float) -> ParticleProcessMaterial:
+	var key := "pm%.1f" % r
+	if _mexpl_cache.has(key): return _mexpl_cache[key]
+	var pm := ParticleProcessMaterial.new()
+	pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+	pm.emission_sphere_radius = 0.35 * r
+	pm.direction = Vector3.UP
+	pm.spread = 180.0
+	pm.initial_velocity_min = 0.6 * r
+	pm.initial_velocity_max = 1.4 * r
+	pm.damping_min = 0.6 * r
+	pm.damping_max = 1.0 * r
+	pm.gravity = Vector3(0, 0.6, 0)
+	pm.scale_min = 1.1 * r
+	pm.scale_max = 1.6 * r
+	pm.scale_curve = _curve([Vector2(0.0, 0.8), Vector2(1.0, 1.25)])
+	pm.angle_min = 0.0
+	pm.angle_max = 360.0
+	var g := Gradient.new() # life 2.2 s: hidden under the white sphere, hot, #C06B41 body, #6B4424, #2D190E out
+	g.set_color(0, Color(1, 1, 1, 0))
+	g.add_point(0.15, Color(1, 1, 1, 1))
+	g.add_point(0.4, Color(0.85, 0.75, 0.7, 1))
+	g.add_point(0.65, Color(0.45, 0.38, 0.33, 0.9))
+	g.set_color(g.get_point_count() - 1, Color(0.18, 0.14, 0.12, 0))
+	pm.color_ramp = _ramp(g)
+	_mexpl_cache[key] = pm
+	return pm
+
+static func missile_explosion(parent: Node, at: Vector3, kind := "std") -> Node3D:
+	var root := Node3D.new()
+	root.name = "MissileExplosion"
+	root.top_level = true
+	parent.add_child(root)
+	if not preload("res://scripts/world/transient_fx_budget.gd").track(root, 2.4, true): return root
+	root.global_position = at
+	var r: float = MISSILE_EXPL_R.get(kind, 5.0)
+	var cam := parent.get_viewport().get_camera_3d() if parent.is_inside_tree() else null
+	var far := cam != null and cam.global_position.distance_to(at) > 150.0
+	var q := Settings.effects_quality
+
+	# 白热球 + 暖色光晕（一张贴图；白色平台 = 2R 直径）
+	var glow := MeshInstance3D.new()
+	glow.mesh = _mexpl_quad(_mexpl_mat("expl_glow", true, false))
+	glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var full := Vector3.ONE * (2.0 * r / 0.55)
+	glow.scale = full * 0.2
+	root.add_child(glow)
+	var gt := glow.create_tween()
+	gt.tween_property(glow, "scale", full * 0.85, 0.23).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
+	gt.tween_property(glow, "scale", full, 0.17)
+	gt.tween_interval(0.1)
+	gt.set_parallel(true)
+	gt.tween_property(glow, "scale", full * 0.35, 0.5).set_ease(Tween.EASE_IN)
+	gt.tween_property(glow, "transparency", 1.0, 0.5).set_ease(Tween.EASE_IN)
+
+	# 花椰菜火球：draw_pass_1 团块（alpha 混合）+ draw_pass_2 裂纹（加色），共用一组粒子
+	var p := GPUParticles3D.new()
+	p.amount = 3 if far else (5 if q == 0 else 8)
+	p.lifetime = 2.2
+	p.one_shot = true
+	p.explosiveness = 1.0
+	p.local_coords = false
+	p.process_material = _mexpl_process(r)
+	p.draw_pass_1 = _mexpl_quad(_mexpl_mat("expl_puff", false, true))
+	if not far:
+		p.draw_passes = 2
+		p.draw_pass_2 = _mexpl_quad(_mexpl_mat("expl_veins", true, true))
+	p.visibility_aabb = AABB(Vector3.ONE * -3.0 * r, Vector3.ONE * 6.0 * r)
+	root.add_child(p)
+	p.emitting = true
+	# GPU `finished` can be late or missing while culled; bound the lifetime independently (as beam_impact does).
+	var cleanup := root.create_tween()
+	cleanup.tween_interval(2.4)
+	cleanup.tween_callback(root.queue_free)
+
+	if not far:
+		var light := OmniLight3D.new()
+		light.light_color = Color(1.0, 0.82, 0.62)
+		light.light_energy = 0.0
+		light.omni_range = 25.0 * r
+		root.add_child(light)
+		var lt := light.create_tween()
+		lt.tween_property(light, "light_energy", 16.0, 0.1)
+		lt.tween_property(light, "light_energy", 0.0, 0.7)
+
+	# 烟：参考片里整段都在（>1.8 s）
+	smoke_burst(parent, at, 0.12 * r, 3.0, 6 if far else (12 if q == 0 else 30))
+	return root
+
+
 ## 命中火花（小一圈的爆点）。
 ## Xi beam spec §10: an impact within 150 m of the camera throws fewer, slower streaks
 ## (they otherwise fly past the lens as screen-crossing lines). Returns (count, speed) factors.
@@ -2095,6 +2217,24 @@ const TRAIL_LOW_AMOUNT := 22
 ## `amount` = **每发**粒子数，由 `Missile.trail_amount()` 按档位给
 ## （`TRAIL_HIGH_AMOUNT` / `TRAIL_LOW_AMOUNT`，见上面那两个常量的说明）。
 ## ⚠️ **档位不是美化，是帧率防线**，设计文档里是写明"必须做"的。
+static var _missile_cloud_quad: QuadMesh
+
+static func _missile_cloud_mesh() -> QuadMesh:
+	if _missile_cloud_quad == null:
+		var mat := StandardMaterial3D.new()
+		mat.albedo_texture = preload("res://assets/vfx/missile/exhaust_clouds.png")
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.vertex_color_use_as_albedo = true
+		mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+		mat.particles_anim_h_frames = 4
+		mat.particles_anim_v_frames = 4
+		mat.roughness = 1.0
+		_missile_cloud_quad = QuadMesh.new()
+		_missile_cloud_quad.size = Vector2(2.5, 2.5)
+		_missile_cloud_quad.material = mat
+	return _missile_cloud_quad
+
+
 static func missile_trail(parent: Node3D, scale := 0.5,
 		amount := TRAIL_HIGH_AMOUNT) -> GPUParticles3D:
 	var p := GPUParticles3D.new()
@@ -2256,7 +2396,22 @@ static func missile_trail(parent: Node3D, scale := 0.5,
 	ramp.set_color(1, Color(0.62, 0.62, 0.67, 0.0))
 	pm.color_ramp = _ramp(ramp)
 	p.process_material = pm
-	p.draw_pass_1 = _trail_mesh()
+	var cloud_trail := "kind" in parent and str(parent.get("kind")) in ["micro", "funnel"]
+	if cloud_trail:
+		pm.anim_offset_max = 0.999
+		pm.angle_min = -180.0
+		pm.angle_max = 180.0
+		pm.angular_velocity_min = -25.0
+		pm.angular_velocity_max = 25.0
+		p.lifetime = 0.22
+		p.fixed_fps = 60
+		pm.scale_curve = _curve([Vector2(0, 0.55), Vector2(0.35, 1.05), Vector2(1, 1.65)])
+		ramp.offsets = PackedFloat32Array([0.0, 0.32, 1.0])
+		ramp.colors = PackedColorArray([Color(0.91, 0.89, 0.85, 0.83), Color(0.77, 0.78, 0.80, 0.64), Color(0.58, 0.62, 0.67, 0)])
+		p.draw_order = GPUParticles3D.DRAW_ORDER_VIEW_DEPTH
+		p.draw_pass_1 = _missile_cloud_mesh()
+	else:
+		p.draw_pass_1 = _trail_mesh()
 	parent.add_child(p)
 	missile_glow(parent)
 	return p
@@ -2328,36 +2483,24 @@ static func missile_glow(parent: Node3D) -> Sprite3D:
 
 ## Launch-port flash used instead of moving hatches (knee / forearm / rear skirt, user 2026-12-08):
 ## a white-yellow glint plus a short light for 60 ms, and the white-blue launch puff.
-## R7-E: dark three-tube port decals on the Xi knee-armour fronts and elbow ends, one BoneAttachment3D per
-## launcher so they follow Shin.* / LowerArm.*. Transforms are bone-local, calibrated from the salvo pose at full
-## weight (launch points: docs/references/motion/r6_missile_salvo.md §2.2; tubes 0.25 m apart across the launcher;
-## decal -Y = into the armour along -launch direction). Recalibrate: tests/test_ui_r7e_sim.gd -- --calibrate.
-const PORT_DECAL_SIZE := Vector3(0.78, 2.0, 0.3) # m: 3 tubes x 0.25 m wide, 2 m projection depth (launch points are mesh-surface estimates)
+## Xi launch-port frames (no visible decals: user 2026-12-08 "不需要贴图").
+## PORT_DECALS: elbow muzzles, bone-local on LowerArm.* in the salvo pose (origin = muzzle, basis Y = launch
+## direction; scale = skeleton units), read by xi_simulation_player. Left from r6_missile_salvo.md §2.2, right
+## measured on the skinned mesh by 动作设计 (R7-I).
 const PORT_DECALS := { # launcher -> [bone, Transform3D bone-local] (calibrated 2026-12-08)
-	"msl_knee_L": ["Shin.L", Transform3D(Basis(Vector3(0.03208510950208, 0.00417602062225, 0.01347624510527), Vector3(0.0140651287511, -0.01208933629096, -0.02974091470242), Vector3(0.00110470899381, 0.03263296186924, -0.0127424839884)), Vector3(0.00265502929688, -0.05399322509766, 0.0003662109375))],
-	"msl_knee_R": ["Shin.R", Transform3D(Basis(Vector3(-0.03208509832621, 0.00417602481321, 0.01347626186907), Vector3(-0.01406514830887, -0.01208933256567, -0.02974090538919), Vector3(0.00110471248627, -0.03263296931982, 0.01274247933179)), Vector3(-0.0633544921875, -0.06659889221191, -0.00076293945313))],
 	"msl_arm_L": ["LowerArm.L", Transform3D(Basis(Vector3(-0.00158095080405, 0.01762167736888, 0.03025688789785), Vector3(0.01315775047988, -0.0277688857168, 0.01686016842723), Vector3(0.03244806081057, 0.01211890205741, -0.00536263873801)), Vector3(0.01655197143555, -0.03100204467773, 0.04033660888672))],
 	"msl_arm_R": ["LowerArm.R", Transform3D(Basis(Vector3(0.00121944, 0.01693878, 0.03066311), Vector3(-0.01453407, -0.02767167, 0.01586427), Vector3(0.03187333, -0.0132662, 0.00606088)), Vector3(-0.05561, -0.03223, 0.02533))], # R7-I: measured on the skinned mesh by 动作设计 (the mesh is not mirror-symmetric)
 }
-static func xi_port_decals(skel: Skeleton3D, table := PORT_DECALS) -> Array:
+## Knee port frames KneePort_L/R (assets/vfx/missile/knee_port.gd): knee-tip muzzle + direction + fold weight.
+static func xi_port_decals(skel: Skeleton3D) -> Array:
 	var out := []
 	if skel == null: return out
-	var tex: Texture2D = load("res://assets/vfx/missile/xi_port_tubes.png")
-	for launcher in table:
-		var bone: String = table[launcher][0]
-		if skel.find_bone(bone) < 0: continue
-		var att := BoneAttachment3D.new()
-		att.name = "PortDecal_" + launcher
-		att.bone_name = bone
-		skel.add_child(att)
-		var d := Decal.new()
-		d.texture_albedo = tex
-		d.size = PORT_DECAL_SIZE
-		d.transform = table[launcher][1]
-		d.albedo_mix = 0.92
-		d.upper_fade = 0.15; d.lower_fade = 0.15
-		att.add_child(d)
-		out.append(d)
+	for side in ["L", "R"]:
+		var kp: Node3D = load("res://assets/vfx/missile/knee_port.gd").new()
+		kp.name = "KneePort_" + side
+		skel.add_child(kp)
+		if kp.setup(skel, side): out.append(kp)
+		else: kp.queue_free()
 	return out
 
 static func launch_flash(parent: Node, at: Vector3, puff_scale := MISSILE_LAUNCH_PUFF_SCALE) -> Node3D:

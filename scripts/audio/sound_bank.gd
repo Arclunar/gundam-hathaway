@@ -464,6 +464,10 @@ const GAIN_DB := {
 	"beam_rifle": 1.9382,
 	"beam_saber": 1.9382,
 	"saber_impact": 1.9382,
+	# R7-H: boom source files peak near 0 dBFS (boom_s -1.2, boom_l -0.2) and are called at 0 / +2 dB, so a
+	# salvo hitting together sat on the Master -1 dB limiter; -5 / -4 dB gives the stack headroom.
+	"boom_s": -5.0,
+	"boom_l": -4.0,
 }
 
 ## 导弹爆炸"近 / 远"的分界距离（米）。

@@ -1,5 +1,10 @@
 # 开发 TODO
 
+## 古斯塔夫升级（2026-12-08）
+
+- 用户指定：游戏架构师规划审核，游戏程序员实现。
+- [设计方案](design/gustav_combat_upgrade_2026-12-08.md) / [任务与验收记录](issue/gustav_upgrade_execution.md)。GUS-001 经 r2 阶段审核通过，最终难度/美术未验收。当前优先实现 TEST-LAUNCH-001（地图、敌机类型、数量配置 CMD），之后推进 GUS-002 枪口与动作。
+
 更新日期：2026-12-03。此页跟踪新需求；历史施工记录不自动代表本轮已验证。
 
 <a id="cinema-cockpit"></a>

@@ -357,7 +357,7 @@ func set_head_look_active(active: bool) -> void:
 	if active:
 		_head_mouse_mode = Input.mouse_mode
 		_head_cursor_position = get_viewport().get_mouse_position()
-		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		if Settings.can_capture_mouse(): Input.mouse_mode = Input.MOUSE_MODE_CAPTURED # R-NC
 	elif _head_mouse_mode >= 0:
 		Input.mouse_mode = _head_mouse_mode
 		if _head_mouse_mode == Input.MOUSE_MODE_VISIBLE: Input.warp_mouse(_head_cursor_position)

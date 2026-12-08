@@ -63,3 +63,29 @@
 - 弹体总长不变；尾翼后缘在喷口之前，`exhaust_anchor` 位置不变（micro z = +0.5，std z = +0.8）。LOD1 用同一个模型减面生成，尺寸已同步。
 - std 的十字尾翼放在八棱弹体的棱线上，静止时是正「十」字；原来的环形尾翼和支柱已移除。funnel 未改动。
 - 生成：`MISSILES=std,micro blender -b -P assets/vfx/missile/_src/build_missiles.py`。验证：`tests/test_ui_r7g_missile_fins.gd`。对比图：`work/art/r7g_compare_sheet.png`。
+
+## 爆炸（R7-K，2026-12-08，美术师）
+影片依据：`assets/arts/visual/导弹/导弹爆炸.mp4`（本地参考，不入库；1920×1080、30 fps、54 帧 = 1.8 s，影片时间码 Pending）。
+抽帧在 `work/art/r7k_ref/f000–f053.png`（帧号 = 片内第几帧，t = 帧号 / 30 s）。下面的尺寸是第一团爆炸在画面里的像素直径；
+画面里没有可靠的比例尺，换算到米是估计（Approximation）。f033–f036 起有第二团爆炸叠入，之后的测量只取第一团。
+
+| 阶段 | 帧 / 时刻 | 看到的东西 | 颜色 |
+|---|---|---|---|
+| 闪光 | f002（0.07 s） | 一个点状闪光，直径约 55 px | 白 |
+| 白热球长大 | f004 → f007 → f012（0.13 → 0.23 → 0.40 s） | 白色实心球，直径 124 → 231 → 277 px；外面一圈暖色光晕，0.40 s 时 355 px，0.57 s 时最大约 400 px | 核心 #FEFEF8，光晕边 #F8D6AD → (247,204,162) |
+| 保持 | 0.40–0.50 s | 大小基本不变 | 同上 |
+| 花椰菜火球 | 约 0.5–1.1 s（f034 取样） | 白核缩到 88 px（1.0 s），外面裂成一团一团的橙红球块，缝里有黄白色裂纹 | p10 #642E1D / p50 #C06B41 / p90 #EEA572 |
+| 冷却 | f053（1.77 s） | 球块变暗褐，亮纹几乎没了 | p10 #0E0706 / p50 #2D190E / p90 #6B4424 |
+| 烟 | 整段（> 1.8 s，片尾仍在） | 暗褐烟，被火光照亮的一面偏暖 | 受光 p50 #39251C、p90 #CE9467；暗部 #0A0809–#1D1615 |
+
+没有看到火星、碎片和冲击环。
+
+实现：`FX.missile_explosion(parent, at, kind)`（`scripts/world/fx.gd`）。`FX.explosion` 没有改，其他爆炸（击破、光束命中等）外观不变。
+- 白热球 + 光晕：一张加色贴图 `expl_glow.png`。0.23 s 长到 85 %，0.40 s 到满，保持到 0.50 s，再用 0.5 s 缩到 35 % 并淡出。
+- 火球：一组粒子（2.2 s），第一层是团块 `expl_puff.png`（alpha 混合），第二层是裂纹 `expl_veins.png`（加色），两层共用同一批粒子。颜色随时间按上表从亮到 #C06B41、#6B4424、#2D190E 变暗；前 0.33 s 透明（被白热球盖住）。
+- 闪光灯：暖白 OmniLight，0.1 s 到峰值，0.8 s 熄灭。
+- 烟：沿用 `FX.smoke_burst`，持续 3 s。**和片子的差别**：smoke_burst 的烟是灰色，片子是暗褐色（Approximation，没改共用的烟）。
+- 半径按弹种（Approximation）：micro 4 m / std 5 m / funnel 6 m，即白热球直径 8 / 10 / 12 m。
+- 预算：每次 ≤ 8 个火球粒子（`effects_quality` = 0 时 5 个）+ 烟 12 / 30 个。离相机超过 150 m：3 个火球粒子，没有裂纹层和灯光，烟 6 个。
+  同一帧内的爆炸数量仍由 `transient_fx_budget.gd` 限制（至少 6 个）。
+- 贴图生成：`python assets/vfx/missile/_src/gen_explosion.py`（numpy + cv2）。验证：`tests/test_ui_r7k_sim.gd`。对比图：`work/art/r7k_compare.png`。

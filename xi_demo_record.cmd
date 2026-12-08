@@ -13,7 +13,7 @@ if exist "%XI_ROOT%\work\godot.lock" (
   exit /b 1
 )
 echo demo_record %date% %time%> "%XI_ROOT%\work\godot.lock"
-"%XI_GODOT%" --path "%XI_ROOT%" --write-movie "%XI_OUT%" --fixed-fps 60 --resolution 1920x1080 res://scenes/xi_testbed.tscn -- --simulation --enemies --demo
+"%XI_GODOT%" --path "%XI_ROOT%" --write-movie "%XI_OUT%" --fixed-fps 60 --resolution 1920x1080 res://scenes/xi_testbed.tscn -- --simulation --enemies --demo --no-capture
 set "XI_RC=%errorlevel%"
 del "%XI_ROOT%\work\godot.lock"
 echo Recorded: %XI_OUT%

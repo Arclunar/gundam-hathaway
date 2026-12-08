@@ -27,13 +27,13 @@ G=C:/Mini_Program/Godot/4.7.1/Godot_v4.7.1-stable_win64_console.exe
 ## Scene smoke runs (args after `--`)
 | What | Scene + args | Window? |
 |---|---|---|
-| Classic testbed | `res://scenes/xi_testbed.tscn -- --smoke` | windowed |
-| Simulation flight | `res://scenes/xi_testbed.tscn -- --simulation --smoke` | windowed |
-| Weapon Lab | `res://scenes/weapon_lab.tscn -- --simulation --weapon-smoke` | windowed |
-| Enemies (2 Gustav, XI invincible) | `res://scenes/xi_testbed.tscn -- --simulation --enemies --enemy-smoke` | headless OK |
-| Animation family (H/cruise/strafe/climb/boost) | `res://scenes/xi_testbed.tscn -- --simulation --anim-smoke` | headless OK (windowed for `anim_*.png`) |
+| Classic testbed | `res://scenes/xi_testbed.tscn -- --smoke --no-capture` | windowed |
+| Simulation flight | `res://scenes/xi_testbed.tscn -- --simulation --smoke --no-capture` | windowed |
+| Weapon Lab | `res://scenes/weapon_lab.tscn -- --simulation --weapon-smoke --no-capture` | windowed |
+| Enemies (2 Gustav, XI invincible) | `res://scenes/xi_testbed.tscn -- --simulation --enemies --enemy-smoke --no-capture` | headless OK |
+| Animation family (H/cruise/strafe/climb/boost) | `res://scenes/xi_testbed.tscn -- --simulation --anim-smoke --no-capture` | headless OK (windowed for `anim_*.png`) |
 
-Smoke modes set `require_window_focus=false`, so results do not depend on OS focus.
+Smoke modes set `require_window_focus=false`, so results do not depend on OS focus. Always add `--no-capture` to automated runs (R-NC, user: test windows must not grab the mouse); `Settings.automated` also treats `*-smoke`, `*-probe`, `--demo`, `--beam-shape`, `--calibrate` and `--script` runs as automated: no mouse capture, window takes no focus.
 
 ## Screenshots and logs
 Smoke runs save PNG/logs under `work/xi_testbed/` (gitignored), e.g. `flight_01_cockpit.png`, `weapon_01_ads_dual_reticles.png`. In-game F8 also saves there. Put the PNG paths in every delivery that changes anything visible (HUD, camera, cockpit, reticles), so the architect/美术师 can review without the user hand-testing. Check text overlap and clipping in the image yourself before delivering.

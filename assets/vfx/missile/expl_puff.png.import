@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://3f6yh6opmlus"
-path="res://.godot/imported/xi_port_tubes.png-8c847c67613c26e9fe94d4b9129614cc.ctex"
+uid="uid://dhudylfago3fi"
+path="res://.godot/imported/expl_puff.png-3e21521d61aacaff455ca3b2469e2637.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/vfx/missile/xi_port_tubes.png"
-dest_files=["res://.godot/imported/xi_port_tubes.png-8c847c67613c26e9fe94d4b9129614cc.ctex"]
+source_file="res://assets/vfx/missile/expl_puff.png"
+dest_files=["res://.godot/imported/expl_puff.png-3e21521d61aacaff455ca3b2469e2637.ctex"]
 
 [params]
 

@@ -2978,6 +2978,9 @@ func _build_nav_lights() -> void:
 
 func _physics_process(delta: float) -> void:
 	if not alive:
+		if _crash_left > 0.0:
+			_tick_crash(delta)
+			return
 		_wreck_timer -= delta
 		if _wreck_timer <= 0.0 and _wreck_timer > -900.0:
 			queue_free()
@@ -6305,6 +6308,67 @@ func _apply_damage(amount: float, source: Node3D, damage_type: int) -> void:
 		_begin_transform()
 
 
+## Explosion + boom_l of a destroyed unit (on the spot, or when a crash_fall wreck hits the sea / times out).
+func _wreck_boom() -> void:
+	var parent := get_parent()
+	if parent != null:
+		FX.explosion(parent, global_position, 1.0)
+	# boom_l = 机体爆炸。max_distance 放得很大：十几公里外有人被打爆时，
+	# 夜战里应该还能听到一点动静，而不是死寂。
+	Audio.play_3d("boom_l", global_position, 2.0, randf_range(0.94, 1.04), 26000.0)
+
+## R13 (user, Simulation testbed only; default off = Classic unchanged): a destroyed unit is disabled and falls
+## (AI / thrust off, gravity, random tumble, smoke trail) and explodes on hitting the sea / ground or after
+## CRASH_MAX_S. alive is already false, so it cannot be locked, is no threat and does not fire.
+var crash_fall := false
+const CRASH_GRAVITY := 29.4 # m/s^2 (3 g: reads as a fall at these distances)
+const CRASH_MAX_S := 8.0
+const CRASH_SEA_Y := 0.0
+var _crash_left := -1.0
+var _crash_vel := Vector3.ZERO
+var _crash_spin := Vector3.ZERO
+var _crash_smoke: Node3D
+
+func crashing() -> bool:
+	return _crash_left > 0.0
+
+func _begin_crash() -> void:
+	_crash_left = CRASH_MAX_S
+	_wreck_timer = -1000.0 # no queue_free until the impact
+	_crash_vel = (fm.velocity if fm != null else velocity) * 0.6
+	_crash_spin = Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1)).normalized() * randf_range(1.2, 2.4)
+	_crash_smoke = FX.damage_smoke(self, Vector3.ZERO, 2.0)
+
+func _tick_crash(delta: float) -> void:
+	_crash_left -= delta
+	_crash_vel += Vector3.DOWN * CRASH_GRAVITY * delta
+	var step := _crash_vel * delta
+	var q := PhysicsRayQueryParameters3D.create(global_position, global_position + step)
+	q.exclude = [get_rid()]
+	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	global_position = hit.get("position", global_position + step)
+	global_basis = global_basis.rotated(_crash_spin.normalized(), _crash_spin.length() * delta).orthonormalized()
+	if hit.is_empty() and global_position.y > CRASH_SEA_Y and _crash_left > 0.0: return
+	_crash_left = -1.0
+	_wreck_boom()
+	_model_wish = false
+	if model_root != null: model_root.visible = false
+	if _crash_smoke != null and is_instance_valid(_crash_smoke): _crash_smoke.set("emitting", false)
+	_wreck_timer = 2.2
+
+## R12 / R13: hull radius (m) of the first capsule / sphere collision shape, for "distance to the hull surface".
+func hull_radius() -> float:
+	if has_meta("hull_r"): return get_meta("hull_r")
+	var r := 0.0
+	for c in find_children("*", "CollisionShape3D", true, false):
+		var sh: Shape3D = c.shape
+		var k: float = c.global_basis.get_scale().x
+		if sh is CapsuleShape3D: r = sh.radius * k
+		elif sh is SphereShape3D: r = sh.radius * k
+		if r > 0.0: break
+	set_meta("hull_r", r)
+	return r
+
 ## killer 用于结算；reason 仅用于调试日志。
 func destroy(killer: Node3D, reason := "") -> void:
 	# **同步**清掉所有指向自己的锁定目标（见 `Game.forget_locks_of` 的注释）：
@@ -6317,12 +6381,10 @@ func destroy(killer: Node3D, reason := "") -> void:
 	alive = false
 	_wreck_timer = 2.2
 	_end_saber()
-	var parent := get_parent()
-	if parent != null:
-		FX.explosion(parent, global_position, 1.0)
-	# boom_l = 机体爆炸。max_distance 放得很大：十几公里外有人被打爆时，
-	# 夜战里应该还能听到一点动静，而不是死寂。
-	Audio.play_3d("boom_l", global_position, 2.0, randf_range(0.94, 1.04), 26000.0)
+	if crash_fall:
+		_begin_crash()
+	else:
+		_wreck_boom()
 	# 引擎循环要显式停掉：单位还有 2.2 秒才 queue_free，这段时间不该继续轰鸣
 	if _engine != null:
 		_engine.stop()
@@ -6334,9 +6396,10 @@ func destroy(killer: Node3D, reason := "") -> void:
 	# ⚠️ ★63-9 B1：**愿望也要一起置假** —— 实际可见性 = 愿望 ∧ 非骑手隐藏，
 	# 只裸写 `model_root.visible` 的话，踏板那边下一次同步（`set_rider_hidden(false)`）
 	# 会把残骸重新显回来（它只重算那一次，不知道机体已经没了）。
-	_model_wish = false
-	if model_root != null:
-		model_root.visible = false
+	if not crash_fall:
+		_model_wish = false
+		if model_root != null:
+			model_root.visible = false
 	if _afterburner_fx != null:
 		_afterburner_fx.emitting = false
 	# 冲刺焰与马赫环一起灭（机体已经藏起来了，还在喷就是"隐形的引擎"）。

@@ -585,8 +585,32 @@ func cam_shake_label() -> String:
 	return CAM_SHAKE_LABELS[clampi(cam_shake_index, 0, CAM_SHAKE_LABELS.size() - 1)]
 
 
+## R-NC (user: test windows must not grab my mouse): the one "automated run" source. True for --no-capture, any
+## *-smoke / *-probe flag, --demo / --beam-shape / --calibrate, or a --script run (tests/*.gd). Automated runs never
+## capture the mouse (testbed flight, chase-camera head look) and their window takes no focus. Manual launchers
+## (xi_test*.cmd, the game) pass none of these, so mouse flight still captures there.
+var automated := false
+
+static func is_automated_args(user_args: PackedStringArray, all_args: PackedStringArray) -> bool:
+	for a in ["--script", "-s", "--quit-after", "--write-movie"]: # tests, timed load checks, recordings
+		if a in all_args: return true
+	for a in user_args:
+		if a == "--no-capture" or a.ends_with("-smoke") or a.ends_with("-probe") or a in ["--demo", "--beam-shape", "--calibrate"]:
+			return true
+	return false
+
+## Never capture in an automated run; everything else may.
+func can_capture_mouse() -> bool:
+	return not automated
+
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	automated = is_automated_args(OS.get_cmdline_user_args(), OS.get_cmdline_args())
+	if automated and DisplayServer.get_name() != "headless" and "--manual-display" not in OS.get_cmdline_user_args():
+		DisplayServer.window_set_flag(DisplayServer.WINDOW_FLAG_NO_FOCUS, true) # do not steal the user's focus
+		# User: tests and my mouse must not affect each other. The OS mouse passes through to the window below, so
+		# real motion / clicks never reach the run; tests inject theirs with Input.parse_input_event.
+		DisplayServer.window_set_flag(DisplayServer.WINDOW_FLAG_MOUSE_PASSTHROUGH, true)
 	_ensure_buses()
 	load_config()
 	apply_all()
@@ -675,6 +699,19 @@ func _apply_alarm_mute() -> void:
 ## 顺序很重要：**先切窗口模式再设尺寸**。反过来的话，从全屏切回窗口时会先用全屏的
 ## 尺寸去设窗口，然后再切模式，中间会闪一下一个铺满屏幕的窗口。
 func apply_display() -> void:
+	# R-NC: an automated run ignores the user's saved fullscreen / resolution (it blew the window up to the screen
+	# with the 1600x900 frame in a corner): plain window at the render size, parked in the bottom-right corner.
+	if automated and "--manual-display" not in OS.get_cmdline_user_args(): # --manual-display: test the user's path
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
+		var want := Vector2i(ProjectSettings.get_setting("display/window/size/viewport_width"), ProjectSettings.get_setting("display/window/size/viewport_height"))
+		var res_i := OS.get_cmdline_args().find("--resolution")
+		if res_i >= 0 and res_i + 1 < OS.get_cmdline_args().size():
+			var wh := OS.get_cmdline_args()[res_i + 1].split("x")
+			if wh.size() == 2: want = Vector2i(wh[0].to_int(), wh[1].to_int())
+		DisplayServer.window_set_size(want)
+		var area := DisplayServer.screen_get_usable_rect()
+		DisplayServer.window_set_position(area.position + (area.size - want).max(Vector2i.ZERO))
+		return
 	if fullscreen:
 		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
 		return
