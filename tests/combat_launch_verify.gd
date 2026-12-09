@@ -33,10 +33,10 @@ static func run(host) -> void:
 		var base_suit := SuitProfile.by_id(expected_suit)
 		if expected_gustav:
 			check.call(absf(ai.profile.turn_scale - base_suit.turn_scale * host.GUSTAV_SPEED_FACTOR) < 0.01, "Gustav %d turn_scale slowed x0.6" % i)
-			check.call(absf(ai.enemy_speed_mult - host.GUSTAV_SPEED_FACTOR) < 0.001, "Gustav %d enemy_speed_mult == 0.6 (got %.3f)" % [i, ai.enemy_speed_mult])
+			check.call(absf(ai.enemy_speed_mult - host.SIM_GUSTAV_SPEED_SCALE) < 0.001, "Gustav %d enemy_speed_mult == %.2f (got %.3f)" % [i, host.SIM_GUSTAV_SPEED_SCALE, ai.enemy_speed_mult])
 		else:
 			check.call(absf(ai.profile.turn_scale - base_suit.turn_scale) < 0.001, "non-Gustav %d turn_scale untouched" % i)
-			check.call(absf(ai.enemy_speed_mult - 1.0) < 0.001, "non-Gustav %d enemy_speed_mult == 1.0 (got %.3f)" % [i, ai.enemy_speed_mult])
+			check.call(absf(ai.enemy_speed_mult - host.SIM_ENEMY_SPEED_SCALE) < 0.001, "non-Gustav %d enemy_speed_mult == %.2f (got %.3f)" % [i, host.SIM_ENEMY_SPEED_SCALE, ai.enemy_speed_mult])
 		var dp: float = ai.global_position.distance_to(host.player.global_position)
 		min_player_sep = minf(min_player_sep, dp)
 		for j in range(i + 1, host.enemy_nodes.size()):

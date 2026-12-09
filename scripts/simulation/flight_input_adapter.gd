@@ -9,7 +9,7 @@ var bindings := {
 	"boost": [KEY_SHIFT], "brake": [KEY_X], "hold_ctrl": [KEY_CTRL],
 	"cruise_toggle": [KEY_Z],
 	"vulcan": [KEY_2], "saber": [KEY_3],
-	"missile": [KEY_F], "funnel_missile": [KEY_H], "cycle_target": [KEY_TAB],
+	"missile": [KEY_F], "funnel_missile": [KEY_G], "cycle_target": [KEY_TAB],
 	"reload": [KEY_R], "toggle_fire_control": [KEY_C], "toggle_mouse_flight": [KEY_F4], "cycle_aim_mode": [KEY_F5], "toggle_spread_debug": [KEY_F3], "toggle_cockpit_body": [KEY_F2], "toggle_cockpit_console": [KEY_F11],
 }
 var held := {}

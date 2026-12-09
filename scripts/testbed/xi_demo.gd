@@ -71,10 +71,10 @@ func run(testbed) -> void:
 	await _wait(0.5)
 	await _hold([KEY_SPACE, KEY_F], 1.4)
 	await _wait(0.8)
-	await _seg("驾驶舱 · 后裙甲浮游导弹（H）", 0.2)
-	await _tap(KEY_H)
+	await _seg("驾驶舱 · 后裙甲浮游导弹（G）", 0.2)
+	await _tap(KEY_G)
 	await _wait(0.6)
-	await _hold([KEY_H], 0.5)
+	await _hold([KEY_G], 0.5)
 	await _wait(1.2)
 
 	await _seg("驾驶舱 · 举盾（后侧键）· 盾上沿在画面下缘", 0.2)

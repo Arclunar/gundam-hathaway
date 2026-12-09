@@ -490,7 +490,7 @@ static func _weapons(h, r: Rect2) -> void:
 	_weapon_cell(h, cell, h._key("flares"), "干扰弹", "装填 %.1fs" % p.flare_reload_left if p.flare_reload_left > 0 else "%02d" % p.flare_count, -1, WHITE if p.flare_count > 0 else AMBER)
 	if xi:  # R6-A: rear-skirt funnel missiles on their own key (H), 10 rounds
 		var skirt := int(_ammo(p, "skirt_funnels_left", 10))
-		var skirt_key: String = h._key("funnel_missile") if InputMap.has_action("funnel_missile") else "H"
+		var skirt_key: String = h._key("funnel_missile") if InputMap.has_action("funnel_missile") else "G"
 		_weapon_cell(h, Rect2(r.position + Vector2(width + 24, 104), Vector2(width, 36)), skirt_key, "浮游导弹", "%02d" % skirt, skirt / 10.0, WHITE if skirt > 0 else AMBER)
 	# Penelope shares the primary trigger; make the cannon a readable weapon cell.
 	if p.profile.id == SuitProfile.Id.PENELOPE and p.cannon_available():

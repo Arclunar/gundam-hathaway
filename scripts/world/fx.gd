@@ -250,7 +250,7 @@ static func explosion(parent: Node, at: Vector3, scale := 1.0, color := Color(1.
 ## 0.5 s 后缩小淡出）→ 0.35 s 起花椰菜火球（橙红团块 + 黄白裂纹，2.2 s 内冷却成暗褐）→ 长时间烟。
 ## 参考片里没有火星、碎片、冲击环，所以这里都不做。只给导弹命中用；FX.explosion 不变。
 ## 半径按弹种（Approximation）：micro 4 m / std 5 m / funnel 6 m。离相机 >150 m 简化。
-const MISSILE_EXPL_R := {"micro": 4.0, "std": 5.0, "funnel": 6.0}
+const MISSILE_EXPL_R := {"micro": 40.0, "std": 50.0, "funnel": 60.0, "wreck": 80.0}
 static var _mexpl_cache: Dictionary = {}
 
 static func _mexpl_mat(tex: String, add: bool, particles: bool) -> StandardMaterial3D:
@@ -307,15 +307,19 @@ static func _mexpl_process(r: float) -> ParticleProcessMaterial:
 	return pm
 
 static func missile_explosion(parent: Node, at: Vector3, kind := "std") -> Node3D:
+	var is_wreck := kind == "wreck"
+	var fire_life := 8.0 if is_wreck else 5.5
+	var smoke_life := 14.0 if is_wreck else 9.0
+	var root_life := fire_life + 0.5
 	var root := Node3D.new()
 	root.name = "MissileExplosion"
 	root.top_level = true
 	parent.add_child(root)
-	if not preload("res://scripts/world/transient_fx_budget.gd").track(root, 2.4, true): return root
+	if not preload("res://scripts/world/transient_fx_budget.gd").track(root, root_life, true): return root
 	root.global_position = at
-	var r: float = MISSILE_EXPL_R.get(kind, 5.0)
+	var r: float = MISSILE_EXPL_R.get(kind, 50.0)
 	var cam := parent.get_viewport().get_camera_3d() if parent.is_inside_tree() else null
-	var far := cam != null and cam.global_position.distance_to(at) > 150.0
+	var far := cam != null and cam.global_position.distance_to(at) > maxf(150.0, 50.0 * r)
 	var q := Settings.effects_quality
 
 	# 白热球 + 暖色光晕（一张贴图；白色平台 = 2R 直径）
@@ -326,17 +330,17 @@ static func missile_explosion(parent: Node, at: Vector3, kind := "std") -> Node3
 	glow.scale = full * 0.2
 	root.add_child(glow)
 	var gt := glow.create_tween()
-	gt.tween_property(glow, "scale", full * 0.85, 0.23).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
-	gt.tween_property(glow, "scale", full, 0.17)
-	gt.tween_interval(0.1)
+	gt.tween_property(glow, "scale", full * 0.85, 0.30 if is_wreck else 0.23).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
+	gt.tween_property(glow, "scale", full, 0.25 if is_wreck else 0.17)
+	gt.tween_interval(0.40 if is_wreck else 0.25)
 	gt.set_parallel(true)
-	gt.tween_property(glow, "scale", full * 0.35, 0.5).set_ease(Tween.EASE_IN)
-	gt.tween_property(glow, "transparency", 1.0, 0.5).set_ease(Tween.EASE_IN)
+	gt.tween_property(glow, "scale", full * 0.35, 1.6 if is_wreck else 1.1).set_ease(Tween.EASE_IN)
+	gt.tween_property(glow, "transparency", 1.0, 1.6 if is_wreck else 1.1).set_ease(Tween.EASE_IN)
 
 	# 花椰菜火球：draw_pass_1 团块（alpha 混合）+ draw_pass_2 裂纹（加色），共用一组粒子
 	var p := GPUParticles3D.new()
-	p.amount = 3 if far else (5 if q == 0 else 8)
-	p.lifetime = 2.2
+	p.amount = 3 if far else (5 if q == 0 else (12 if is_wreck else 8))
+	p.lifetime = fire_life
 	p.one_shot = true
 	p.explosiveness = 1.0
 	p.local_coords = false
@@ -350,21 +354,21 @@ static func missile_explosion(parent: Node, at: Vector3, kind := "std") -> Node3
 	p.emitting = true
 	# GPU `finished` can be late or missing while culled; bound the lifetime independently (as beam_impact does).
 	var cleanup := root.create_tween()
-	cleanup.tween_interval(2.4)
+	cleanup.tween_interval(root_life)
 	cleanup.tween_callback(root.queue_free)
 
 	if not far:
 		var light := OmniLight3D.new()
 		light.light_color = Color(1.0, 0.82, 0.62)
 		light.light_energy = 0.0
-		light.omni_range = 25.0 * r
+		light.omni_range = minf(25.0 * r, 450.0)
 		root.add_child(light)
 		var lt := light.create_tween()
-		lt.tween_property(light, "light_energy", 16.0, 0.1)
-		lt.tween_property(light, "light_energy", 0.0, 0.7)
+		lt.tween_property(light, "light_energy", 16.0, 0.15)
+		lt.tween_property(light, "light_energy", 0.0, 1.8 if is_wreck else 1.2)
 
-	# 烟：参考片里整段都在（>1.8 s）
-	smoke_burst(parent, at, 0.12 * r, 3.0, 6 if far else (12 if q == 0 else 30))
+	# 烟 + 余烬火星：延长留空时间
+	smoke_burst(parent, at, 0.12 * r, smoke_life, 8 if far else (16 if q == 0 else (40 if is_wreck else 30)))
 	return root
 
 

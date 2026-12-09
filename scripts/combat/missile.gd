@@ -73,6 +73,7 @@ var damage_type := Damage.Type.FUNNEL
 var fuse_radius := 26.0
 var lifetime := 14.0
 var lead_factor := 0.7
+var precise_guidance := false
 ## 每秒被干扰弹骗走的概率（目标在导引头锥内放了干扰弹时）。
 var decoy_chance := 1.1
 ## 展开时间：这段时间内不制导，先沿初速飞出去 —— 浮游导弹"从挂架弹出去再转向"的观感。
@@ -501,10 +502,15 @@ func _physics_process(delta: float) -> void:
 		if is_queued_for_deletion():
 			return
 
-	# --- 近炸引信 ---
+	# --- 近炸引信（帧间线段扫掠，防止高速穿模漏判，并在最近点引爆） ---
 	var victim := _nearest_victim()
-	if victim != null and global_position.distance_to(victim.global_position) <= fuse_radius:
-		_detonate(true, victim)
+	if victim != null:
+		var closest := Geometry3D.get_closest_point_to_segment(victim.global_position, _prev_pos, global_position)
+		var hull: float = victim.hull_radius() if victim.has_method("hull_radius") else 0.0
+		if closest.distance_to(victim.global_position) <= fuse_radius + hull:
+			global_position = closest
+			preload("res://scripts/combat/missile_spatial_index.gd").moved(self)
+			_detonate(true, victim)
 
 
 ## 追踪目标（或已被骗去的干扰弹）。目标丢失超过 4 秒就直飞。
@@ -536,8 +542,12 @@ func _aim_point() -> Vector3:
 			var est := maxf(speed, max_speed * 0.75)
 			return Ballistics.intercept_point(global_position, ip, iv, est)
 
-	if decoy == null and target != null and is_instance_valid(target) and target.has_method("is_alive") and target.is_alive():
-		_maybe_break_lock()
+	if decoy == null:
+		var target_alive: bool = target != null and is_instance_valid(target) and (not target.has_method("is_alive") or bool(target.is_alive()))
+		if not target_alive:
+			_reacquire_target()
+		if target != null and is_instance_valid(target) and target.has_method("is_alive") and target.is_alive():
+			_maybe_break_lock()
 	if decoy != null and (not is_instance_valid(decoy) or decoy.is_queued_for_deletion()):
 		decoy = null
 		return _last_target_pos + _last_target_vel * 2.0
@@ -550,9 +560,32 @@ func _aim_point() -> Vector3:
 	var vel := _velocity_of(track)
 	_last_target_pos = pos
 	_last_target_vel = vel
+	if precise_guidance and decoy == null:
+		var est := maxf(speed, max_speed * 0.65)
+		return Ballistics.intercept_point(global_position, pos, vel, est)
 	var dist := global_position.distance_to(pos)
 	var tof: float = dist / maxf(speed, 1.0)
 	return pos + vel * tof * lead_factor
+
+
+## 原锁定目标被击毁或失效时，在 5 km 内自动寻找最近的存活敌对机体；
+## 若 5 km 内无敌人则保持 target = null（直线飞行），每帧持续扫描直到 5 km 内出现敌人再开始跟踪。
+const REACQUIRE_RANGE := 5000.0
+
+func _reacquire_target() -> void:
+	var src: Node3D = shooter if (shooter != null and is_instance_valid(shooter)) else null
+	var best: Node3D = null
+	var best_d := REACQUIRE_RANGE * REACQUIRE_RANGE
+	for u in Game.units:
+		if not is_instance_valid(u) or not u.alive:
+			continue
+		if src != null and (u == src or (u.has_method("is_hostile_to") and not u.is_hostile_to(src))):
+			continue
+		var d := global_position.distance_squared_to(u.global_position)
+		if d <= best_d:
+			best_d = d
+			best = u
+	target = best
 
 
 func _velocity_of(n: Node3D) -> Vector3:
@@ -745,17 +778,26 @@ func _detonate(explosive: bool, victim: Node3D = null, hurt := true) -> void:
 	if not hurt:
 		queue_free()
 		return
-	if victim == null:
-		victim = _nearest_victim()
-	if victim != null and global_position.distance_to(victim.global_position) <= fuse_radius * 1.6:
-		# shooter 可能已经被销毁（发射者在导弹落地前先坠机了）。
-		# 已释放的引用传进类型化参数会让 Godot 在进入函数之前就报错，
-		# 所以必须在调用点判有效性，不能指望被调方处理。
-		var src: Node3D = shooter if (shooter != null and is_instance_valid(shooter)) else null
-		victim.take_damage(damage, src, damage_type)
-		if thunder_sting and damage>0 and victim is FlightBody:victim.apply_thunder_status("sting")
-		if src != null and src == Game.player:
-			Game.missiles_hit += 1
+	var blast_radius: float = float(FX.MISSILE_EXPL_R.get(kind, 50.0))
+	var src: Node3D = shooter if (shooter != null and is_instance_valid(shooter)) else null
+	var hit_any := false
+	for u in Game.units:
+		if not is_instance_valid(u) or not u.alive:
+			continue
+		if src != null and (u == src or (u.has_method("is_hostile_to") and not u.is_hostile_to(src))):
+			continue
+		var hull: float = u.hull_radius() if u.has_method("hull_radius") else 0.0
+		var dist: float = maxf(global_position.distance_to(u.global_position) - hull, 0.0)
+		if dist > blast_radius and u != victim:
+			continue
+		var falloff: float = 1.0 if u == victim else lerpf(1.0, 0.35, clampf(dist / maxf(blast_radius, 1.0), 0.0, 1.0))
+		var dmg: float = damage * falloff
+		u.take_damage(dmg, src, damage_type)
+		if thunder_sting and dmg > 0.0 and u is FlightBody:
+			u.apply_thunder_status("sting")
+		hit_any = true
+	if hit_any and src != null and src == Game.player:
+		Game.missiles_hit += 1
 	queue_free()
 
 

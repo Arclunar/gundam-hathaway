@@ -17,6 +17,7 @@ var vulcan_check_range := 0.0
 var vulcan_hit_radius := 0.0
 # scripts/combat/projectile.gd::_ready adds randf()*0.2 to vulcan lifetime.
 # Use its supremum, never a single randomized sample, for the safety envelope.
+const UpgradeFX := preload("res://scripts/ai/gustav_upgrade_fx.gd")
 const VULCAN_LIFETIME_JITTER_MAX := 0.2
 
 func _aim_pos() -> Vector3:
@@ -161,13 +162,44 @@ func vulcan_path_clear(origin: Vector3, center: Vector3) -> bool:
 func fire_gun(trigger: bool, target: Node3D = null) -> bool:
 	# Also protect direct callers before base cooldown/heat/ammo or emission is committed.
 	if trigger and not gun_window(): return false
-	return super.fire_gun(trigger, target)
+	var before_count := projectile_container.get_child_count() if projectile_container != null else 0
+	var fired := super.fire_gun(trigger, target)
+	if fired and projectile_container != null:
+		var muzzle := global_transform * _vulcan_muzzle_local(_gun_cycle % 2)
+		UpgradeFX.vulcan_flash(projectile_container, muzzle)
+		if projectile_container.get_child_count() > before_count:
+			var proj := projectile_container.get_child(projectile_container.get_child_count() - 1) as Node3D
+			if proj != null:
+				UpgradeFX.attach_vulcan_tracer(proj, -proj.global_basis.z)
+	return fired
+
+func fire_beam(trigger: bool, target: Node3D = null, lead := false) -> bool:
+	var before_count := projectile_container.get_child_count() if projectile_container != null else 0
+	var fired := super.fire_beam(trigger, target, lead)
+	if fired and projectile_container != null:
+		var muzzle := global_transform * _rifle_muzzle_local(0)
+		UpgradeFX.rifle_flash(projectile_container, muzzle)
+		if projectile_container.get_child_count() > before_count:
+			var proj := projectile_container.get_child(projectile_container.get_child_count() - 1) as Node3D
+			if proj != null:
+				UpgradeFX.attach_rifle_beam(proj, -proj.global_basis.z)
+	return fired
+
+func deploy_flares() -> bool:
+	var before_count := projectile_container.get_child_count() if projectile_container != null else 0
+	var deployed := super.deploy_flares()
+	if deployed and projectile_container != null:
+		for idx in range(before_count, projectile_container.get_child_count()):
+			var fl := projectile_container.get_child(idx) as Node3D
+			if fl != null and fl.is_in_group("flares"):
+				UpgradeFX.attach_flare_fx(fl)
+	return deployed
 
 func _drive_weapons(delta: float) -> void:
 	var dist := global_position.distance_to(_aim_pos())
 	_drive_throttle(dist)
 	_drive_shield(dist)
-	_drive_flares(delta)
+	# Testing: flares disabled for GustavTestAI so missile blasts can be verified cleanly.
 	# Legacy try_saber immediately takes over velocity and ignores avoidance.
 	# Do not start that dash in this policy; safe melee integration is GUS-003.
 	if rifle_mag <= 0 and not rifle_reloading and rifle_count > 0: reload_rifle()

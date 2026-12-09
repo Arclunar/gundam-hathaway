@@ -1,0 +1,71 @@
+[gd_resource type="SpriteFrames" load_steps=10 format=3]
+
+[ext_resource type="Texture2D" path="res://assets/models/gustav_upgrade/fx/flare_burn.png" id="1"]
+
+[sub_resource type="AtlasTexture" id="f0"]
+
+atlas = ExtResource("1")
+
+region = Rect2(0, 0, 160, 160)
+
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="f1"]
+
+atlas = ExtResource("1")
+
+region = Rect2(160, 0, 160, 160)
+
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="f2"]
+
+atlas = ExtResource("1")
+
+region = Rect2(320, 0, 160, 160)
+
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="f3"]
+
+atlas = ExtResource("1")
+
+region = Rect2(480, 0, 160, 160)
+
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="f4"]
+
+atlas = ExtResource("1")
+
+region = Rect2(0, 160, 160, 160)
+
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="f5"]
+
+atlas = ExtResource("1")
+
+region = Rect2(160, 160, 160, 160)
+
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="f6"]
+
+atlas = ExtResource("1")
+
+region = Rect2(320, 160, 160, 160)
+
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="f7"]
+
+atlas = ExtResource("1")
+
+region = Rect2(480, 160, 160, 160)
+
+filter_clip = true
+
+[resource]
+
+animations = [{"frames": [{"duration": 1.0, "texture": SubResource("f0")}, {"duration": 1.0, "texture": SubResource("f1")}, {"duration": 1.0, "texture": SubResource("f2")}, {"duration": 1.0, "texture": SubResource("f3")}, {"duration": 1.0, "texture": SubResource("f4")}, {"duration": 1.0, "texture": SubResource("f5")}, {"duration": 1.0, "texture": SubResource("f6")}, {"duration": 1.0, "texture": SubResource("f7")}], "loop": true, "name": &"default", "speed": 12.0}]

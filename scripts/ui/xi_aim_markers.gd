@@ -93,7 +93,15 @@ static func targets(h) -> void:
 		return
 	var at: Vector2 = h._project(tgt.global_position)
 	put(h, "locked" if locked else "selected", at, f)
-	if not semi: return
+	var name := "UNKNOWN"
+	if p.get("targeting") != null:
+		for key in p.targeting.tracks:
+			var tr: Dictionary = p.targeting.tracks[key]
+			if tr.unit.get_ref() == tgt and tr.identified: name = str(tgt.display_name)
+	var dist_str := dist_text(h.lock.range_to_target())
+	if not semi:
+		h._text(at + Vector2(55, 70) * f, "%s  %s" % [name, dist_str], fs, Color(LABEL, 0.95))
+		return
 	# Lock frame: 4x the marker (~89 px@4K) clamped to 400-920 px -> 400 px; locks in from 1.25x over 180 ms.
 	var k := 400.0 / 920.0
 	if assist_locked:
@@ -102,24 +110,31 @@ static func targets(h) -> void:
 	put(h, "frame_locked" if assist_locked else "frame_search", at, f, k)
 	var tag_at := at + Vector2(430.0 * k + 80.0, -460.0 * k + 60.0) * f  # diamond just outside the top-right corner
 	put(h, "tag", tag_at, f, 0.6)
-	var name := "UNKNOWN"
-	if p.get("targeting") != null:
-		for key in p.targeting.tracks:
-			var tr: Dictionary = p.targeting.tracks[key]
-			if tr.unit.get_ref() == tgt and tr.identified: name = str(tgt.display_name)
 	h._text(tag_at + Vector2(150, 10) * f * 0.6, name, fs, Color(LABEL, 0.95))
-	h._text(tag_at + Vector2(150, 10) * f * 0.6 + Vector2(0, fs * 1.2), dist_text(h.lock.range_to_target()), fs, Color(INK, 0.85))
+	h._text(tag_at + Vector2(150, 10) * f * 0.6 + Vector2(0, fs * 1.2), dist_str, fs, Color(INK, 0.85))
 
 ## F6: Simulation never refreshes PlayerController's threat cache, so read the live missiles aimed at us directly;
 ## "tti" here is range / closing speed (range if not closing), only used to pick the tracked one.
 static func incoming(h) -> void:
 	var list := []
+	var own := []
 	for m in h.get_tree().get_nodes_in_group("missiles"):
-		if not (m is Node3D) or not is_instance_valid(m) or m.get("target") != h.player: continue
-		var d: float = m.global_position.distance_to(h.player.global_position)
-		var closing: float = float(m.get("speed")) if m.get("speed") != null else 0.0
-		list.append({"missile": m, "tti": d / closing if closing > 1.0 else d})
+		if not (m is Node3D) or not is_instance_valid(m): continue
+		if m.get("target") == h.player:
+			var d: float = m.global_position.distance_to(h.player.global_position)
+			var closing: float = float(m.get("speed")) if m.get("speed") != null else 0.0
+			list.append({"missile": m, "tti": d / closing if closing > 1.0 else d})
+		elif m.get("shooter") == h.player:
+			own.append(m)
 	if not list.is_empty(): missiles(h, list, null)
+	var f: float = h.size.y / 2160.0
+	for m in own:
+		if not h._visible(m.global_position): continue
+		var mp: Vector2 = h._project(m.global_position)
+		var ahead: Vector3 = m.global_position - m.global_basis.z * 20.0
+		var rot := 0.0
+		if h._visible(ahead): rot = (h._project(ahead) - mp).angle()
+		put(h, "msl", mp, f, 1.0, rot)
 
 ## hud._draw_threat_layer() for the Simulation player: warm-white triangle along the missile's screen heading.
 static func missiles(h, threat_list: Array, sel) -> void:

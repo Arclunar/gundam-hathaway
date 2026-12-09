@@ -6312,7 +6312,7 @@ func _apply_damage(amount: float, source: Node3D, damage_type: int) -> void:
 func _wreck_boom() -> void:
 	var parent := get_parent()
 	if parent != null:
-		FX.explosion(parent, global_position, 1.0)
+		FX.missile_explosion(parent, global_position, "wreck")
 	# boom_l = 机体爆炸。max_distance 放得很大：十几公里外有人被打爆时，
 	# 夜战里应该还能听到一点动静，而不是死寂。
 	Audio.play_3d("boom_l", global_position, 2.0, randf_range(0.94, 1.04), 26000.0)

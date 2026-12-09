@@ -40,10 +40,23 @@ var hit_reactions := 0
 var launch_settings: Dictionary = {}
 var enemy_label := "古斯塔夫00"
 @export var alarm_range := 3000.0 # m, V2-01 auto alarm distance
+const ALARM_APPROACH_HOLD_S := 0.5 # s, enemy must keep closing inside alarm_range
+const ALARM_CLOSING_MIN := 15.0 # m/s, minimum closing speed to count as approaching
+const ALARM_ATTACK_HOLD_S := 2.5 # s, alarm window after an enemy fires
+const ALARM_TONE_COOLDOWN_S := 2.5
+var _approach_timers := {}
+var _approach_notified := {}
+var _enemy_approaching_active := false
+var _enemy_attack_alarm_left := 0.0
+var _alarm_tone_cd := 0.0
 const ENEMY_MIN_SEPARATION := 80.0 # m, Gustavs dogfight outside this (cockpit view stays clear)
 ## R11 (user): Simulation-testbed Gustavs fly slower so the rifle can be aimed: top speed, accel / brake and
 ## turn rates x this. Classic untouched.
 const GUSTAV_SPEED_FACTOR := 0.6
+## Original enemy speed baseline before 2026-12-08 200 KM/H pacing:
+##   Gustav00 = 0.6x (GUSTAV_SPEED_FACTOR), other Simulation enemies = 1.0x.
+const SIM_ENEMY_SPEED_SCALE := 0.16 # matches player ~200 KM/H pacing (133/857 ~= 0.156)
+const SIM_GUSTAV_SPEED_SCALE := 0.13 # Gustav slightly slower than Messer / ace suits
 const TESTBED_MAGAZINE := 30 # V2-02 testbed-only; SuitProfile data untouched
 var weapon_overlay: Control
 
@@ -213,8 +226,8 @@ func _spawn_player() -> void:
 	Game.set_phase(Game.Phase.FIGHT)
 	if enemies_enabled:
 		player.invincible = true # hits still give feedback (flash, damaged signal) but never reduce hp
-		player.damaged.connect(func(_a, _s, _t): player_hits += 1)
-		player.ifield_hit.connect(func(_a, _s, _t): player_hits += 1) # I-field absorbs first
+		player.damaged.connect(func(_a, _s, _t): player_hits += 1; _on_player_hit_fx(_s, _t))
+		player.ifield_hit.connect(func(_a, _s, _t): player_hits += 1; _on_player_hit_fx(_s, _t)) # I-field absorbs first
 		player.damaged.connect(func(_a, _s, _t): hit_reactions = maxi(hit_reactions, int(player.melee_hit_reaction.peak.length() > 0.5)))
 		player.ifield_hit.connect(func(_a, _s, _t): hit_reactions = maxi(hit_reactions, int(player.melee_hit_reaction.peak.length() > 0.5)))
 		_spawn_enemies()
@@ -227,9 +240,12 @@ func _spawn_enemies() -> void:
 		var suit := SuitProfile.by_id(launch_settings.suit)
 		var slowed := simulation_mode and suit.id == SuitProfile.Id.GUSTAV00
 		if slowed: suit.turn_scale *= GUSTAV_SPEED_FACTOR # R11: Gustav only
-		# GUS-001: only this Simulation fixture opts in; --gustav-baseline
-		# retains the original policy and spawn speed for measured comparison.
+		# GUS-001 / GUS-ART-001: only this Simulation fixture opts in; --gustav-baseline
+		# retains the original policy, model, and spawn speed for measured comparison.
 		var upgraded := slowed and "--gustav-baseline" not in OS.get_cmdline_user_args()
+		const GUSTAV_UPGRADE_MODEL := "res://assets/models/gustav_upgrade/gustav_upgrade.glb"
+		if upgraded and ResourceLoader.exists(GUSTAV_UPGRADE_MODEL):
+			suit.model_path = GUSTAV_UPGRADE_MODEL
 		var ai: BanditAI = preload("res://scripts/ai/gustav_test_ai.gd").new() if upgraded else BanditAI.new()
 		if upgraded: ai.policy_seed = 8100 + i
 		ai.name = ("Gustav%d" if suit.id == SuitProfile.Id.GUSTAV00 else "Enemy%d") % i
@@ -240,10 +256,18 @@ func _spawn_enemies() -> void:
 		ai.min_separation = ENEMY_MIN_SEPARATION if suit.id == SuitProfile.Id.GUSTAV00 and not upgraded else 0.0
 		ai.projectile_container = projectiles
 		units.add_child(ai)
-		if slowed:
-			ai.set_enemy_speed_mult(GUSTAV_SPEED_FACTOR) # R11: top speed (+ accel / brake, rederived)
+		var enemy_speed_mult := 1.0
+		if simulation_mode:
+			if slowed and not upgraded:
+				enemy_speed_mult = GUSTAV_SPEED_FACTOR # --gustav-baseline keeps original R11 factor
+			elif suit.id == SuitProfile.Id.GUSTAV00:
+				enemy_speed_mult = SIM_GUSTAV_SPEED_SCALE
+			else:
+				enemy_speed_mult = SIM_ENEMY_SPEED_SCALE
+			ai.set_enemy_speed_mult(enemy_speed_mult) # top speed (+ accel / brake, rederived)
 		var lateral := (float(i) - float(launch_settings.count - 1) * 0.5) * 700.0
-		var pos: Vector3 = player.global_position + player.right()*lateral + Vector3.UP*(40.0*i) + player.forward()*2200.0
+		var spawn_dist := 2200.0 if focus_free else 5500.0
+		var pos: Vector3 = player.global_position + player.right()*lateral + Vector3.UP*(40.0*i) + player.forward()*spawn_dist
 		if launch_settings.map == MapDef.Id.COLONY_RUINS:
 			var base_foe: Vector3 = world.spawn_point_foe(player.global_position, 85.0, world.match_spawn_radius())
 			var col_offset := float(i) - float(launch_settings.count - 1) * 0.5
@@ -254,7 +278,8 @@ func _spawn_enemies() -> void:
 		ai.global_position = pos
 		ai.look_at(player.global_position, Vector3.UP)
 		ai.fm.speed = SuitProfile.spawn_speed()
-		if upgraded: ai.fm.speed = minf(ai.fm.speed * GUSTAV_SPEED_FACTOR, ai.fm.max_speed)
+		if simulation_mode and enemy_speed_mult < 1.0:
+			ai.fm.speed = minf(ai.fm.speed * enemy_speed_mult, ai.fm.max_speed)
 		ai.fm.throttle = 0.78
 		ai.fm.align_velocity(ai.forward())
 		var lk := LockOnSystem.new()
@@ -264,20 +289,92 @@ func _spawn_enemies() -> void:
 		lk.setup(ai)
 		Game.register_lock(ai, lk)
 		ai.lock = lk
-		lk.lock_acquired.connect(func(_t): Audio.play_self("alarm_lock", -2.0))
-		ai.gun_fired.connect(func(): enemy_shots += 1)
-		ai.beam_fired.connect(func(): enemy_shots += 1)
+		ai.gun_fired.connect(func(): enemy_shots += 1; _on_enemy_attack(ai))
+		ai.beam_fired.connect(func(): enemy_shots += 1; _on_enemy_attack(ai))
+		ai.damaged.connect(func(amount, source, _dmg_type): _on_enemy_damaged(ai, amount, source, false))
+		ai.ifield_hit.connect(func(absorbed, source, _dmg_type): _on_enemy_damaged(ai, absorbed, source, true))
 		enemy_nodes.append(ai)
 		enemy_locks.append(lk)
 
-## Real threat: a living hostile inside alarm_range, a lock on the Xi, or an incoming missile.
+func _on_player_hit_fx(source: Node3D, damage_type: int) -> void:
+	if damage_type != Damage.Type.BEAM or not is_instance_valid(source) or not is_instance_valid(player) or projectiles == null: return
+	if source.get_script() == preload("res://scripts/ai/gustav_test_ai.gd"):
+		var dir: Vector3 = (source.global_position - player.global_position).normalized()
+		var at: Vector3 = player.global_position + dir * (player.hull_radius() if player.has_method("hull_radius") else 6.0)
+		preload("res://scripts/ai/gustav_upgrade_fx.gd").beam_impact(projectiles, at)
+
+func _on_enemy_damaged(victim: FlightBody, amount: float, source: Node3D, ifield: bool) -> void:
+	if source != player or not is_instance_valid(hud) or not is_instance_valid(victim): return
+	var dmg := roundi(amount)
+	if dmg <= 0: return
+	if ifield:
+		hud.notify.push("hit_enemy", hud.notify.Kind.INFO, "HIT (I-FIELD) — %s" % victim.display_name, "I-Field 吸收 %d 伤害" % dmg, 1.6)
+	elif not victim.alive:
+		hud.notify.push("hit_enemy", hud.notify.Kind.INFO, "TARGET DESTROYED — %s" % victim.display_name, "最终伤害 %d，目标击毁" % dmg, 2.2)
+	else:
+		hud.notify.push("hit_enemy", hud.notify.Kind.INFO, "HIT — %s" % victim.display_name, "造成 %d 伤害（剩余 AP %d%%）" % [dmg, roundi(victim.hp_ratio() * 100.0)], 1.8)
+
+func _on_enemy_attack(attacker: Node3D) -> void:
+	if not is_instance_valid(player) or not player.alive: return
+	_enemy_attack_alarm_left = ALARM_ATTACK_HOLD_S
+	if _alarm_tone_cd <= 0.0:
+		_alarm_tone_cd = ALARM_TONE_COOLDOWN_S
+		Settings.set_alarm_threat(true)
+		Audio.play_voice("voice_over_g")
+		if is_instance_valid(hud):
+			var who: String = attacker.display_name if is_instance_valid(attacker) and attacker.get("display_name") != null else "敌机"
+			hud.notify.push("enemy_attack", hud.notify.Kind.HIT, "WARNING: UNDER ATTACK", "%s 正在攻击" % who, ALARM_ATTACK_HOLD_S)
+
+func _tick_alarm_sensors(delta: float) -> void:
+	_enemy_attack_alarm_left = maxf(_enemy_attack_alarm_left - delta, 0.0)
+	_alarm_tone_cd = maxf(_alarm_tone_cd - delta, 0.0)
+	_enemy_approaching_active = false
+	if not is_instance_valid(player) or not player.alive:
+		_approach_timers.clear()
+		_approach_notified.clear()
+		return
+	var p_pos: Vector3 = player.global_position
+	var p_vel: Vector3 = player.dynamics.linear_velocity if simulation_mode and player.get("dynamics") != null else player.fm.velocity
+	var seen := {}
+	var new_approacher: Node3D = null
+	var new_approacher_dist := INF
+	for unit in Game.units:
+		if not is_instance_valid(unit) or unit == player or not unit.alive or unit.team == player.team: continue
+		var id := unit.get_instance_id()
+		seen[id] = true
+		var to_player: Vector3 = p_pos - unit.global_position
+		var dist := to_player.length()
+		var u_vel: Vector3 = unit.fm.velocity if unit.get("fm") != null else Vector3.ZERO
+		var closing: float = (u_vel - p_vel).dot(to_player / maxf(dist, 0.001))
+		if dist < alarm_range and closing > ALARM_CLOSING_MIN:
+			var t: float = float(_approach_timers.get(id, 0.0)) + delta
+			_approach_timers[id] = t
+			if t >= ALARM_APPROACH_HOLD_S:
+				_enemy_approaching_active = true
+				if not _approach_notified.has(id):
+					_approach_notified[id] = true
+					if dist < new_approacher_dist:
+						new_approacher_dist = dist
+						new_approacher = unit
+		else:
+			_approach_timers[id] = 0.0
+	for id in _approach_timers.keys():
+		if not seen.has(id): _approach_timers.erase(id)
+	for id in _approach_notified.keys():
+		if not seen.has(id): _approach_notified.erase(id)
+	if is_instance_valid(new_approacher):
+		Settings.set_alarm_threat(true)
+		Audio.play_self("alarm_lock", -3.0)
+		if is_instance_valid(hud):
+			var d_str: String = "%.1f km" % (new_approacher_dist / 1000.0) if new_approacher_dist >= 1000.0 else "%d m" % roundi(new_approacher_dist)
+			hud.notify.push("enemy_approach", hud.notify.Kind.HIT, "WARNING: ENEMY APPROACHING", "%s 正在接近（%s）" % [new_approacher.display_name, d_str], 2.0)
+
+## Real threat: enemy persistently approaching inside alarm_range, enemy attacking, or an incoming missile.
 func alarm_threat_active() -> bool:
 	if not is_instance_valid(player) or not player.alive: return false
 	if not player.incoming_missiles().is_empty(): return true
-	for unit in Game.units:
-		if is_instance_valid(unit) and unit != player and unit.alive and unit.team != player.team and unit.global_position.distance_to(player.global_position) < alarm_range: return true
-	for lk in enemy_locks:
-		if is_instance_valid(lk) and lk.target == player: return true
+	if _enemy_attack_alarm_left > 0.0: return true
+	if _enemy_approaching_active: return true
 	return false
 
 func _clear_enemies() -> void:
@@ -290,8 +387,10 @@ func _clear_enemies() -> void:
 	enemy_nodes.clear()
 	enemy_locks.clear()
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	if not is_instance_valid(player): return
+	if not get_tree().paused:
+		_tick_alarm_sensors(delta)
 	Settings.set_alarm_threat(alarm_threat_active())
 	if not get_tree().paused:
 		if Input.is_action_just_pressed("toggle_fpv"): Settings.toggle_first_person()
@@ -939,8 +1038,8 @@ func _combat2_smoke() -> void:
 	# H: rear-skirt funnel missiles, one per side per press, hold = pairs every 0.12 s, 10 rounds.
 	m0 = player.missiles_launched
 	var h_snd0: int = Audio.missile_plays["missile_self"]
-	await _key(KEY_H, true)
-	await _key(KEY_H, false)
+	await _key(KEY_G, true)
+	await _key(KEY_G, false)
 	await _frames(3)
 	var own_lights := player._nav_lights.filter(func(it): return is_instance_valid(it["node"]) and it["node"].visible)
 	var foe_lights := a._nav_lights.filter(func(it): return is_instance_valid(it["node"]) and it["node"].visible)
@@ -954,9 +1053,9 @@ func _combat2_smoke() -> void:
 	var fl: Vector3 = player.skirt_anchor("funnel_L")
 	var hips: Vector3 = player.rig_anchor("Hips")
 	_check(player.anchor_from_model("Hips") and fl.z > hips.z and fl.y < hips.y and signf(fl.x) == signf(player.rig_anchor("Thigh.L").x), "R6: H launch point = rear skirt, behind/below the hips on the left (%s, hips %s)" % [fl, hips])
-	await _key(KEY_H, true)
+	await _key(KEY_G, true)
 	await _frames(int(1.0 * tps))
-	await _key(KEY_H, false)
+	await _key(KEY_G, false)
 	_check(player.skirt_funnels_left == 0 and player.missiles_launched - m0 == 10, "R6: H held empties the 10 funnel rounds (%d)" % (player.missiles_launched - m0))
 	# Classic path untouched: default Missile.funnel keeps the 0.55 s pop-out and derives kind from the shooter.
 	var classic := Missile.funnel(projectiles, a.global_position + Vector3(0, 500, 0), Vector3.UP, null, a)
@@ -1285,9 +1384,9 @@ func _r9_infinite_ammo() -> void:
 	for f in 400:
 		if not player.salvoing() and player.salvo_queue.is_empty(): break
 		await _frames(1)
-	await _key(KEY_H, true)
+	await _key(KEY_G, true)
 	await _frames(30)
-	await _key(KEY_H, false)
+	await _key(KEY_G, false)
 	player.deploy_flares()
 	await _frames(2)
 	var after := [player.missile_ammo, player.skirt_funnels_left, player.flare_count, player.combat.ammo]

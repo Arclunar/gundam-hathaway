@@ -7,6 +7,7 @@ const MUZZLE_FLARE_NOSTAR := preload("res://assets/vfx/xi_beam/muzzle_flare_nost
 const IMPACT_FLASH := preload("res://assets/vfx/xi_beam/impact_flash.png")
 const IMPACT_RING := preload("res://assets/vfx/xi_beam/impact_ring.png")
 const RANGE := 3000.0 # m, spec §3.2 upper bound
+const CHARGE_RANGE := 5000.0 # m, charged beam rifle upper bound
 const HOLD := 0.11
 const FADE := 0.45 # spec §8 v2b
 const WIDTH := 4.4
@@ -17,18 +18,18 @@ const MUZZLE_FLASH_M := 12.0
 static var _material: ShaderMaterial
 
 ## Sphere sweep like Projectile (radius BEAM_HIT_RADIUS) along the muzzle axis, resolved this tick.
-static func hitscan(shooter: Node3D, from: Vector3, dir: Vector3) -> Dictionary:
+static func hitscan(shooter: Node3D, from: Vector3, dir: Vector3, range_m := RANGE) -> Dictionary:
 	var space := shooter.get_world_3d().direct_space_state
 	var shape := SphereShape3D.new()
 	shape.radius = Projectile.BEAM_HIT_RADIUS
 	var query := PhysicsShapeQueryParameters3D.new()
 	query.shape = shape
 	query.transform = Transform3D(Basis.IDENTITY, from)
-	query.motion = dir * RANGE
+	query.motion = dir * range_m
 	query.exclude = [shooter.get_rid()]
 	var fractions := space.cast_motion(query)
-	if fractions[1] >= 1.0: return {"point": from + dir * RANGE, "collider": null}
-	var point := from + dir * RANGE * fractions[1]
+	if fractions[1] >= 1.0: return {"point": from + dir * range_m, "collider": null}
+	var point := from + dir * range_m * fractions[1]
 	query.transform.origin = point
 	query.motion = Vector3.ZERO
 	var victim: Object = null

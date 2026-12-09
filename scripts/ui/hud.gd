@@ -1191,6 +1191,8 @@ func setup(p: PlayerController, cam: ChaseCamera, l: LockOnSystem) -> void:
 		p.saber_refused.connect(_on_saber_refused)
 	if p != null and p.has_signal("missile_refused") and not p.missile_refused.is_connected(_on_missile_refused):
 		p.missile_refused.connect(_on_missile_refused)
+	if p != null and p.has_signal("missile_no_target") and not p.missile_no_target.is_connected(_on_missile_no_target):
+		p.missile_no_target.connect(_on_missile_no_target)
 	# 开局也抓一次快照：INTRO 画面要显示机体名，那会儿还没结算。
 	# 这也是"快照而不是实时读"的好处 —— 两个阶段共用同一份数据，不会有一处忘了取。
 	capture_result()
@@ -1202,6 +1204,10 @@ func _on_saber_refused(left: float) -> void:
 
 func _on_missile_refused(left: float) -> void:
 	notify.push("msl_cd", notify.Kind.INFO, "MISSILE: REFUSED — SALVO COOLDOWN", "剩余 %.1f s" % left, maxf(left, 0.6))
+
+
+func _on_missile_no_target() -> void:
+	notify.push("msl_nolock", notify.Kind.HIT, "MISSILE: REFUSED — NO TARGET", "未锁定敌人，无法发射导弹")
 
 
 func push_notice(text: String, seconds := 1.4) -> void:
@@ -3841,7 +3847,7 @@ func _draw_weapon_block() -> void:
 		if xi:
 			y += step
 			var skirt := int(ThirdPersonHUD._ammo(player, "skirt_funnels_left", 10))
-			_weapon_row(y, _key("funnel_missile") if InputMap.has_action("funnel_missile") else "H", "浮游导弹", "%d" % skirt,
+			_weapon_row(y, _key("funnel_missile") if InputMap.has_action("funnel_missile") else "G", "浮游导弹", "%d" % skirt,
 				HUD if skirt > 0 else DANGER)
 
 	y += step
@@ -4483,6 +4489,8 @@ func _tick_warnings(delta: float) -> void:
 	_warn_state = warn_state(player.global_position.y, player.fm.velocity.y,
 		not player.incoming_missiles().is_empty(), player.fm.stalled,
 		player.fm.g_load, player.has_ifield())
+	if player.has_method("initialize_simulation"):
+		_warn_state["over_g"] = false
 	var picked := pick_voice(_warn_state, _warn_held, _warn_voice_last, _warn_voice_since)
 	# ⚠️ `_warn_held` 必须在 `pick_voice()` **之后**才更新。
 	# 它是"上帧成立的那条"；先更新的话 `pick_voice()` 拿到的就是本帧的值，
