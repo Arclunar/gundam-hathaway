@@ -111,7 +111,7 @@ func _ready() -> void:
 	projectiles.name = "Projectiles"
 	projectiles.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(projectiles)
-	if enemies_enabled and "--perf-no-warmup" not in args: preload("res://scripts/testbed/combat_warmup.gd").fx(projectiles)
+	if enemies_enabled and "--perf-no-warmup" not in args: preload("res://scripts/testbed/combat_warmup.gd").fx.call_deferred(projectiles) # after _ready: parent busy adding children before that
 	chase = preload("res://scripts/simulation/simulation_camera.gd").new()
 	chase.first_person = Settings.first_person
 	chase.process_mode = Node.PROCESS_MODE_PAUSABLE

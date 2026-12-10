@@ -879,6 +879,15 @@ static func hit_spark(parent: Node, at: Vector3, scale := 0.35) -> void:
 	p.one_shot = true
 	p.explosiveness = 1.0
 	p.local_coords = false
+	# PERF 12-10：材质 / 网格按 scale 缓存复用（原来每次新建，SphereMesh 生成约 0.5 ms），参数完全不变
+	var key := "hit_spark%.3f" % scale
+	if _mexpl_cache.has(key):
+		p.process_material = _mexpl_cache[key][0]
+		p.draw_pass_1 = _mexpl_cache[key][1]
+		root.add_child(p)
+		p.finished.connect(root.queue_free)
+		p.emitting = true
+		return
 	var pm := ParticleProcessMaterial.new()
 	pm.direction = Vector3.UP
 	pm.spread = 180.0
@@ -903,6 +912,7 @@ static func hit_spark(parent: Node, at: Vector3, scale := 0.35) -> void:
 	m.rings = 2
 	m.material = _additive(Color(1, 0.85, 0.5), 3.8)
 	p.draw_pass_1 = m
+	_mexpl_cache[key] = [pm, m]
 	root.add_child(p)
 	p.finished.connect(root.queue_free)
 	p.emitting = true

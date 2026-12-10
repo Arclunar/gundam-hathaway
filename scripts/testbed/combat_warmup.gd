@@ -43,8 +43,6 @@ static func fx(parent: Node3D) -> void:
 	for k in calls:
 		var t := Time.get_ticks_usec()
 		calls[k].call()
-		var t2 := Time.get_ticks_usec()
-		calls[k].call() # second call = the steady per-use cost
-		report.append("%s %.1f/%.1f" % [k, (t2 - t) / 1000.0, (Time.get_ticks_usec() - t2) / 1000.0])
+		report.append("%s %.1f" % [k, (Time.get_ticks_usec() - t) / 1000.0])
 	host.queue_free()
-	print("COMBAT_WARMUP fx ms first/second: ", ", ".join(report))
+	print("COMBAT_WARMUP fx first-call ms: ", ", ".join(report))
