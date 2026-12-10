@@ -44,7 +44,7 @@ func _initialize() -> void:
 		await create_timer(ph - prev).timeout
 		prev = ph
 		await _shot("%03d" % int(ph * 100))
-	await create_timer(1.2).timeout
+	await create_timer(2.4).timeout # root lives fire_life (3.2 s std) + 0.5
 	check(not is_instance_valid(e), "explosion freed after its lifetime")
 
 	# 12 near-simultaneous hits
@@ -60,10 +60,10 @@ func _initialize() -> void:
 	await _shot("x12")
 	await create_timer(3.5).timeout
 
-	# far (> 150 m): fewer puffs, no veins, no light
-	var f: Node3D = fx.missile_explosion(world, cam.global_position + fwd * 400.0, "funnel")
+	# far (> max(150 m, 50 R); R = 60 for funnel): fewer puffs, no veins; the light stays
+	var f: Node3D = fx.missile_explosion(world, cam.global_position + fwd * 3500.0, "funnel")
 	var fp := f.find_children("*", "GPUParticles3D", true, false)
 	check(fp.size() == 1 and fp[0].amount == 3 and fp[0].draw_passes == 1, "far: 3 puffs, no veins")
-	check(f.find_children("*", "OmniLight3D", true, false).is_empty(), "far: no light")
+	check(f.find_children("*", "OmniLight3D", true, false).size() == 1, "far: still one light (12-09: explosions light nearby units)")
 	print("UI_R7K RESULT passed=%d failed=%d" % [passed, failed])
 	quit(0 if failed == 0 else 1)

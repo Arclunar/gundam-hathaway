@@ -74,7 +74,7 @@ static func beam_impact(parent: Node, at: Vector3) -> void:
 	_spawn_oneshot(parent, "beam_impact", at, 7.5 / 160.0, 0.24)
 
 static func attach_rifle_beam(proj: Node3D, dir: Vector3) -> void:
-	_attach_axial(proj, "rifle_beam", dir, 26.0, 4.5, 0.0)
+	_attach_axial(proj, "rifle_beam", dir, 26.0, 9.0, 0.0) # 12-09 user: twice as thick (was 4.5 m)
 
 static func attach_vulcan_tracer(proj: Node3D, dir: Vector3) -> void:
 	_attach_axial(proj, "vulcan_tracer", dir, 14.0, 2.2, 0.0)

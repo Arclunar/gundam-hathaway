@@ -18,7 +18,7 @@ const SFX := {
 	# ---- 武器 ----
 	"beam_rifle": "beam_rifle.mp3",
 	"beam_saber": "beam_saber.mp3",
-	"vulcan": "vulcan.mp3",
+	"vulcan": "res://assets/arts/sound/火神炮.mp3", # 12-09 user
 	"funnel_fire": "res://assets/arts/sound/导弹发射打雷声_1.wav", # R7-H: played as the MISSILE_THUNDER variants (AudioDirector)
 	"missile_thunder_1": "res://assets/arts/sound/导弹发射打雷声_1.wav",
 	"missile_thunder_2": "res://assets/arts/sound/导弹发射打雷声_2.wav",
@@ -414,7 +414,7 @@ const MIN_INTERVAL_MS := {
 ## a new one stops the oldest. vulcan.mp3 is a 3.24 s shot with a long tail, fired every 62 ms: a close enemy
 ## burst stacked 17 copies and drove the VULCAN bus to +8 dBFS (the distorted fly-by roar).
 const MAX_VOICES := {
-	"vulcan": 3,
+	"vulcan": 2, # 12-09 user
 	"missile_self": 4, # voice keys of the missile thunder (AudioDirector), per listener side
 	"missile_3d": 4,
 	"boom_s": 4, # R7-H: 12 missiles hitting together held Master on the -1 dB limiter for 0.7 s

@@ -81,16 +81,18 @@ func _integrate(command, dt: float) -> void:
 	# V2: keys push along their composite direction (W fwd, S back, A/D side in the thrust frame,
 	# D6: Q/E along the thrust frame's up axis); one shared budget; drag slows the body when nothing is pressed.
 	var local := Vector3(command.translation.x, clampf(command.vertical, -1.0, 1.0), command.translation.z)
+	var has_thrust: bool = local.length_squared() > 0.0001 and not bool(command.brake)
+	var eff_drag: float = (config.linear_drag / maxf(command.speed_scale, 0.01)) * (1.0 if has_thrust else config.coast_drag_scale)
 	var push: Vector3 = cruise_heading * local
 	var wanted: Vector3 = push.limit_length(1.0) * (config.thrust_acceleration * boost)
 	if command.brake and linear_velocity.length_squared() > 0.0001:
 		# Brake replaces thrust inside the same budget/jerk path; bounded so it never reverses.
 		# Drag already decelerates; brake only adds what keeps the total inside the brake budget.
-		var drag_now: float = linear_velocity.length() * config.linear_drag / maxf(command.speed_scale, 0.01)
+		var drag_now: float = linear_velocity.length() * eff_drag
 		var brake: float = maxf(maxf(config.thrust_acceleration * boost, config.brake_acceleration) - drag_now, 0.0)
 		wanted = -linear_velocity.normalized() * minf(brake, linear_velocity.length() / 0.25) # fades over the last 0.25 s
 	thrust_acceleration = thrust_acceleration.move_toward(wanted, config.jerk * dt)
 	acceleration_world = thrust_acceleration
-	acceleration_world -= linear_velocity * (config.linear_drag / maxf(command.speed_scale, 0.01))
+	acceleration_world -= linear_velocity * eff_drag
 	position += linear_velocity * dt + acceleration_world * (0.5 * dt * dt)
 	linear_velocity += acceleration_world * dt

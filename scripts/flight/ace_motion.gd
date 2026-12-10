@@ -159,6 +159,8 @@ static func finish(anim: ModelAnimator,body) -> void:
 		var alias: String="__ace_"+name
 		library.add_animation(alias,clip);anim.pose_overrides[name]=alias
 
+const CRUISE_DASH_LEG_SWING := 0.2
+
 static func cruise_ready(body) -> bool:
 	return body.model_anim != null and body.model_anim.has("dash_cruise_f")
 
@@ -196,6 +198,7 @@ static func install_cruise(anim: ModelAnimator, body) -> void:
 	var baseline := Sample._sample(sk,hold,0.0)
 	var lib := anim.player.get_animation_library(ModelAnimator.DEFAULT_LIBRARY)
 	var names := ["Hips","Spine","Chest","Head","Thigh.L","Thigh.R","Shin.L","Shin.R","Foot.L","Foot.R"]
+	var legs_dash := ["Thigh.L","Thigh.R","Shin.L","Shin.R","Foot.L","Foot.R"]
 	for direction_name in body.DASH_DIR_NAMES:
 		var action: String = "dash_cruise_"+direction_name
 		var clip := Animation.new()
@@ -217,7 +220,9 @@ static func install_cruise(anim: ModelAnimator, body) -> void:
 				var rotation: Quaternion = baseline["r"][bone]
 				if str(sk.get_bone_name(bone)) in names:
 					var delta: Quaternion = (first["r"][bone] as Quaternion).inverse()*(movement["r"][bone] as Quaternion)
-					rotation = (rotation*Quaternion.IDENTITY.slerp(delta,recovery)).normalized()
+					# xi_cruise_legs（用户 12-10）：巡航加力时腿只轻摆，冲刺腿部动作留 20%（原来 18–30°）
+					var swing := CRUISE_DASH_LEG_SWING if str(sk.get_bone_name(bone)) in legs_dash else 1.0
+					rotation = (rotation*Quaternion.IDENTITY.slerp(delta,recovery*swing)).normalized()
 				clip.track_insert_key(channels[bone][0],time,rotation)
 				clip.track_insert_key(channels[bone][1],time,baseline["p"][bone])
 				clip.track_insert_key(channels[bone][2],time,baseline["s"][bone])

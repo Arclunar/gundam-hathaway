@@ -1899,6 +1899,7 @@ func _setup_cruise_form() -> void:
 	if _cruise_toe != null:
 		_model_skel.add_child(_cruise_toe)
 		_cruise_toe.morph = cruise_morph
+	if XiMovieMotion.supports(self): preload("res://scripts/flight/xi_cruise_leg_sway.gd").attach(self) # xi_cruise_legs（美术师）：巡航腿随加速度轻扰动
 	# ★★ N42·二十一 方案 B（2026-09-27）：形态改由**动作**表达 ⇒ 形态层让位。
 	#
 	# 两套载体（`SkeletonModifier3D` 与 `AnimationPlayer`）作用于**同一批骨**，
@@ -2981,6 +2982,12 @@ func _physics_process(delta: float) -> void:
 		if _crash_left > 0.0:
 			_tick_crash(delta)
 			return
+		if _hide_left > 0.0:
+			_hide_left -= delta
+			if _hide_left <= 0.0: # A: big explosion moment (FX.wreck_airburst plays it)
+				_model_wish = false
+				if model_root != null: model_root.visible = false
+				Audio.play_3d("boom_l", global_position, 2.0, randf_range(0.94, 1.04), 26000.0)
 		_wreck_timer -= delta
 		if _wreck_timer <= 0.0 and _wreck_timer > -900.0:
 			queue_free()
@@ -6310,7 +6317,7 @@ func _apply_damage(amount: float, source: Node3D, damage_type: int) -> void:
 
 ## Explosion + boom_l of a destroyed unit (on the spot, or when a crash_fall wreck hits the sea / times out).
 func _wreck_boom() -> void:
-	var parent := get_parent()
+	var parent := _wreck_fx_parent() if wreck_show else get_parent()
 	if parent != null:
 		FX.missile_explosion(parent, global_position, "wreck")
 	# boom_l = 机体爆炸。max_distance 放得很大：十几公里外有人被打爆时，
@@ -6321,6 +6328,22 @@ func _wreck_boom() -> void:
 ## (AI / thrust off, gravity, random tumble, smoke trail) and explodes on hitting the sea / ground or after
 ## CRASH_MAX_S. alive is already false, so it cannot be locked, is no threat and does not fire.
 var crash_fall := false
+## Wreck show (user 12-09, Simulation testbed; default off = Classic unchanged): a destroyed unit either
+## A) bursts 2-3 times on the hull then blows up in the air (FX.wreck_airburst), or B) burns and falls
+## (crash_fall path with FX.wreck_fire) and blows up at the sea. B with chance CRASH_FALL_CHANCE.
+var wreck_show := false
+## Wreck FX live under projectile_container/WreckFx so a testbed respawn / reset can free them in one go.
+func _wreck_fx_parent() -> Node:
+	var c: Node = projectile_container if is_instance_valid(projectile_container) else get_parent()
+	if c == null: return null
+	var w := c.get_node_or_null("WreckFx")
+	if w == null:
+		w = Node3D.new()
+		w.name = "WreckFx"
+		c.add_child(w)
+	return w
+const CRASH_FALL_CHANCE := 0.4
+var _hide_left := -1.0
 const CRASH_GRAVITY := 29.4 # m/s^2 (3 g: reads as a fall at these distances)
 const CRASH_MAX_S := 8.0
 const CRASH_SEA_Y := 0.0
@@ -6337,7 +6360,11 @@ func _begin_crash() -> void:
 	_wreck_timer = -1000.0 # no queue_free until the impact
 	_crash_vel = (fm.velocity if fm != null else velocity) * 0.6
 	_crash_spin = Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1)).normalized() * randf_range(1.2, 2.4)
-	_crash_smoke = FX.damage_smoke(self, Vector3.ZERO, 2.0)
+	if wreck_show and _wreck_fx_parent() != null:
+		FX.hit_burst(_wreck_fx_parent(), global_position, 1.0)
+		_crash_smoke = FX.wreck_fire(self, hull_radius())
+	else:
+		_crash_smoke = FX.damage_smoke(self, Vector3.ZERO, 2.0)
 
 func _tick_crash(delta: float) -> void:
 	_crash_left -= delta
@@ -6353,7 +6380,7 @@ func _tick_crash(delta: float) -> void:
 	_wreck_boom()
 	_model_wish = false
 	if model_root != null: model_root.visible = false
-	if _crash_smoke != null and is_instance_valid(_crash_smoke): _crash_smoke.set("emitting", false)
+	FX.stop_emitting(_crash_smoke)
 	_wreck_timer = 2.2
 
 ## R12 / R13: hull radius (m) of the first capsule / sphere collision shape, for "distance to the hull surface".
@@ -6381,8 +6408,14 @@ func destroy(killer: Node3D, reason := "") -> void:
 	alive = false
 	_wreck_timer = 2.2
 	_end_saber()
-	if crash_fall:
+	# Missile inner ring (missile.gd sets kill_style "blast"): blown apart at once, no show.
+	var blast: bool = wreck_show and str(get_meta("kill_style", "")) == "blast"
+	var fall: bool = not blast and (crash_fall or (wreck_show and randf() < CRASH_FALL_CHANCE))
+	if fall:
 		_begin_crash()
+	elif wreck_show and not blast and _wreck_fx_parent() != null: # A: small bursts, then the big one; hull hides at the big one
+		_hide_left = FX.wreck_airburst(_wreck_fx_parent(), self, hull_radius())
+		_wreck_timer = maxf(_wreck_timer, _hide_left + 1.0)
 	else:
 		_wreck_boom()
 	# 引擎循环要显式停掉：单位还有 2.2 秒才 queue_free，这段时间不该继续轰鸣
@@ -6396,7 +6429,7 @@ func destroy(killer: Node3D, reason := "") -> void:
 	# ⚠️ ★63-9 B1：**愿望也要一起置假** —— 实际可见性 = 愿望 ∧ 非骑手隐藏，
 	# 只裸写 `model_root.visible` 的话，踏板那边下一次同步（`set_rider_hidden(false)`）
 	# 会把残骸重新显回来（它只重算那一次，不知道机体已经没了）。
-	if not crash_fall:
+	if not fall and _hide_left <= 0.0:
 		_model_wish = false
 		if model_root != null:
 			model_root.visible = false

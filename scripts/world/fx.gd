@@ -294,21 +294,24 @@ static func _mexpl_process(r: float) -> ParticleProcessMaterial:
 	pm.scale_min = 1.1 * r
 	pm.scale_max = 1.6 * r
 	pm.scale_curve = _curve([Vector2(0.0, 0.8), Vector2(1.0, 1.25)])
-	pm.angle_min = 0.0
-	pm.angle_max = 360.0
-	var g := Gradient.new() # life 2.2 s: hidden under the white sphere, hot, #C06B41 body, #6B4424, #2D190E out
+	pm.angle_min = -25.0 # 小角度：保持图集里上亮下暗
+	pm.angle_max = 25.0
+	# v2：火球更早冷下来（暗红 → 被烟吞没），烟在 0.35 s 起接上
+	var g := Gradient.new()
 	g.set_color(0, Color(1, 1, 1, 0))
-	g.add_point(0.15, Color(1, 1, 1, 1))
-	g.add_point(0.4, Color(0.85, 0.75, 0.7, 1))
-	g.add_point(0.65, Color(0.45, 0.38, 0.33, 0.9))
-	g.set_color(g.get_point_count() - 1, Color(0.18, 0.14, 0.12, 0))
+	# 用户 12-09："深红色火光蠕动的时间太长了"：暗红段压到寿命后半的前一小段就淡掉
+	g.add_point(0.1, Color(1, 1, 1, 1))
+	g.add_point(0.32, Color(0.95, 0.8, 0.7, 1))
+	g.add_point(0.5, Color(0.5, 0.28, 0.18, 0.8))
+	g.add_point(0.72, Color(0.16, 0.09, 0.06, 0.25))
+	g.set_color(g.get_point_count() - 1, Color(0.08, 0.06, 0.05, 0))
 	pm.color_ramp = _ramp(g)
 	_mexpl_cache[key] = pm
 	return pm
 
 static func missile_explosion(parent: Node, at: Vector3, kind := "std") -> Node3D:
 	var is_wreck := kind == "wreck"
-	var fire_life := 8.0 if is_wreck else 5.5
+	var fire_life := 1.0 # 用户 12-09：机体/导弹爆炸 1 s 内完全变黑烟
 	var smoke_life := 14.0 if is_wreck else 9.0
 	var root_life := fire_life + 0.5
 	var root := Node3D.new()
@@ -330,12 +333,12 @@ static func missile_explosion(parent: Node, at: Vector3, kind := "std") -> Node3
 	glow.scale = full * 0.2
 	root.add_child(glow)
 	var gt := glow.create_tween()
-	gt.tween_property(glow, "scale", full * 0.85, 0.30 if is_wreck else 0.23).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
-	gt.tween_property(glow, "scale", full, 0.25 if is_wreck else 0.17)
-	gt.tween_interval(0.40 if is_wreck else 0.25)
+	gt.tween_property(glow, "scale", full * 0.85, 0.12).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
+	gt.tween_property(glow, "scale", full, 0.1)
+	gt.tween_interval(0.08)
 	gt.set_parallel(true)
-	gt.tween_property(glow, "scale", full * 0.35, 1.6 if is_wreck else 1.1).set_ease(Tween.EASE_IN)
-	gt.tween_property(glow, "transparency", 1.0, 1.6 if is_wreck else 1.1).set_ease(Tween.EASE_IN)
+	gt.tween_property(glow, "scale", full * 0.35, 0.6).set_ease(Tween.EASE_IN)
+	gt.tween_property(glow, "transparency", 1.0, 0.6).set_ease(Tween.EASE_IN)
 
 	# 花椰菜火球：draw_pass_1 团块（alpha 混合）+ draw_pass_2 裂纹（加色），共用一组粒子
 	var p := GPUParticles3D.new()
@@ -357,19 +360,402 @@ static func missile_explosion(parent: Node, at: Vector3, kind := "std") -> Node3
 	cleanup.tween_interval(root_life)
 	cleanup.tween_callback(root.queue_free)
 
-	if not far:
-		var light := OmniLight3D.new()
-		light.light_color = Color(1.0, 0.82, 0.62)
-		light.light_energy = 0.0
-		light.omni_range = minf(25.0 * r, 450.0)
-		root.add_child(light)
-		var lt := light.create_tween()
-		lt.tween_property(light, "light_energy", 16.0, 0.15)
-		lt.tween_property(light, "light_energy", 0.0, 1.8 if is_wreck else 1.2)
+	# 用户 12-09：爆炸亮光要照亮周围的机体 / 导弹（机体材质都是受光的）。远处也留一盏，近旁的机体照样被照亮
+	var light := OmniLight3D.new()
+	light.light_color = Color(1.0, 0.78, 0.55)
+	light.light_energy = 0.0
+	light.omni_range = minf(30.0 * r, 600.0)
+	light.omni_attenuation = 0.6
+	root.add_child(light)
+	var lt := light.create_tween()
+	lt.tween_property(light, "light_energy", 26.0 if is_wreck else 20.0, 0.08)
+	lt.tween_property(light, "light_energy", 6.0, 0.35) # 火球阶段还亮着
+	lt.tween_property(light, "light_energy", 0.0, 0.5)
 
-	# 烟 + 余烬火星：延长留空时间
-	smoke_burst(parent, at, 0.12 * r, smoke_life, 8 if far else (16 if q == 0 else (40 if is_wreck else 30)))
+	# 爆炸 v2（用户 2026-12-09，参考 assets/arts/visual/爆炸/）：先火光，火球冷下来时才翻出大量烟；
+	# 机体残骸再甩出一圈带火尾的碎片（古斯塔夫被击毁那段的红色"触须"）。
+	var smoke_delay := 0.15 if is_wreck else 0.1 # 火球 1 s 就灭，烟要早接上
+	var smoke_n := 20 if far else (54 if q == 0 else (170 if is_wreck else 110))
+	var st := root.create_tween()
+	st.tween_interval(smoke_delay)
+	st.tween_callback(func(): _expl_smoke(parent, at, r * (1.6 if is_wreck else 1.0), smoke_life, smoke_n))
+	if is_wreck and not far:
+		_burning_debris(root, r, 6 if q == 0 else 12, 1.0)
 	return root
+
+
+## 爆炸烟（v2）：火光被烟追上的那一段。暖色（被火照亮的褐）→ 暗褐灰，慢慢膨胀上浮、不成形。
+static func _expl_smoke_process(r: float) -> ParticleProcessMaterial:
+	var key := "smoke%.1f" % r
+	if _mexpl_cache.has(key): return _mexpl_cache[key]
+	var pm := ParticleProcessMaterial.new()
+	pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+	pm.emission_sphere_radius = 0.6 * r
+	pm.direction = Vector3.UP
+	pm.spread = 180.0
+	pm.initial_velocity_min = 0.4 * r
+	pm.initial_velocity_max = 1.3 * r
+	pm.damping_min = 0.35 * r
+	pm.damping_max = 0.7 * r
+	pm.gravity = Vector3(0, 0.12 * r, 0) # 热烟上浮
+	pm.scale_min = 0.2 * r
+	pm.scale_max = 0.5 * r
+	pm.scale_curve = _curve([Vector2(0.0, 0.55), Vector2(0.25, 1.0), Vector2(1.0, 2.2)])
+	pm.turbulence_enabled = true
+	pm.turbulence_noise_strength = 0.6
+	pm.turbulence_noise_scale = 2.0
+	pm.turbulence_noise_speed = Vector3(0.4, 0.4, 0.4)
+	var g := Gradient.new()
+	# 粒子颜色按线性值上屏，显示会亮一大截：这里的数取得很暗，读出来才是参考片里的暗红褐浓烟
+	# 用户 12-09："爆炸的烟是黑色的烟"。只在刚翻出来时被火照成暗红，随后就是黑烟
+	g.set_color(0, Color(0.16, 0.12, 0.1, 0.0))
+	# 面片乘图集里烘的明暗：底色取深灰而不是纯黑，半透明叠出层次（纯黑 + 不透明 = 一块实心黑团）
+	# 用户 12-09："深红色火光蠕动的时间太长了"：烟陆续冒出，起头带红会让红光一直在烟里翻，去掉
+	g.add_point(0.04, Color(0.16, 0.12, 0.1, 0.85))
+	g.add_point(0.15, Color(0.13, 0.11, 0.10, 0.8))
+	g.add_point(0.6, Color(0.10, 0.095, 0.09, 0.6))
+	g.set_color(g.get_point_count() - 1, Color(0.09, 0.09, 0.09, 0.0))
+	pm.color_ramp = _ramp(g)
+	_puff_variety(pm)
+	_mexpl_cache[key] = pm
+	return pm
+
+## 烟团面片（用户 12-09："黑烟都是球状，精细化一点"）：4×4 烟团图集（assets/vfx/missile/_src/gen_expl_smoke_atlas.py），
+## 每个粒子随机一格 + 随机角度慢转；RGB 是烘进去的明暗（上亮下暗），乘粒子颜色。
+static func _smoke_puff_quad() -> QuadMesh:
+	if _mexpl_cache.has("puff_quad"): return _mexpl_cache["puff_quad"]
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.albedo_texture = load("res://assets/vfx/missile/expl_smoke_atlas.png")
+	m.vertex_color_use_as_albedo = true
+	m.vertex_color_is_srgb = true
+	m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	m.billboard_keep_scale = true
+	m.particles_anim_h_frames = 4
+	m.particles_anim_v_frames = 4
+	m.particles_anim_loop = false
+	m.proximity_fade_enabled = true
+	m.proximity_fade_distance = 4.0
+	m.disable_receive_shadows = true
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var q := QuadMesh.new()
+	q.size = Vector2(2.6, 2.6) # 烟团约占格子八成：与原来半径 1 的球同尺度
+	q.material = m
+	_mexpl_cache["puff_quad"] = q
+	return q
+
+static func _puff_variety(pm: ParticleProcessMaterial) -> void:
+	pm.anim_offset_min = 0.0
+	pm.anim_offset_max = 1.0
+	pm.anim_speed_min = 0.0
+	pm.anim_speed_max = 0.0
+	pm.angle_min = -25.0 # 小角度：保持图集里上亮下暗
+	pm.angle_max = 25.0
+	pm.angular_velocity_min = -6.0
+	pm.angular_velocity_max = 6.0
+
+static func _expl_smoke(parent: Node, at: Vector3, r: float, life: float, amount: int) -> void:
+	if not is_instance_valid(parent) or not parent.is_inside_tree(): return
+	var root := Node3D.new()
+	root.name = "ExplosionSmoke"
+	root.top_level = true
+	parent.add_child(root)
+	if not preload("res://scripts/world/transient_fx_budget.gd").track(root, life + 0.3, false, &"SmokeBurstBudget"): return
+	root.global_position = at
+	var p := GPUParticles3D.new()
+	p.amount = maxi(amount, 1)
+	p.lifetime = life
+	p.one_shot = true
+	p.explosiveness = 0.6 # 不是一次全出：烟是一层层翻出来的
+	p.local_coords = false
+	p.process_material = _expl_smoke_process(r)
+	p.draw_pass_1 = _smoke_puff_quad()
+	p.visibility_aabb = AABB(Vector3.ONE * -4.0 * r, Vector3.ONE * 8.0 * r)
+	root.add_child(p)
+	p.emitting = true
+	var t := root.create_tween()
+	t.tween_interval(life + 0.3)
+	t.tween_callback(root.queue_free)
+
+## 带火尾的碎片：白热 → 橙红 → 暗烟，受重力下坠成弧线。
+static func _burning_debris(root: Node3D, r: float, count: int, life: float) -> void:
+	var p := GPUParticles3D.new()
+	p.amount = count
+	p.lifetime = life
+	p.one_shot = true
+	p.explosiveness = 0.9
+	p.local_coords = false
+	p.trail_enabled = true
+	p.trail_lifetime = 0.45
+	var key := "debris%.1f" % r
+	if not _mexpl_cache.has(key):
+		var pm := ParticleProcessMaterial.new()
+		pm.direction = Vector3.UP
+		pm.spread = 180.0
+		pm.initial_velocity_min = 1.2 * r
+		pm.initial_velocity_max = 2.4 * r
+		pm.damping_min = 0.3 * r
+		pm.damping_max = 0.6 * r
+		pm.gravity = Vector3(0, -0.9 * r, 0)
+		var g := Gradient.new()
+		g.set_color(0, Color(1.0, 0.95, 0.8, 1.0))
+		g.add_point(0.25, Color(1.0, 0.45, 0.12, 1.0))
+		g.add_point(0.7, Color(0.55, 0.12, 0.04, 0.6))
+		g.set_color(g.get_point_count() - 1, Color(0.2, 0.08, 0.04, 0.0))
+		pm.color_ramp = _ramp(g)
+		var ribbon := RibbonTrailMesh.new()
+		ribbon.shape = RibbonTrailMesh.SHAPE_CROSS
+		ribbon.size = 0.06 * r
+		ribbon.sections = 6
+		ribbon.curve = _curve([Vector2(0.0, 0.0), Vector2(0.6, 0.8), Vector2(1.0, 1.0)]).curve
+		var m := _additive(Color(1.0, 0.6, 0.25), 3.0)
+		m.use_particle_trails = true
+		ribbon.material = m
+		_mexpl_cache[key] = [pm, ribbon]
+	p.process_material = _mexpl_cache[key][0]
+	p.draw_pass_1 = _mexpl_cache[key][1]
+	p.visibility_aabb = AABB(Vector3.ONE * -5.0 * r, Vector3.ONE * 10.0 * r)
+	root.add_child(p)
+	p.emitting = true
+
+
+## 小爆炸（v2）：光束打穿装甲时的一小团火光 + 火星 + 几块带火尾的碎片 + 一点烟。scale 1 ≈ 半径 12 m。
+static func hit_burst(parent: Node, at: Vector3, scale := 1.0) -> Node3D:
+	var root := Node3D.new()
+	root.name = "HitBurst"
+	root.top_level = true
+	parent.add_child(root)
+	if not preload("res://scripts/world/transient_fx_budget.gd").track(root, 2.2, true): return root
+	root.global_position = at
+	var r := 12.0 * scale
+	var glow := MeshInstance3D.new()
+	glow.mesh = _mexpl_quad(_mexpl_mat("expl_glow", true, false))
+	glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var full := Vector3.ONE * (2.0 * r / 0.55)
+	glow.scale = full * 0.3
+	root.add_child(glow)
+	var gt := glow.create_tween()
+	gt.tween_property(glow, "scale", full, 0.12).set_ease(Tween.EASE_OUT)
+	gt.set_parallel(true)
+	gt.tween_property(glow, "scale", full * 0.4, 0.5).set_delay(0.12)
+	gt.tween_property(glow, "transparency", 1.0, 0.5).set_delay(0.12)
+	var p := GPUParticles3D.new()
+	p.amount = 4
+	p.lifetime = 1.0
+	p.one_shot = true
+	p.explosiveness = 1.0
+	p.local_coords = false
+	p.process_material = _mexpl_process(r)
+	p.draw_pass_1 = _mexpl_quad(_mexpl_mat("expl_puff", false, true))
+	p.draw_passes = 2
+	p.draw_pass_2 = _mexpl_quad(_mexpl_mat("expl_veins", true, true))
+	p.visibility_aabb = AABB(Vector3.ONE * -3.0 * r, Vector3.ONE * 6.0 * r)
+	root.add_child(p)
+	p.emitting = true
+	_burning_debris(root, r, 5, 1.0)
+	var light := OmniLight3D.new()
+	light.light_color = Color(1.0, 0.75, 0.5)
+	light.omni_range = minf(30.0 * r, 400.0)
+	light.omni_attenuation = 0.6
+	light.light_energy = 14.0
+	root.add_child(light)
+	light.create_tween().tween_property(light, "light_energy", 0.0, 0.6)
+	hit_spark(parent, at, 0.5 * scale)
+	var st := root.create_tween()
+	st.tween_interval(0.1)
+	st.tween_callback(func(): _expl_smoke(parent, at, r, 4.5, 24))
+	st.tween_interval(2.1)
+	st.tween_callback(root.queue_free)
+	return root
+
+
+## 机体空中炸毁（结局 A）：机身上连续几次小爆炸，WRECK_BIG_DELAY 秒后整机大爆炸（missile_explosion "wreck"）。
+## 返回大爆炸的延迟秒数：调用方在这之后再隐藏机体。unit 先被释放时用最后记下的位置。
+const WRECK_BIG_DELAY := 0.75
+const WRECK_SMALL_AT := [0.0, 0.28, 0.52]
+static func wreck_airburst(parent: Node, unit: Node3D, hull_r: float) -> float:
+	var root := Node3D.new()
+	root.name = "WreckAirburst"
+	parent.add_child(root)
+	var last := [unit.global_position]
+	var s := clampf(hull_r / 6.0, 0.6, 2.0) # 实战 1–2 km 外要读得出是爆炸
+	var t := root.create_tween()
+	var prev := 0.0
+	for at_s: float in WRECK_SMALL_AT:
+		t.tween_interval(maxf(at_s - prev, 0.001))
+		prev = at_s
+		t.tween_callback(func():
+			if is_instance_valid(unit): last[0] = unit.global_position
+			var off := Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1)).limit_length(1.0) * hull_r * 0.7
+			hit_burst(parent, last[0] + off, s * randf_range(0.8, 1.15)))
+	t.tween_interval(WRECK_BIG_DELAY - prev)
+	t.tween_callback(func():
+		if is_instance_valid(unit): last[0] = unit.global_position
+		missile_explosion(parent, last[0], "wreck"))
+	t.tween_callback(root.queue_free)
+	return WRECK_BIG_DELAY
+
+
+## 起火坠落（结局 B）：挂在坠落机体上的小火 + 浓黑烟尾。停：FX.stop_emitting(返回的节点)。
+static func wreck_fire(unit: Node3D, hull_r: float) -> Node3D:
+	var root := Node3D.new()
+	root.name = "WreckFire"
+	unit.add_child(root)
+	var smoke := damage_smoke(root, Vector3.ZERO, clampf(hull_r / 2.0, 1.5, 4.0)) # 浓烟尾：1–2 km 外也要是一条粗烟柱
+	smoke.amount = 320
+	smoke.lifetime = 6.0
+	smoke.material_override = null
+	smoke.draw_pass_1 = _smoke_puff_quad()
+	_puff_variety(smoke.process_material)
+	(smoke.process_material as ParticleProcessMaterial).color_ramp = (_expl_smoke_process(1.0).color_ramp) # 同爆炸烟的暗褐
+	smoke.emitting = true
+	var f := GPUParticles3D.new()
+	f.amount = 60
+	f.lifetime = 0.6
+	f.local_coords = false
+	var pm := ParticleProcessMaterial.new()
+	pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+	pm.emission_sphere_radius = 0.5 * hull_r
+	pm.direction = Vector3.UP
+	pm.spread = 30.0
+	pm.initial_velocity_min = 0.3 * hull_r
+	pm.initial_velocity_max = 0.8 * hull_r
+	pm.scale_min = 0.4 * hull_r
+	pm.scale_max = 0.9 * hull_r
+	pm.scale_curve = _curve([Vector2(0.0, 0.6), Vector2(0.3, 1.0), Vector2(1.0, 0.2)])
+	var g := Gradient.new()
+	g.set_color(0, Color(1.0, 0.9, 0.6, 1.0))
+	g.add_point(0.4, Color(1.0, 0.45, 0.1, 0.9))
+	g.set_color(g.get_point_count() - 1, Color(0.4, 0.1, 0.03, 0.0))
+	pm.color_ramp = _ramp(g)
+	f.process_material = pm
+	f.draw_pass_1 = _mexpl_quad(_mexpl_mat("expl_glow", true, true))
+	root.add_child(f)
+	f.emitting = true
+	return root
+
+## 装甲命中（用户 12-09：古斯塔夫打中柯西）：没击穿 → 表面上一小团火光 + 朝外喷的黑烟 + 火星，亮光照亮机体。
+## at = 装甲表面上的命中点，normal = 表面朝外的法线（没有就给"从机体指向射手"的方向）。贴图开了 proximity fade，
+## 中心也推到表面外，不会切进模型。r ≈ 4 m（机体 hull ≈ 5 m）。
+static func armor_hit(parent: Node, at: Vector3, normal: Vector3, r := 4.0) -> Node3D:
+	var root := Node3D.new()
+	root.name = "ArmorHit"
+	root.top_level = true
+	parent.add_child(root)
+	if not preload("res://scripts/world/transient_fx_budget.gd").track(root, 3.6): return root
+	var n := normal.normalized() if normal.length() > 0.01 else Vector3.UP
+	var side := Vector3.RIGHT if absf(n.dot(Vector3.RIGHT)) < 0.9 else Vector3.FORWARD
+	var x := side.cross(n).normalized()
+	root.global_transform = Transform3D(Basis(x, n, x.cross(n)), at + n * 0.5 * r) # +Y = 朝外
+	# 亮光：表面外 1.5 r，照亮命中附近的装甲
+	var light := OmniLight3D.new()
+	light.light_color = Color(1.0, 0.72, 0.45)
+	light.position = Vector3(0, r, 0)
+	light.omni_range = 12.0 * r
+	light.omni_attenuation = 0.8
+	light.light_energy = 12.0
+	root.add_child(light)
+	light.create_tween().tween_property(light, "light_energy", 0.0, 0.3).set_ease(Tween.EASE_IN) # 用户 12-09：柯西被击中 0.3 s 内完全变黑烟
+	# 闪光：软交接，不切进模型
+	if not _mexpl_cache.has("glow_soft"):
+		var gm: StandardMaterial3D = _mexpl_mat("expl_glow", true, false).duplicate()
+		gm.proximity_fade_enabled = true
+		gm.proximity_fade_distance = 3.0
+		_mexpl_cache["glow_soft"] = gm
+	var glow := MeshInstance3D.new()
+	glow.mesh = _mexpl_quad(_mexpl_cache["glow_soft"])
+	glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	glow.scale = Vector3.ONE * 0.6 * r
+	root.add_child(glow)
+	var gt := glow.create_tween()
+	gt.tween_property(glow, "scale", Vector3.ONE * 2.2 * r, 0.06)
+	gt.set_parallel(true)
+	gt.tween_property(glow, "scale", Vector3.ONE * 1.0 * r, 0.22).set_delay(0.06)
+	gt.tween_property(glow, "transparency", 1.0, 0.22).set_delay(0.06)
+	# 小火团 + 火星 + 黑烟：都沿法线朝外的锥形喷出
+	if not _mexpl_cache.has("armor_hit%.1f" % r):
+		var fire := ParticleProcessMaterial.new()
+		fire.direction = Vector3.UP
+		fire.spread = 35.0
+		fire.initial_velocity_min = 1.5 * r
+		fire.initial_velocity_max = 3.0 * r
+		fire.damping_min = 3.0 * r
+		fire.damping_max = 4.0 * r
+		fire.scale_min = 0.5 * r
+		fire.scale_max = 0.9 * r
+		fire.scale_curve = _curve([Vector2(0.0, 0.5), Vector2(0.3, 1.0), Vector2(1.0, 1.2)])
+		fire.angle_max = 360.0
+		var fg := Gradient.new()
+		fg.set_color(0, Color(1, 1, 1, 1))
+		fg.add_point(0.3, Color(1.0, 0.6, 0.3, 1))
+		fg.set_color(fg.get_point_count() - 1, Color(0.2, 0.06, 0.02, 0))
+		fire.color_ramp = _ramp(fg)
+		var sparks := ParticleProcessMaterial.new()
+		sparks.direction = Vector3.UP
+		sparks.spread = 55.0
+		sparks.initial_velocity_min = 8.0 * r
+		sparks.initial_velocity_max = 16.0 * r
+		sparks.gravity = Vector3(0, -2.0 * r, 0)
+		sparks.particle_flag_align_y = true
+		sparks.scale_min = 0.08 * r
+		sparks.scale_max = 0.18 * r
+		var sg := Gradient.new()
+		sg.set_color(0, Color(1.0, 0.95, 0.75, 1))
+		sg.set_color(1, Color(1.0, 0.4, 0.1, 0))
+		sparks.color_ramp = _ramp(sg)
+		var smoke := ParticleProcessMaterial.new()
+		smoke.direction = Vector3.UP
+		smoke.spread = 20.0
+		smoke.initial_velocity_min = 2.5 * r
+		smoke.initial_velocity_max = 4.5 * r
+		smoke.damping_min = 1.5 * r
+		smoke.damping_max = 2.5 * r
+		smoke.scale_min = 0.6 * r
+		smoke.scale_max = 1.0 * r
+		smoke.scale_curve = _curve([Vector2(0.0, 0.4), Vector2(0.3, 1.0), Vector2(1.0, 2.0)])
+		smoke.turbulence_enabled = true
+		smoke.turbulence_noise_strength = 0.5
+		smoke.turbulence_noise_scale = 2.0
+		var kg := Gradient.new()
+		kg.set_color(0, Color(0.16, 0.12, 0.1, 0.0))
+		kg.add_point(0.08, Color(0.16, 0.13, 0.11, 0.85))
+		kg.add_point(0.5, Color(0.12, 0.115, 0.11, 0.6))
+		kg.set_color(kg.get_point_count() - 1, Color(0.1, 0.1, 0.1, 0.0))
+		smoke.color_ramp = _ramp(kg)
+		_puff_variety(smoke)
+		var spark_mesh := SphereMesh.new()
+		spark_mesh.radius = 0.3
+		spark_mesh.height = 1.6
+		spark_mesh.radial_segments = 5
+		spark_mesh.rings = 2
+		spark_mesh.material = _additive(Color(1, 0.8, 0.45), 4.0)
+		_mexpl_cache["armor_hit%.1f" % r] = [fire, sparks, smoke, spark_mesh]
+	var a: Array = _mexpl_cache["armor_hit%.1f" % r]
+	for spec in [[a[0], 5, 0.3, _mexpl_quad(_mexpl_mat("expl_puff", false, true)), null],
+			[a[1], 14, 0.3, a[3], null],
+			[a[2], 24, 3.2, _smoke_puff_quad(), null]]:
+		var p := GPUParticles3D.new()
+		p.process_material = spec[0]
+		p.amount = spec[1]
+		p.lifetime = spec[2]
+		p.one_shot = true
+		p.explosiveness = 0.9
+		p.local_coords = false
+		p.draw_pass_1 = spec[3]
+		if spec[4] != null: p.material_override = spec[4]
+		p.visibility_aabb = AABB(Vector3.ONE * -12.0 * r, Vector3.ONE * 24.0 * r)
+		root.add_child(p)
+		p.emitting = true
+	var t := root.create_tween()
+	t.tween_interval(3.5)
+	t.tween_callback(root.queue_free)
+	return root
+
+static func stop_emitting(n: Node) -> void:
+	if n == null or not is_instance_valid(n): return
+	for p in n.find_children("*", "GPUParticles3D", true, false): (p as GPUParticles3D).emitting = false
+	if n is GPUParticles3D: (n as GPUParticles3D).emitting = false
 
 
 ## 命中火花（小一圈的爆点）。
@@ -506,6 +892,59 @@ static func jettisoned_rifle(parent: Node, at: Vector3, velocity: Vector3) -> vo
 	tw.tween_property(root, "global_position", at + velocity * 3.2, 3.2)
 	tw.tween_property(root, "rotation", Vector3(TAU * 1.4, TAU * 0.9, TAU * 0.5), 3.2)
 	tw.chain().tween_callback(root.queue_free)
+
+## 古斯塔夫火箭筒开火（用户 12-09）：炮口火光 + 照明，筒尾向后喷一团灰白尾焰烟（无后坐炮的后喷）。
+## muzzle / rear = 炮口与筒尾的世界坐标（gustav_bazooka.glb 的 `muzzle` 节点与筒尾），dir = 射向。
+static func bazooka_fire(parent: Node, muzzle: Vector3, rear: Vector3, dir: Vector3, r := 3.0) -> Node3D:
+	var root := Node3D.new()
+	root.name = "BazookaFire"
+	root.top_level = true
+	parent.add_child(root)
+	if not preload("res://scripts/world/transient_fx_budget.gd").track(root, 0.6): return root
+	root.global_position = muzzle
+	var glow := MeshInstance3D.new()
+	glow.mesh = _mexpl_quad(_mexpl_mat("expl_glow", true, false))
+	glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	glow.position = dir.normalized() * 0.6 * r
+	glow.scale = Vector3.ONE * 1.8 * r
+	root.add_child(glow)
+	var light := OmniLight3D.new()
+	light.light_color = Color(1.0, 0.78, 0.5)
+	light.light_energy = 10.0
+	light.omni_range = 18.0 * r
+	light.omni_attenuation = 0.8
+	root.add_child(light)
+	var t := root.create_tween().set_parallel()
+	t.tween_property(glow, "scale", Vector3.ONE * 0.6 * r, 0.15).set_ease(Tween.EASE_IN).set_delay(0.05) # 峰值停 ~3 帧
+	t.tween_property(glow, "transparency", 1.0, 0.15).set_delay(0.05)
+	t.tween_property(light, "light_energy", 0.0, 0.2)
+	t.chain().tween_interval(0.3)
+	t.chain().tween_callback(root.queue_free)
+	smoke_burst(parent, muzzle + dir.normalized() * r, 0.25 * r, 1.4, 10)  # 炮口一小团
+	smoke_burst(parent, rear - dir.normalized() * 1.5 * r, 0.45 * r, 2.2, 18)  # 筒尾后喷，比炮口大
+	return root
+
+## 丢弃手持武器（用户 12-09：古斯塔夫丢掉左手火箭筒才能用腕部榴弹）：把**真实的武器节点**
+## 从手上摘下，保持当前世界姿态，带着机体速度 + 一点甩出速度翻滚下坠，4 s 后释放。
+static func dropped_weapon(parent: Node, weapon: Node3D, velocity: Vector3, life := 4.0) -> void:
+	if weapon == null or not is_instance_valid(weapon): return
+	var xf := weapon.global_transform
+	weapon.get_parent().remove_child(weapon)
+	parent.add_child(weapon)
+	weapon.global_transform = xf
+	var spin := Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1)).normalized() * randf_range(2.0, 4.0)
+	var v := velocity
+	var age := 0.0
+	var tw := weapon.create_tween()
+	tw.tween_method(func(t: float) -> void:
+		if not is_instance_valid(weapon): return
+		var dt := t - age
+		age = t
+		v += Vector3.DOWN * 9.8 * dt
+		weapon.global_position += v * dt
+		weapon.global_rotate(spin.normalized(), spin.length() * dt)
+	, 0.0, life, life)
+	tw.tween_callback(weapon.queue_free)
 
 
 ## ---- 光束军刀配色（2026-09-29：改成按机体可指定）----

@@ -18,9 +18,10 @@ extends Resource
 @export var max_attitude_error := 1.2 # rad, bounds how far the mouse target can run ahead of the body
 @export var boost_multiplier := 1.75
 @export var brake_acceleration := 135.0 # m/s², active opposite-velocity thrust
-## Air drag (1/s, linear): no keys = natural slowdown (time constant ~5.7 s). Terminal speed =
-## thrust/drag; cruise form divides drag by lerp(1, 1.5, morph).
+## Air drag (1/s, linear): under thrust, terminal speed = thrust/drag; when coasting (no directional
+## thrust), drag is scaled by coast_drag_scale (~18 s time constant) for smoother inertia gliding.
 @export var linear_drag := 262.5 / 1500.0
+@export var coast_drag_scale := 0.32
 @export var angular_acceleration := 3.0 # rad/s²
 @export var max_angular_rate := 1.4 # rad/s, input target rather than hard velocity cap
 @export var angular_damping := 4.0 # 1/s; rate servo response

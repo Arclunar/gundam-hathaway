@@ -85,7 +85,8 @@ static func targets(h) -> void:
 			if u == null or not u.alive or u == tgt or not h._visible(u.global_position): continue
 			var at: Vector2 = h._project(u.global_position)
 			put(h, "hover" if u == hover else "far", at, f)
-			var label: String = "MS" if tr.identified else "UNKNOWN"
+			var tid := int(tr.get("id", 0))
+			var label: String = ("MS-%02d" if tr.identified else "UNKNOWN-%02d") % tid
 			h._text(at + Vector2(25, 50) * f, "%s  %s" % [label, dist_text(tr.get("distance", 0.0))], fs, Color(LABEL, 0.9))
 	if tgt == null: return
 	if not h._visible(tgt.global_position):
@@ -97,7 +98,10 @@ static func targets(h) -> void:
 	if p.get("targeting") != null:
 		for key in p.targeting.tracks:
 			var tr: Dictionary = p.targeting.tracks[key]
-			if tr.unit.get_ref() == tgt and tr.identified: name = str(tgt.display_name)
+			if tr.unit.get_ref() == tgt:
+				var tid := int(tr.get("id", 0))
+				name = ("MS-%02d %s" % [tid, str(tgt.display_name)]) if tr.identified else ("UNKNOWN-%02d" % tid)
+				break
 	var dist_str := dist_text(h.lock.range_to_target())
 	if not semi:
 		h._text(at + Vector2(55, 70) * f, "%s  %s" % [name, dist_str], fs, Color(LABEL, 0.95))

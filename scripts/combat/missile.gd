@@ -74,6 +74,9 @@ var fuse_radius := 26.0
 var lifetime := 14.0
 var lead_factor := 0.7
 var precise_guidance := false
+var arc_offset := Vector3.ZERO # mid-course lateral/vertical arc offset for salvo spread
+var arc_fade_start := 900.0    # m from target: arc starts converging
+var arc_fade_end := 240.0      # m from target: pure direct intercept
 ## 每秒被干扰弹骗走的概率（目标在导引头锥内放了干扰弹时）。
 var decoy_chance := 1.1
 ## 展开时间：这段时间内不制导，先沿初速飞出去 —— 浮游导弹"从挂架弹出去再转向"的观感。
@@ -562,7 +565,13 @@ func _aim_point() -> Vector3:
 	_last_target_vel = vel
 	if precise_guidance and decoy == null:
 		var est := maxf(speed, max_speed * 0.65)
-		return Ballistics.intercept_point(global_position, pos, vel, est)
+		var pt := Ballistics.intercept_point(global_position, pos, vel, est)
+		if arc_offset.length_squared() > 0.01:
+			var d_to_t := global_position.distance_to(pos)
+			var w := clampf((d_to_t - arc_fade_end) / maxf(arc_fade_start - arc_fade_end, 1.0), 0.0, 1.0)
+			w = w * w * (3.0 - 2.0 * w)
+			pt += arc_offset.limit_length(d_to_t * 0.35) * w
+		return pt
 	var dist := global_position.distance_to(pos)
 	var tof: float = dist / maxf(speed, 1.0)
 	return pos + vel * tof * lead_factor
@@ -758,7 +767,11 @@ func _check_intercept() -> void:
 ## ② 被机炮 / 光束打掉的弹（见 `Projectile._physics_process`）。
 ## ⚠️ 没有这个开关的话，这两处只有两条坏路可走：传一个"假 victim"（干扰源是个粒子节点、
 ## 没有 `take_damage` → 崩），或者绕过 `_detonate`（于是"打爆了却一点动静都没有"）。
+## GUS-W1: hit accounting for straight rounds (victim = the unit struck, null = fuse / timeout).
+signal detonated(victim: Node3D)
+
 func _detonate(explosive: bool, victim: Node3D = null, hurt := true) -> void:
+	detonated.emit(victim)
 	# 弹没了 —— 烟带**留下来自己淡出**（`MissileRibbon.release()`）。
 	# ⚠️ 放在**所有出口之前**：本函数有三条 return（`not hurt` / 末尾），漏一条就是
 	#    "被拦截打掉的那些弹不留烟"，而这正是玩家最常看到的那一种死法。
@@ -792,7 +805,11 @@ func _detonate(explosive: bool, victim: Node3D = null, hurt := true) -> void:
 			continue
 		var falloff: float = 1.0 if u == victim else lerpf(1.0, 0.35, clampf(dist / maxf(blast_radius, 1.0), 0.0, 1.0))
 		var dmg: float = damage * falloff
+		# Wreck show: the direct victim / inner half of the blast is blown apart at once (FlightBody.destroy).
+		var inner := u == victim or dist <= 0.5 * blast_radius
+		if inner: u.set_meta("kill_style", "blast")
 		u.take_damage(dmg, src, damage_type)
+		if inner and is_instance_valid(u): u.remove_meta("kill_style")
 		if thunder_sting and dmg > 0.0 and u is FlightBody:
 			u.apply_thunder_status("sting")
 		hit_any = true

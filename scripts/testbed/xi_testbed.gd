@@ -49,6 +49,16 @@ var _approach_notified := {}
 var _enemy_approaching_active := false
 var _enemy_attack_alarm_left := 0.0
 var _alarm_tone_cd := 0.0
+const WAVE_RESPAWN_DELAY_S := 2.5
+var wave_number := 1
+var waves_cleared := 0
+var total_kills := 0
+var total_damage_dealt := 0.0
+var _session_elapsed := 0.0
+var _wave_respawn_left := -1.0
+var scoreboard_open := false
+var _scoreboard_root: Control
+var _scoreboard_body: Label
 const ENEMY_MIN_SEPARATION := 80.0 # m, Gustavs dogfight outside this (cockpit view stays clear)
 ## R11 (user): Simulation-testbed Gustavs fly slower so the rifle can be aimed: top speed, accel / brake and
 ## turn rates x this. Classic untouched.
@@ -82,6 +92,7 @@ func _ready() -> void:
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(out_dir))
 	DisplayServer.window_set_title("XI / " + MapDef.by_id(launch_settings.map).name_cn)
 	Game.reset()
+	if enemies_enabled: Game.match_mode = Game.MatchMode.ENDLESS
 	Game.active_suit = SuitProfile.Id.XI
 	Game.active_map = MapDef.by_id(launch_settings.map)
 	Game.active_time_of_day = Game.active_map.time_of_day
@@ -123,6 +134,10 @@ func _ready() -> void:
 	help_layer.add_child(banner)
 	weapon_overlay = preload("res://scripts/simulation/weapon_hud.gd").new()
 	help_layer.add_child(weapon_overlay)
+	var score_layer := CanvasLayer.new()
+	score_layer.layer = 120
+	add_child(score_layer)
+	_build_scoreboard(score_layer)
 	_spawn_player()
 	await _frames(10)
 	if not is_instance_valid(player) or not is_instance_valid(hud.player) or chase.target != player or (simulation_mode and not player.simulation_ready):
@@ -142,6 +157,7 @@ func _ready() -> void:
 		get_tree().quit(1)
 		return
 	if "--enemy-smoke" in args: await _enemy_smoke()
+	if "--gus-weapons-smoke" in args: await _gus_weapons_smoke()
 	if "--beam-shape" in args: # E4/E11, windowed
 		var probe = preload("res://scripts/testbed/beam_shape_probe.gd").new()
 		add_child(probe)
@@ -265,6 +281,8 @@ func _spawn_enemies() -> void:
 			else:
 				enemy_speed_mult = SIM_ENEMY_SPEED_SCALE
 			ai.set_enemy_speed_mult(enemy_speed_mult) # top speed (+ accel / brake, rederived)
+			ai.wreck_show = true # 12-09: airburst or burning fall (FX.wreck_*)
+			if ai.has_method("setup_loadout"): ai.setup_loadout(_gus_loadout()) # GUS-W1
 		var lateral := (float(i) - float(launch_settings.count - 1) * 0.5) * 700.0
 		var spawn_dist := 2200.0 if focus_free else 5500.0
 		var pos: Vector3 = player.global_position + player.right()*lateral + Vector3.UP*(40.0*i) + player.forward()*spawn_dist
@@ -293,6 +311,7 @@ func _spawn_enemies() -> void:
 		ai.beam_fired.connect(func(): enemy_shots += 1; _on_enemy_attack(ai))
 		ai.damaged.connect(func(amount, source, _dmg_type): _on_enemy_damaged(ai, amount, source, false))
 		ai.ifield_hit.connect(func(absorbed, source, _dmg_type): _on_enemy_damaged(ai, absorbed, source, true))
+		ai.destroyed.connect(func(_killer): total_kills += 1)
 		enemy_nodes.append(ai)
 		enemy_locks.append(lk)
 
@@ -301,12 +320,21 @@ func _on_player_hit_fx(source: Node3D, damage_type: int) -> void:
 	if source.get_script() == preload("res://scripts/ai/gustav_test_ai.gd"):
 		var dir: Vector3 = (source.global_position - player.global_position).normalized()
 		var at: Vector3 = player.global_position + dir * (player.hull_radius() if player.has_method("hull_radius") else 6.0)
-		preload("res://scripts/ai/gustav_upgrade_fx.gd").beam_impact(projectiles, at)
+		var normal := dir
+		# 12-09 user: armor-surface burst at the real hull hit point (ray source -> player), approximation as fallback.
+		var q := PhysicsRayQueryParameters3D.create(source.global_position, player.global_position)
+		if source is CollisionObject3D: q.exclude = [(source as CollisionObject3D).get_rid()]
+		var hit := player.get_world_3d().direct_space_state.intersect_ray(q)
+		if hit.get("collider") == player:
+			at = hit["position"]
+			normal = hit["normal"]
+		FX.armor_hit(projectiles, at, normal)
 
 func _on_enemy_damaged(victim: FlightBody, amount: float, source: Node3D, ifield: bool) -> void:
 	if source != player or not is_instance_valid(hud) or not is_instance_valid(victim): return
 	var dmg := roundi(amount)
 	if dmg <= 0: return
+	total_damage_dealt += amount
 	if ifield:
 		hud.notify.push("hit_enemy", hud.notify.Kind.INFO, "HIT (I-FIELD) — %s" % victim.display_name, "I-Field 吸收 %d 伤害" % dmg, 1.6)
 	elif not victim.alive:
@@ -377,7 +405,18 @@ func alarm_threat_active() -> bool:
 	if _enemy_approaching_active: return true
 	return false
 
+## GUS-W1: --gus-loadout=rifle|bazooka|both forces a loadout, otherwise random per Gustav.
+var forced_gus_loadout := -1
+func _gus_loadout() -> int:
+	if forced_gus_loadout >= 0: return forced_gus_loadout
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--gus-loadout="): return maxi(0, ["rifle", "bazooka", "both"].find(a.get_slice("=", 1)))
+	return randi() % 3
+
 func _clear_enemies() -> void:
+	if projectiles != null: # N / F7: enemy rounds go with their shooters
+		for p in projectiles.get_children():
+			if p.get("shooter") != null and p.get("shooter") in enemy_nodes: p.free()
 	for ai in enemy_nodes:
 		if is_instance_valid(ai):
 			Game.forget_locks_of(ai)
@@ -386,11 +425,15 @@ func _clear_enemies() -> void:
 		if is_instance_valid(lk): lk.free()
 	enemy_nodes.clear()
 	enemy_locks.clear()
+	var wfx := projectiles.get_node_or_null("WreckFx") if projectiles != null else null
+	if wfx != null: wfx.free() # wreck show: no fire / smoke / pending airburst survives N or F7
 
 func _process(delta: float) -> void:
 	if not is_instance_valid(player): return
 	if not get_tree().paused:
+		_session_elapsed += delta
 		_tick_alarm_sensors(delta)
+		_tick_wave_respawn(delta)
 	Settings.set_alarm_threat(alarm_threat_active())
 	if not get_tree().paused:
 		if Input.is_action_just_pressed("toggle_fpv"): Settings.toggle_first_person()
@@ -412,7 +455,7 @@ func _process(delta: float) -> void:
 			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 		elif can_capture and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
-		banner.text = "模拟操控 V0.2 | F6 切到经典 | F7 重置 | F1 视角 | F8 截图 | F9 双屏 | F10 退出
+		banner.text = "模拟操控 V0.2 | F6 切到经典 | F7 重置 | F1 视角 | F8 截图 | F9 双屏 | F12/End 结束计分 | F10 退出
 W/S/A/D/Q/E 推进（松开靠空气阻力减速）· Space+A/D 滚转 · 鼠标 = 目标姿态 · Z 巡航形态 %s
 Shift 加大推力 · Ctrl/X 制动 · F4 鼠标飞行 %s · 按住中键 转头 · F2 舱内显示机身 · F3 散布圈 · F11 舱内中控
 左键 步枪（滚轮切模式：%s）· 按住 2 火神炮（可与左键同时）· 3 光束军刀（再按连击）· F 导弹（Space+F 单发/连发）
@@ -423,7 +466,7 @@ Tab 切目标 · 后侧键 举盾 · 右键 瞄准（+前侧键 = 独立瞄准�
 		var alive_count := 0
 		for ai in enemy_nodes:
 			if is_instance_valid(ai) and ai.alive: alive_count += 1
-		banner.text += "\n敌机 %s ×%d | 存活 %d | N 重生 | 敌方射击 %d | 命中 Xi %d（Xi 无敌）" % [enemy_label, launch_settings.count, alive_count, enemy_shots, player_hits]
+		banner.text += "\n第 %d 波 | 敌机 %s ×%d | 存活 %d | 已击毁 %d | N 重生 | 敌方射击 %d | 命中 Xi %d（Xi 无敌）" % [wave_number, enemy_label, launch_settings.count, alive_count, total_kills, enemy_shots, player_hits]
 	banner.text += "\n环境：" + MapDef.by_id(launch_settings.map).name_cn
 	if get_tree().paused: banner.text +="\n已暂停 — Esc 继续 / F7 重置 / F10 退出"
 	elif not player.alive: banner.text += "\n机体被击毁 — F7 重置"
@@ -443,18 +486,34 @@ func _input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 		KEY_N: # respawn enemies (F is the missile key)
 			if enemies_enabled and not resetting and not get_tree().paused: _spawn_enemies()
+		KEY_F12, KEY_END:
+			if not resetting:
+				_toggle_scoreboard(not scoreboard_open)
+			get_viewport().set_input_as_handled()
 		KEY_F10:
 			get_tree().quit()
 		KEY_F8:
 			_shot("manual_%d" % Time.get_ticks_msec())
 		KEY_ESCAPE:
-			get_tree().paused = not get_tree().paused
-			chase.set_head_look_active(false)
-			if simulation_mode: player.clear_simulation_input()
+			if scoreboard_open:
+				_toggle_scoreboard(false)
+			else:
+				get_tree().paused = not get_tree().paused
+				chase.set_head_look_active(false)
+				if simulation_mode: player.clear_simulation_input()
 			get_viewport().set_input_as_handled()
 
 func _reset() -> void:
 	resetting = true
+	_toggle_scoreboard(false)
+	wave_number = 1
+	waves_cleared = 0
+	total_kills = 0
+	total_damage_dealt = 0.0
+	_session_elapsed = 0.0
+	_wave_respawn_left = -1.0
+	enemy_shots = 0
+	player_hits = 0
 	get_tree().paused = false
 	chase.set_head_look_active(false)
 	if player.has_method("clear_simulation_input"): player.clear_simulation_input()
@@ -467,6 +526,7 @@ func _reset() -> void:
 	lock.free()
 	for node in projectiles.get_children(): node.free()
 	Game.reset()
+	if enemies_enabled: Game.match_mode = Game.MatchMode.ENDLESS
 	Game.active_suit = SuitProfile.Id.XI
 	Game.active_map = MapDef.by_id(launch_settings.map)
 	Game.active_time_of_day = Game.active_map.time_of_day
@@ -475,6 +535,122 @@ func _reset() -> void:
 	await _frames(2)
 	resetting = false
 	print("XI_TESTBED_RESET")
+
+func _tick_wave_respawn(delta: float) -> void:
+	if not enemies_enabled or int(launch_settings.get("count", 0)) <= 0 or focus_free or scoreboard_open or resetting:
+		return
+	var alive_count := 0
+	for ai in enemy_nodes:
+		if is_instance_valid(ai) and ai.alive: alive_count += 1
+	if alive_count > 0:
+		_wave_respawn_left = -1.0
+		return
+	if _wave_respawn_left < 0.0:
+		waves_cleared += 1
+		_wave_respawn_left = WAVE_RESPAWN_DELAY_S
+		if is_instance_valid(hud):
+			hud.notify.push("wave_clear", hud.notify.Kind.INFO, "WAVE %d CLEARED" % wave_number, "本批敌人已全部消灭，新的敌人即将接近…", WAVE_RESPAWN_DELAY_S)
+		return
+	_wave_respawn_left -= delta
+	if _wave_respawn_left <= 0.0:
+		_wave_respawn_left = -1.0
+		wave_number += 1
+		_spawn_enemies()
+		Audio.play_self("ui_confirm", -4.0)
+		if is_instance_valid(hud):
+			hud.notify.push("wave_new", hud.notify.Kind.HIT, "NEW ENEMIES DETECTED", "新的敌人出现了！（第 %d 波 · %s ×%d）" % [wave_number, enemy_label, int(launch_settings.count)], 3.0)
+
+func _build_scoreboard(layer: CanvasLayer) -> void:
+	var bg := ColorRect.new()
+	bg.color = Color(0.03, 0.04, 0.07, 0.78)
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bg.visible = false
+	bg.process_mode = Node.PROCESS_MODE_ALWAYS
+	layer.add_child(bg)
+	_scoreboard_root = bg
+
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bg.add_child(center)
+
+	var panel := PanelContainer.new()
+	panel.custom_minimum_size = Vector2(560, 0)
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.07, 0.09, 0.14, 0.96)
+	sb.border_color = Color(0.45, 0.62, 0.92, 0.9)
+	sb.set_border_width_all(2)
+	sb.set_corner_radius_all(8)
+	sb.set_content_margin_all(28)
+	panel.add_theme_stylebox_override("panel", sb)
+	center.add_child(panel)
+
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 16)
+	panel.add_child(vbox)
+
+	var title := Label.new()
+	title.text = "战斗测试结算 / SCOREBOARD"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 26)
+	title.add_theme_color_override("font_color", Color(0.86, 0.92, 1.0))
+	vbox.add_child(title)
+
+	var sep := HSeparator.new()
+	vbox.add_child(sep)
+
+	_scoreboard_body = Label.new()
+	_scoreboard_body.add_theme_font_size_override("font_size", 18)
+	_scoreboard_body.add_theme_color_override("font_color", Color(0.92, 0.94, 0.98))
+	vbox.add_child(_scoreboard_body)
+
+	var btn_row := HBoxContainer.new()
+	btn_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	btn_row.add_theme_constant_override("separation", 16)
+	vbox.add_child(btn_row)
+
+	var btn_resume := Button.new()
+	btn_resume.text = "继续战斗 (Esc / F12)"
+	btn_resume.custom_minimum_size = Vector2(165, 40)
+	btn_resume.pressed.connect(func(): _toggle_scoreboard(false))
+	btn_row.add_child(btn_resume)
+
+	var btn_restart := Button.new()
+	btn_restart.text = "再来一局 (F7)"
+	btn_restart.custom_minimum_size = Vector2(140, 40)
+	btn_restart.pressed.connect(func(): if not resetting: _reset())
+	btn_row.add_child(btn_restart)
+
+	var btn_quit := Button.new()
+	btn_quit.text = "退出游戏 (F10)"
+	btn_quit.custom_minimum_size = Vector2(140, 40)
+	btn_quit.pressed.connect(func(): get_tree().quit())
+	btn_row.add_child(btn_quit)
+
+func _toggle_scoreboard(open: bool) -> void:
+	scoreboard_open = open
+	if _scoreboard_root == null: return
+	_scoreboard_root.visible = open
+	if open:
+		get_tree().paused = true
+		chase.set_head_look_active(false)
+		if simulation_mode and is_instance_valid(player): player.clear_simulation_input()
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		var mins := int(_session_elapsed) / 60
+		var secs := int(_session_elapsed) % 60
+		var msl_fired: int = player.missiles_launched if (is_instance_valid(player) and player.get("missiles_launched") != null) else Game.missiles_fired
+		var map_name := MapDef.by_id(launch_settings.map).name_cn
+		_scoreboard_body.text = (
+			"作战环境：%s\n" +
+			"敌机配置：%s ×%d\n" +
+			"战斗用时：%02d:%02d\n" +
+			"当前波次：第 %d 波（已全灭 %d 波）\n" +
+			"击毁敌机：%d 台\n" +
+			"累计伤害：%d\n" +
+			"武器发射：光束 %d 发  /  导弹 %d 发\n" +
+			"敌方射击：%d 次  /  受击 %d 次"
+		) % [map_name, enemy_label, int(launch_settings.count), mins, secs, wave_number, waves_cleared, total_kills, roundi(total_damage_dealt), Game.beam_shots, msl_fired, enemy_shots, player_hits]
+	else:
+		get_tree().paused = false
 
 ## ANIM-001: Simulation reports motion facts; the existing FSM must pick the matching clip family.
 func _anim_smoke() -> void:
@@ -961,31 +1137,42 @@ func _combat2_smoke() -> void:
 	var anchor: Node3D = mm.find_child("exhaust_anchor", true, false) if mm != null else null
 	var glow: Node3D = anchor.get_node_or_null("MissileGlow") if anchor != null else null
 	_check(glow != null and glow.position == Vector3.ZERO and absf(anchor.position.z - 0.5) < 0.05, "F13: glow sits on exhaust_anchor (z %.2f), no double offset" % (anchor.position.z if anchor else -1.0))
-	_check(mm != null and mm.deploy_time <= 0.1, "R5: Simulation missile deploy <= 0.1 s (%.2f)" % (mm.deploy_time if mm else -1.0))
+	_check(mm != null and mm.deploy_time <= 0.36, "R5: Simulation missile deploy <= 0.36 s (user 12-09) (%.2f)" % (mm.deploy_time if mm else -1.0))
 	await _paused_side_shot("r6_salvo_mid", player.global_position, -player.global_basis.z, player.global_basis.y, player.profile.target_height * 1.8)
 	await _frames(int(0.3 * tps))
 	await _mouse_button(MOUSE_BUTTON_LEFT, false)
 	_check(beams[0] == b0, "R6: LMB during the salvo fires no beam (%d)" % (beams[0] - b0))
-	_check(player.missiles_launched - m0 == 12, "R6: F launches a 12-round salvo (%d)" % (player.missiles_launched - m0))
+	_check(player.missiles_launched - m0 == player.SALVO_ORDER.size() * player.SALVO_TUBES_PER_LAUNCHER, "R6: F launches a full salvo (%d)" % (player.missiles_launched - m0))
 	var claps: int = Audio.missile_plays["missile_self"] - snd0
 	var hist: Array = Audio.missile_history
 	var no_repeat := true
 	for i in range(1, hist.size()): no_repeat = no_repeat and hist[i] != hist[i - 1]
-	_check(claps >= 3 and claps <= 6, "R7-H: a 12-round salvo makes 3-6 thunder claps (MIN_GAP %.2f s): %d" % [SoundBank.MISSILE_MIN_GAP_S, claps])
-	_check(no_repeat and hist.size() >= 3, "R7-H: thunder variants rotate, never the same twice in a row (%s)" % [hist])
+	_check(claps >= 2 and claps <= player.SALVO_ORDER.size() * player.SALVO_TUBES_PER_LAUNCHER, "R7-H: a salvo makes >= 2 thunder claps, at most one per round (MIN_GAP %.2f s): %d" % [SoundBank.MISSILE_MIN_GAP_S, claps])
+	_check(no_repeat and hist.size() >= 2, "R7-H: thunder variants rotate, never the same twice in a row (%s)" % [hist])
 	var cuts_ok := true
 	for n in SoundBank.MISSILE_THUNDER: cuts_ok = cuts_ok and ResourceLoader.exists(SoundBank.sfx_path(n))
 	_check(cuts_ok and SoundBank.SFX_LOCAL.is_empty() and "funnel_fire" in SoundBank.MISSILE_LAUNCH_NAMES, "R7-H: 4 thunder cuts exist; funnel_fire / xi_missile_launch both route to them, no local override")
 	var per_ok := true
-	for l in player.missile_ammo: per_ok = per_ok and player.missile_ammo[l] == player.LAUNCHER_ROUNDS - 3
-	_check(per_ok, "R6: each launcher spent 3 (%s)" % [player.missile_ammo])
+	for l in player.missile_ammo: per_ok = per_ok and player.missile_ammo[l] == player.LAUNCHER_ROUNDS - player.SALVO_TUBES_PER_LAUNCHER
+	_check(per_ok, "R6: each launcher spent SALVO_TUBES_PER_LAUNCHER (%s)" % [player.missile_ammo])
+	# User 12-09: SALVO_MAX_CHARGES = 2 - a 2nd F is a 2nd salvo; the cooldown refuses only the 3rd.
+	var per_salvo: int = player.SALVO_ORDER.size() * player.SALVO_TUBES_PER_LAUNCHER
+	await _key(KEY_F, true)
+	await _key(KEY_F, false)
+	for i in int(2.0 * tps):
+		if player.salvo_queue.is_empty(): break
+		await get_tree().physics_frame
+	_check(refused_m[0] == 0 and player.missiles_launched - m0 == 2 * per_salvo, "R6: a 2nd F fires a 2nd salvo (SALVO_MAX_CHARGES %d, %d rounds)" % [player.SALVO_MAX_CHARGES, player.missiles_launched - m0])
 	await _key(KEY_F, true)
 	await _key(KEY_F, false)
 	await _frames(2)
-	_check(refused_m[0] == 1 and player.missiles_launched - m0 == 12 and player.salvo_cooldown_left > 0.0, "R6: F inside the 1.2 s cooldown is refused (%.2f s left)" % player.salvo_cooldown_left)
+	_check(refused_m[0] == 1 and player.missiles_launched - m0 == 2 * per_salvo and player.salvo_cooldown_left > 0.0, "R6: a 3rd F inside the cooldown is refused (%.2f s left)" % player.salvo_cooldown_left)
 	_check(_has_notice("MISSILE"), "R6: the salvo refusal shows a REFUSED card")
-	await _frames(int(0.5 * tps))
-	_check(sp != null and not sp.active() and sp.last_written.is_empty(), "R6: salvo pose weight back to 0 after 1.25 s")
+	for i in int(2.0 * tps): # the 2nd salvo restarted the pose
+		if sp == null or not sp.active(): break
+		await get_tree().physics_frame
+	await _frames(2)
+	_check(sp != null and not sp.active() and sp.last_written.is_empty(), "R6: salvo pose weight back to 0 within 2 s of the last salvo")
 	await _frames(3)
 	b0 = beams[0]
 	await _mouse_button(MOUSE_BUTTON_LEFT, true)
@@ -1049,7 +1236,7 @@ func _combat2_smoke() -> void:
 	mine = get_tree().get_nodes_in_group("missiles").filter(func(m): return m.shooter == player and m.kind == "funnel")
 	_check(player.missiles_launched - m0 == 2 and player.skirt_funnels_left == 8 and mine.size() == 2, "R6: H tap = one funnel missile per side (%d, %d left)" % [player.missiles_launched - m0, player.skirt_funnels_left])
 	var fm: Node3D = mine[0] if not mine.is_empty() else null
-	_check(fm != null and str(fm.get_node("Body").scene_file_path).ends_with("xi_funnel_missile.glb") and fm.deploy_time <= 0.1, "R6: H missile = kind funnel -> xi_funnel_missile.glb, deploy %.2f" % (fm.deploy_time if fm else -1.0))
+	_check(fm != null and str(fm.get_node("Body").scene_file_path).ends_with("xi_funnel_missile.glb") and fm.deploy_time <= 0.36, "R6: H missile = kind funnel -> xi_funnel_missile.glb, deploy %.2f" % (fm.deploy_time if fm else -1.0))
 	var fl: Vector3 = player.skirt_anchor("funnel_L")
 	var hips: Vector3 = player.rig_anchor("Hips")
 	_check(player.anchor_from_model("Hips") and fl.z > hips.z and fl.y < hips.y and signf(fl.x) == signf(player.rig_anchor("Thigh.L").x), "R6: H launch point = rear skirt, behind/below the hips on the left (%s, hips %s)" % [fl, hips])
@@ -1390,7 +1577,7 @@ func _r9_infinite_ammo() -> void:
 	player.deploy_flares()
 	await _frames(2)
 	var after := [player.missile_ammo, player.skirt_funnels_left, player.flare_count, player.combat.ammo]
-	_check(salvos == 10 and player.missiles_launched - m0 >= 120 and after[0] == before[0] and after[1] == before[1] and after[2] == player.flare_mag_size(), "R9: infinite ammo - 10 F salvos + H + flares leave counts unchanged (%d rounds; %s -> %s)" % [player.missiles_launched - m0, before, after])
+	_check(salvos == 10 and player.missiles_launched - m0 >= 10 * player.SALVO_ORDER.size() * player.SALVO_TUBES_PER_LAUNCHER and after[0] == before[0] and after[1] == before[1] and after[2] == player.flare_mag_size(), "R9: infinite ammo - 10 F salvos + H + flares leave counts unchanged (%d rounds; %s -> %s)" % [player.missiles_launched - m0, before, after])
 	player.combat.mode = player.combat.Mode.AUTO
 	player.combat.heat = 0.0
 	player.combat.ammo = 1
@@ -1481,13 +1668,53 @@ func _enemy_smoke() -> void:
 		Audio.reset_throttle()
 		Audio.play_3d("vulcan", player.global_position + Vector3(0, 0, -30), -10.0)
 	await _frames(1)
-	var vul3d := get_tree().current_scene.find_children("*", "AudioStreamPlayer3D", false, false).filter(func(p): return is_instance_valid(p) and not p.is_queued_for_deletion() and p.stream != null and p.stream.resource_path.ends_with("vulcan.mp3"))
-	_check(Audio.live_voices("vulcan") <= 3 and vul3d.size() <= 3, "F15: vulcan voices capped at 3 (%d live)" % vul3d.size())
+	var vul3d := get_tree().current_scene.find_children("*", "AudioStreamPlayer3D", false, false).filter(func(p): return is_instance_valid(p) and not p.is_queued_for_deletion() and p.stream != null and p.stream.resource_path == SoundBank.sfx_path("vulcan"))
+	_check(Audio.live_voices("vulcan") <= 2 and vul3d.size() <= 2, "F15: vulcan voices capped at 2 (user 12-09) (%d live)" % vul3d.size())
 	_check(not vul3d.is_empty() and vul3d.all(func(p): return p.max_db <= p.volume_db + 0.001), "F15: play_3d caps the level at its authored volume (max_db = volume_db)")
 	var lim := false
 	for i in AudioServer.get_bus_effect_count(0): lim = lim or AudioServer.get_bus_effect(0, i) is AudioEffectHardLimiter
 	_check(lim, "F15: Master has a hard limiter")
 	print("ENEMY_SMOKE_RESULT ", checks, " PASS / ", failures, " FAIL")
+	get_tree().quit(0 if failures == 0 else 1)
+
+## GUS-W1: three loadouts attach correctly (shots), the both-loadout refuses the grenade until the bazooka is
+## dropped, a live 30 s fight fires and logs bazooka / grenade rounds and hits, N leaves no dropped weapon or round.
+func _gus_weapons_smoke() -> void:
+	for k in 3:
+		forced_gus_loadout = k
+		_spawn_enemies()
+		await _frames(3)
+		var g = enemy_nodes[0]
+		var rifle_vis: bool = g.find_children("tripo_part_237", "MeshInstance3D", true, false).any(func(m): return m.visible)
+		_check(g.loadout == k and g.pod_node != null and (g.bazooka_node != null) == (k != 0) and rifle_vis == (k != 1), "GUS-W1: loadout %s attaches pod%s, rifle %s" % [g.LOADOUT_NAMES[k], "" if k == 0 else " + bazooka", "shown" if rifle_vis else "hidden"])
+		g.set_physics_process(false)
+		var c: Vector3 = g.global_position
+		await _paused_side_shot("gus_w1_loadout_%s_front_after" % g.LOADOUT_NAMES[k], c, g.forward() * 1.0 + g.right() * 0.4 + Vector3.UP * 0.15, Vector3.UP, g.hull_radius() * 7.0, 40.0)
+		g.set_physics_process(true)
+	var g = enemy_nodes[0]
+	_check(not g.grenade_ready() and not g.fire_wrist_grenade(), "GUS-W1: both loadout - no wrist grenade before the bazooka is dropped")
+	for e in enemy_nodes: # bring them into range ahead of the Xi
+		e.global_position = player.global_position + player.forward() * 1800.0 + e.right() * 200.0
+		e.look_at(player.global_position, Vector3.UP)
+	var tps := Engine.physics_ticks_per_second
+	var dropped_seen := false
+	for i in int(30.0 * tps):
+		await get_tree().physics_frame
+		dropped_seen = dropped_seen or enemy_nodes.any(func(e): return is_instance_valid(e) and e.bazooka_dropped)
+	var bs := 0; var bh := 0; var gs := 0; var gh := 0; var ammo_ok := true
+	for e in enemy_nodes:
+		if not is_instance_valid(e): continue
+		bs += e.bazooka_shots; bh += e.bazooka_hits; gs += e.grenade_shots; gh += e.grenade_hits
+		ammo_ok = ammo_ok and e.bazooka_shots <= e.BAZOOKA_ROUNDS and e.grenade_shots <= e.GRENADE_ROUNDS and (e.grenade_shots == 0 or e.bazooka_dropped)
+	print("GUS_W1_COUNTS bazooka fired %d hit %d | grenade fired %d hit %d" % [bs, bh, gs, gh])
+	_check(bs > 0 and gs > 0 and dropped_seen, "GUS-W1: AI really fires the bazooka (%d) and, after dropping it, the wrist grenade (%d)" % [bs, gs])
+	_check(ammo_ok, "GUS-W1: bazooka <= 5 rounds, grenade <= %d, grenade only after the drop" % g.GRENADE_ROUNDS)
+	forced_gus_loadout = -1
+	_spawn_enemies()
+	await _frames(2)
+	var left := projectiles.get_children().filter(func(p): return p.name == "WreckFx" or (p.get("shooter") != null and not is_instance_valid(p.get("shooter"))))
+	_check(left.is_empty(), "GUS-W1: N clears dropped weapons and enemy rounds (%d left)" % left.size())
+	print("GUS_W1_RESULT ", checks, " PASS / ", failures, " FAIL")
 	get_tree().quit(0 if failures == 0 else 1)
 
 func _frames(count: int) -> void:

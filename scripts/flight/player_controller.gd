@@ -3083,6 +3083,8 @@ func fire_grenade(_target: Node3D) -> bool:
 	# ⚠️ 轮 13：挂点锚走 `global_transform *`（机体局部 → 世界）。
 	# `right()` / `forward()` 本身就是**世界空间**的单位向量，照旧直接加。
 	var origin := global_transform * rig_anchor("funnel_R") + right() * 5.0 + forward() * 4.0
+	var pod_port := find_child("pod_launch_1", true, false) as Node3D # GUS-W1: left-forearm pod when fitted
+	if pod_port != null: origin = pod_port.global_position
 	var dir := aim_dir if aim_dir.length_squared() > 0.0001 else forward()
 	Projectile.spawn(projectile_container, origin, dir, self, profile.grenade_damage,
 		Color(1.0, 0.72, 0.35), Damage.Type.VULCAN, profile.grenade_speed, 1.0, 3.2)

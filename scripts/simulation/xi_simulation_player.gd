@@ -394,7 +394,7 @@ func _release_beam() -> void:
 	if victim != null and victim != self and (not victim.has_method("is_hostile_to") or victim.is_hostile_to(self)):
 		victim.take_damage(SIM_RIFLE_DAMAGE*damage_mult*(1.0 + CHARGE_DAMAGE_GAIN*charged), self, Damage.Type.BEAM)
 		if kill and victim.alive and not victim.invincible: victim.destroy(self, "fire-control kill") # a raised shield blocks beams
-		if kill: FX.missile_explosion(projectile_container, result["point"], KILL_FX_KIND)
+		if kill: FX.hit_burst(projectile_container, result["point"], 1.0) # the wreck show (destroy) does the big one
 		last_hit_msec = Time.get_ticks_msec()
 		last_hit_tick = command.tick_id
 	else: victim = null
@@ -526,6 +526,7 @@ const LAUNCHER_DIR := {"knee": [0.98, -0.17, 0.0], "arm": [0.95, -0.29, 0.10]}
 const LAUNCHER_ROUNDS := 21 # 3 tubes x 7 loads
 const SALVO_ORDER := ["msl_knee_L", "msl_knee_R", "msl_arm_L", "msl_arm_R"]
 const SALVO_TUBES_PER_LAUNCHER := 1 # 4 launchers x 1 = 4 rounds per F salvo
+const SALVO_MAX_CHARGES := 2 # allow 2 consecutive full salvos before cooldown
 const SALVO_RIPPLE_S := 0.05
 const SALVO_COOLDOWN_S := 1.2
 const SINGLE_INTERVAL_S := 0.2
@@ -541,6 +542,7 @@ var skirt_funnels_left := FUNNEL_ROUNDS
 var infinite_ammo := false
 var missiles_left := LAUNCHER_ROUNDS * 4 # sum of missile_ammo (HUD F row)
 var salvo_cooldown_left := 0.0
+var salvo_charges := SALVO_MAX_CHARGES
 var salvo_queue: Array = [] # pending [launcher, tube]
 var last_launch_slot := "" # e.g. "msl_knee_L#1" / "funnel_R", for tests/demo
 signal missile_refused(cooldown_left: float) # F during a salvo or its cooldown
@@ -562,7 +564,12 @@ func salvoing() -> bool:
 
 func _tick_missiles(delta: float, target: Node3D) -> void:
 	if salvo_pose != null: salvo_pose.advance(delta)
-	salvo_cooldown_left = maxf(salvo_cooldown_left - delta, 0.0)
+	if salvo_charges < SALVO_MAX_CHARGES and salvo_queue.is_empty():
+		salvo_cooldown_left = maxf(salvo_cooldown_left - delta, 0.0)
+		if salvo_cooldown_left <= 0.0:
+			salvo_charges += 1
+			if salvo_charges < SALVO_MAX_CHARGES:
+				salvo_cooldown_left = SALVO_COOLDOWN_S
 	_single_timer = maxf(_single_timer - delta, 0.0)
 	_funnel_timer = maxf(_funnel_timer - delta, 0.0)
 	var ready_ := alive and not weapons_locked() and not is_staggered() and projectile_container != null and not in_transform()
@@ -570,14 +577,15 @@ func _tick_missiles(delta: float, target: Node3D) -> void:
 	if command.missile_salvo:
 		if target == null:
 			missile_no_target.emit()
-		elif not salvo_queue.is_empty() or salvo_cooldown_left > 0.0:
-			missile_refused.emit(salvo_cooldown_left if salvo_queue.is_empty() else SALVO_COOLDOWN_S)
+		elif salvo_charges <= 0:
+			missile_refused.emit(salvo_cooldown_left if salvo_cooldown_left > 0.0 else SALVO_COOLDOWN_S)
 		elif ready_ and not busy:
 			_start_salvo()
 	if not salvo_queue.is_empty():
 		if not ready_ or busy:
 			salvo_queue.clear()
-			salvo_cooldown_left = SALVO_COOLDOWN_S
+			if salvo_charges < SALVO_MAX_CHARGES and salvo_cooldown_left <= 0.0:
+				salvo_cooldown_left = SALVO_COOLDOWN_S
 			if salvo_pose != null: salvo_pose.interrupt()
 		else:
 			_salvo_clock += delta
@@ -585,7 +593,8 @@ func _tick_missiles(delta: float, target: Node3D) -> void:
 				var shot: Array = salvo_queue.pop_front()
 				_launch_one(shot[0], shot[1], target)
 				_salvo_clock -= SALVO_RIPPLE_S
-			if salvo_queue.is_empty(): salvo_cooldown_left = SALVO_COOLDOWN_S
+			if salvo_queue.is_empty() and salvo_charges < SALVO_MAX_CHARGES and salvo_cooldown_left <= 0.0:
+				salvo_cooldown_left = SALVO_COOLDOWN_S
 	elif not ready_ or busy:
 		_single_pending = ""
 	else:
@@ -611,12 +620,18 @@ func _tick_missiles(delta: float, target: Node3D) -> void:
 	funnel_count = missiles_left
 
 func _start_salvo() -> void:
+	var was_empty := salvo_queue.is_empty()
+	var added := 0
 	for t in SALVO_TUBES_PER_LAUNCHER:
 		for l in SALVO_ORDER:
-			if t < missile_ammo[l]: salvo_queue.append([l, t])
-	if salvo_queue.is_empty(): return
-	_salvo_clock = -salvo_first_shot_s
-	if salvo_pose != null: salvo_pose.play()
+			if t < missile_ammo[l]:
+				salvo_queue.append([l, t])
+				added += 1
+	if added == 0: return
+	salvo_charges = maxi(salvo_charges - 1, 0)
+	if was_empty:
+		_salvo_clock = -salvo_first_shot_s
+		if salvo_pose != null: salvo_pose.play()
 	Game.funnels_fired += 1
 
 ## Next single-shot launcher: knees alternate L/R, an empty knee falls back to its forearm; "" = all empty.
@@ -639,8 +654,14 @@ func _launch_single(l: String, target: Node3D) -> void:
 func _launch_one(slot: String, tube: int, target: Node3D, body_kind := "micro") -> void:
 	var local := launcher_anchor(slot, tube) if body_kind == "micro" else skirt_anchor(slot)
 	var side := signf(local.x) if local.x != 0.0 else 1.0
-	# Rear skirt: out backward-down, then the 0.08 s deploy ends and guidance turns it onto the target.
-	var dir := (-forward() * 0.6 - up() * 0.5 + right() * side * 0.3).normalized() if body_kind == "funnel" else (launcher_dir(slot) + up() * (tube - 1) * 0.03).normalized()
+	var lr := -1.0 if slot.ends_with("_L") else 1.0
+	var ud := 1.0 if slot.begins_with("msl_arm_") else (-0.85 if slot.begins_with("msl_knee_") else (0.7 if (missiles_launched % 2 == 0) else -0.7))
+	# Outward fan eject: knee L/R fan down-out, arm L/R fan up-out, rear skirt fans back-down-out.
+	var dir: Vector3
+	if body_kind == "funnel":
+		dir = (-forward() * 0.55 + up() * (ud * 0.45) + right() * (lr * 0.75)).normalized()
+	else:
+		dir = (launcher_dir(slot) + right() * (lr * randf_range(0.55, 0.85)) + up() * (ud * randf_range(0.35, 0.65))).normalized()
 	var origin := global_transform * local
 	var aim_node := target
 	if aim_node == null:
@@ -649,16 +670,19 @@ func _launch_one(slot: String, tube: int, target: Node3D, body_kind := "micro") 
 		aim_node.global_position = global_position - global_basis.z * 3000.0
 		get_tree().create_timer(12.0, false).timeout.connect(aim_node.queue_free)
 	var base_dmg := SIM_FUNNEL_MISSILE_DAMAGE if body_kind == "funnel" else SIM_MICRO_MISSILE_DAMAGE
+	var deploy_s := randf_range(0.20, 0.36)
+	var eject_spd := randf_range(125.0, 165.0)
 	var m := Missile.funnel(projectile_container, origin, dir, aim_node, self, base_dmg * damage_mult,
-		Missile.Trail.HIGH, FUNNEL_DEPLOY_S, MICRO_EJECT_SPEED, body_kind)
+		Missile.Trail.HIGH, deploy_s, eject_spd, body_kind)
 	m.precise_guidance = true
-	m.max_speed = 950.0
-	m.turn_rate = 8.5
+	m.max_speed = 700.0 * randf_range(0.93, 1.07)
+	m.turn_rate = 8.5 * randf_range(0.92, 1.08)
 	m.turn_decay = 0.005
 	m.fuse_radius = 32.0
-	m.lifetime = 18.0
+	m.lifetime = 22.0
 	m.accel_time = 0.8
 	m.accel = maxf(m.max_speed - m.speed, 1.0) / m.accel_time
+	m.arc_offset = right() * (lr * randf_range(190.0, 320.0)) + up() * (ud * randf_range(110.0, 220.0))
 	if infinite_ammo: pass
 	elif body_kind == "funnel": skirt_funnels_left -= 1
 	else: missile_ammo[slot] -= 1

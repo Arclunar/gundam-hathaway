@@ -19,6 +19,7 @@ var vulcan_hit_radius := 0.0
 # Use its supremum, never a single randomized sample, for the safety envelope.
 const UpgradeFX := preload("res://scripts/ai/gustav_upgrade_fx.gd")
 const VULCAN_LIFETIME_JITTER_MAX := 0.2
+const NuSpecW1 := preload("res://scripts/data/nu_spec.gd")
 
 func _aim_pos() -> Vector3:
 	# World origin is a valid observed position, not an uninitialized sentinel.
@@ -36,6 +37,7 @@ func _ready() -> void:
 	super._ready()
 	beam_fired.connect(func(): rifle_shots += 1)
 	gun_fired.connect(func(): gun_shots += 1)
+	preload("res://scripts/ai/gustav_motion_layer.gd").attach(self) # GUS-M1 视觉动作层（美术师）：移动扰动 / 看目标 / 受击 / 惯性 / 后坐
 
 func _tick_aim_error(delta: float) -> void:
 	lock_evade_cooldown = maxf(0.0, lock_evade_cooldown - delta)
@@ -173,7 +175,7 @@ func fire_gun(trigger: bool, target: Node3D = null) -> bool:
 				UpgradeFX.attach_vulcan_tracer(proj, -proj.global_basis.z)
 	return fired
 
-func fire_beam(trigger: bool, target: Node3D = null, lead := false) -> bool:
+func _fire_beam_upgraded(trigger: bool, target: Node3D = null, lead := false) -> bool:
 	var before_count := projectile_container.get_child_count() if projectile_container != null else 0
 	var fired := super.fire_beam(trigger, target, lead)
 	if fired and projectile_container != null:
@@ -195,11 +197,100 @@ func deploy_flares() -> bool:
 				UpgradeFX.attach_flare_fx(fl)
 	return deployed
 
+const MISSILE_SHIELD_RANGE := 1500.0
+const VULCAN_INTERCEPT_RANGE := 1200.0
+const VULCAN_INTERCEPT_CONE_DEG := 35.0
+const SUPPRESS_PATH_LOOKAHEAD_S := 1.4
+const SUPPRESS_BEAM_RADIUS := 150.0
+const SUPPRESS_PROJ_RADIUS := 120.0
+const SUPPRESS_BRAKE_DURATION := 1.2
+var suppress_brake_left := 0.0
+var _last_seen_beam_tick := -1
+
+func _tick_suppression_reaction(delta: float) -> void:
+	suppress_brake_left = maxf(suppress_brake_left - delta, 0.0)
+	var vel := fm.velocity
+	if vel.length_squared() < 25.0: return
+	var path_start := global_position + vel.normalized() * 35.0
+	var path_end := global_position + vel * SUPPRESS_PATH_LOOKAHEAD_S
+	var player := Game.live_player()
+	if is_instance_valid(player):
+		var lb = player.get("last_beam")
+		if lb is Dictionary and not lb.is_empty():
+			var tick := int(lb.get("tick", -1))
+			if tick != _last_seen_beam_tick and tick >= 0:
+				_last_seen_beam_tick = tick
+				var b_from: Vector3 = lb.get("origin", Vector3.ZERO)
+				var b_to: Vector3 = lb.get("point", Vector3.ZERO)
+				if b_from != b_to and Ballistics.segment_distance(b_from, b_to, path_start, path_end) <= SUPPRESS_BEAM_RADIUS:
+					suppress_brake_left = SUPPRESS_BRAKE_DURATION
+		if projectile_container != null:
+			for child in projectile_container.get_children():
+				if child is Projectile and child.shooter == player:
+					var p_pos: Vector3 = child.global_position
+					var p_vel: Vector3 = (-child.global_basis.z) * child.speed
+					if Ballistics.segment_distance(p_pos, p_pos + p_vel * 0.6, path_start, path_end) <= SUPPRESS_PROJ_RADIUS:
+						suppress_brake_left = maxf(suppress_brake_left, 0.9)
+						break
+	if suppress_brake_left > 0.0:
+		fm.speed = move_toward(fm.speed, fm.min_speed * 0.35, fm.brake * 2.2 * delta)
+
+func _pick_intercept_missile() -> Node3D:
+	var best: Node3D = null
+	var best_d := VULCAN_INTERCEPT_RANGE
+	var fwd := forward()
+	for m in incoming_missiles():
+		if not is_instance_valid(m) or m.is_queued_for_deletion(): continue
+		var offset: Vector3 = m.global_position - global_position
+		var d := offset.length()
+		if d > best_d or d < 15.0: continue
+		if Ballistics.angle_off_boresight(fwd, offset) > VULCAN_INTERCEPT_CONE_DEG: continue
+		best_d = d
+		best = m
+	return best
+
+func _try_vulcan_intercept() -> bool:
+	if weapons_locked() or in_transform() or is_staggered() or saber_active(): return false
+	if gun_cooldown > 0.0 or vulcan_overheated or projectile_container == null or profile == null or not profile.has_vulcan(): return false
+	var threat := _pick_intercept_missile()
+	if threat == null: return false
+	var next_idx := (_gun_cycle + 1) % 2
+	var origin := global_transform * _vulcan_muzzle_local(next_idx)
+	var m_speed := float(threat.get("speed")) if threat.get("speed") != null else 0.0
+	var m_vel := (-threat.global_basis.z) * m_speed
+	var lead := Ballistics.intercept_point(origin, threat.global_position, m_vel, SuitProfile.vulcan_speed())
+	if not shot_clear(origin, lead): return false
+	_gun_cycle += 1
+	gun_cooldown = profile.vulcan_interval
+	var dir := (lead - origin).normalized()
+	dir = (dir + _spread(0.004, dir)).normalized()
+	var proj := Projectile.vulcan(projectile_container, origin, dir, self,
+		profile.vulcan_damage * damage_mult, Color(1.0, 0.62, 0.62, 0.95))
+	UpgradeFX.vulcan_flash(projectile_container, origin)
+	if proj != null:
+		UpgradeFX.attach_vulcan_tracer(proj, dir)
+	Audio.play_3d("vulcan", origin, -12.0, randf_range(0.94, 1.08), 6000.0)
+	vulcan_heat = minf(vulcan_heat + VULCAN_HEAT_PER_SHOT, 1.0)
+	if vulcan_heat >= 1.0 and not vulcan_overheated:
+		vulcan_overheated = true
+		vulcan_jam_left = VULCAN_JAM_MIN
+	gun_fired.emit()
+	return true
+
 func _drive_weapons(delta: float) -> void:
+	_tick_suppression_reaction(delta)
 	var dist := global_position.distance_to(_aim_pos())
 	_drive_throttle(dist)
 	_drive_shield(dist)
-	# Testing: flares disabled for GustavTestAI so missile blasts can be verified cleanly.
+	for m in incoming_missiles():
+		if is_instance_valid(m) and global_position.distance_to(m.global_position) < MISSILE_SHIELD_RANGE:
+			raise_shield()
+			break
+	_drive_flares(delta)
+	# Prioritize head vulcan point-defense against incoming missiles inside the frontal cone.
+	if _try_vulcan_intercept():
+		return
+	_drive_heavy(delta) # GUS-W1
 	# Legacy try_saber immediately takes over velocity and ignores avoidance.
 	# Do not start that dash in this policy; safe melee integration is GUS-003.
 	if rifle_mag <= 0 and not rifle_reloading and rifle_count > 0: reload_rifle()
@@ -240,6 +331,157 @@ func _blend_safety(desired: Vector3) -> Vector3:
 
 func _drive_throttle(dist: float) -> void:
 	super._drive_throttle(dist)
-	if avoidance_active:
+	if suppress_brake_left > 0.0:
+		fm.boosting = false
+		fm.throttle = 0.0
+	elif avoidance_active:
 		fm.boosting = false
 		fm.throttle = 0.15
+
+## GUS-W1 (user 12-09, Simulation testbed only): random loadout - rifle only / bazooka only / both.
+## Bazooka: 5 straight unguided rounds. Wrist grenade pod (left forearm): GRENADE_ROUNDS straight rounds;
+## with both weapons the left-hand bazooka must be dropped first. Placeholder motion: weapon recoil only
+## (占位; shouldering / dual wield / throw-away / arm raise = GUS-W2 motion).
+enum Loadout { NONE = -1, RIFLE, BAZOOKA, BOTH }
+const LOADOUT_NAMES := ["rifle", "bazooka", "both"]
+const BAZOOKA_GLB := "res://assets/models/gustav_weapons/gustav_bazooka.glb"
+const POD_GLB := "res://assets/models/gustav_weapons/gustav_grenade_pod.glb"
+const BAZOOKA_REST_R := Vector3(0.269, 0.02, -0.025)
+const BAZOOKA_REST_L := Vector3(-0.230, 0.035, 0.045)
+const POD_REST := Vector3(-0.222, 0.142, -0.009)
+const BAZOOKA_REAR_LOCAL := Vector3(0, 0.045, 0.425)
+const BAZOOKA_ROUNDS := 5
+const GRENADE_ROUNDS := 2 # user 12-09: 2 per Gustav
+const BAZOOKA_INTERVAL := 1.2
+const GRENADE_INTERVAL := 0.6
+const BAZOOKA_RANGE := Vector2(600.0, 4200.0)
+const BAZOOKA_CONE_DEG := 6.0
+const GRENADE_RANGE := 1500.0
+const GRENADE_CONE_DEG := 12.0
+const HATCH_OPEN_S := 0.15
+var loadout: int = Loadout.NONE
+var bazooka_ammo := 0
+var grenade_ammo := 0
+var bazooka_dropped := false
+var bazooka_shots := 0
+var bazooka_hits := 0
+var grenade_shots := 0
+var grenade_hits := 0
+var bazooka_node: Node3D
+var pod_node: Node3D
+var _heavy_cd := 0.0
+var _hatch_open_left := -1.0
+## GUS-M1 contract: true while a weapon pose owns the arm bones (motion layer fades out). W1 writes no arm bones, so it stays false until GUS-W2.
+var gus_arm_pose_busy := false
+
+func setup_loadout(kind: int) -> void:
+	loadout = kind
+	var skels := find_children("*", "Skeleton3D", true, false)
+	if skels.is_empty(): return
+	var skel: Skeleton3D = skels[0]
+	bazooka_ammo = BAZOOKA_ROUNDS if kind != Loadout.RIFLE else 0
+	grenade_ammo = GRENADE_ROUNDS
+	pod_node = _attach_weapon(skel, "LowerArm.L", POD_GLB, POD_REST)
+	if kind == Loadout.BAZOOKA:
+		bazooka_node = _attach_weapon(skel, "hand_R", BAZOOKA_GLB, BAZOOKA_REST_R)
+		for m in find_children("tripo_part_237", "MeshInstance3D", true, false): m.visible = false
+	elif kind == Loadout.BOTH:
+		bazooka_node = _attach_weapon(skel, "hand_L", BAZOOKA_GLB, BAZOOKA_REST_L)
+
+func _attach_weapon(skel: Skeleton3D, bone: String, path: String, rest: Vector3) -> Node3D:
+	var idx := skel.find_bone(bone)
+	if idx < 0 or not ResourceLoader.exists(path): return null
+	var ba := BoneAttachment3D.new()
+	ba.bone_name = bone
+	skel.add_child(ba)
+	var w: Node3D = load(path).instantiate()
+	ba.add_child(w)
+	w.transform = skel.get_bone_global_rest(idx).affine_inverse() * Transform3D(Basis(), rest)
+	return w
+
+func has_rifle() -> bool:
+	return loadout != Loadout.BAZOOKA
+
+func grenade_ready() -> bool:
+	return pod_node != null and grenade_ammo > 0 and (loadout != Loadout.BOTH or bazooka_dropped)
+
+func fire_beam(trigger: bool, target: Node3D = null, lead := false) -> bool:
+	if trigger and not has_rifle(): return false
+	return _fire_beam_upgraded(trigger, target, lead)
+
+func drop_bazooka() -> bool:
+	if loadout != Loadout.BOTH or bazooka_dropped or not is_instance_valid(bazooka_node): return false
+	bazooka_dropped = true
+	FX.dropped_weapon(_wreck_fx_parent(), bazooka_node, fm.velocity - right() * 8.0 + Vector3.UP * 3.0)
+	bazooka_node = null
+	return true
+
+## Straight unguided round (Missile body, target null) from `origin` toward the observed lead point.
+func _straight_round(origin: Vector3, speed: float, damage: float) -> Missile:
+	var aim := Ballistics.intercept_point(origin, _aim_pos(), observed_velocity, speed)
+	var r := Missile._configure(origin, origin.direction_to(aim), null, self, damage)
+	r.trail_level = Missile.Trail.HIGH
+	r.speed = speed
+	r.max_speed = speed
+	r.launch_vel = Vector3.ZERO
+	Missile._attach(projectile_container, r, origin)
+	return r
+
+func gus_fire_bazooka() -> bool:
+	if bazooka_ammo <= 0 or not is_instance_valid(bazooka_node) or _heavy_cd > 0.0 or projectile_container == null: return false
+	var muzzle_n := bazooka_node.find_child("muzzle", true, false) as Node3D
+	var muzzle: Vector3 = muzzle_n.global_position if muzzle_n != null else bazooka_node.global_position
+	var r := _straight_round(muzzle, NuSpecW1.BAZOOKA_SPEED, NuSpecW1.BAZOOKA_DAMAGE)
+	r.detonated.connect(func(v): if v is FlightBody: bazooka_hits += 1)
+	FX.bazooka_fire(projectile_container, muzzle, bazooka_node.global_transform * BAZOOKA_REAR_LOCAL, -r.global_basis.z, hull_radius() * 0.6)
+	_recoil(bazooka_node)
+	bazooka_ammo -= 1
+	bazooka_shots += 1
+	_heavy_cd = BAZOOKA_INTERVAL
+	return true
+
+func fire_wrist_grenade() -> bool:
+	if not grenade_ready() or _heavy_cd > 0.0 or projectile_container == null: return false
+	var hatch := pod_node.find_child("pod_hatch_pivot", true, false) as Node3D
+	if _hatch_open_left < 0.0: # open first, fire once open
+		_hatch_open_left = HATCH_OPEN_S
+		if hatch != null: hatch.create_tween().tween_property(hatch, "rotation:x", deg_to_rad(-90.0), HATCH_OPEN_S)
+		return false
+	if _hatch_open_left > 0.0: return false
+	var n := GRENADE_ROUNDS - grenade_ammo + 1
+	var port := pod_node.find_child("pod_launch_%d" % n, true, false) as Node3D
+	var origin: Vector3 = port.global_position if port != null else pod_node.global_position
+	var r := _straight_round(origin, profile.grenade_speed, profile.grenade_damage)
+	r.detonated.connect(func(v): if v is FlightBody: grenade_hits += 1)
+	FX.launch_flash(projectile_container, origin, 0.6)
+	var wh := pod_node.find_child("pod_warhead_%d" % n, true, false) as Node3D
+	if wh != null: wh.visible = false
+	grenade_ammo -= 1
+	grenade_shots += 1
+	_heavy_cd = GRENADE_INTERVAL
+	return true
+
+## 占位 recoil: weapon kicks back along its bore and returns (real motion = GUS-W2).
+func _recoil(w: Node3D) -> void:
+	var p := w.position
+	var t := w.create_tween()
+	t.tween_property(w, "position", p + w.basis.z.normalized() * 0.03, 0.05)
+	t.tween_property(w, "position", p, 0.25)
+
+func _in_window(dist_max: float, cone: float, dist_min := 0.0) -> bool:
+	if not is_instance_valid(observed_target) or not observed_target.alive: return false
+	if weapons_locked() or in_transform() or is_staggered() or saber_active(): return false
+	var off := _aim_pos() - global_position
+	return off.length() >= dist_min and off.length() <= dist_max and Ballistics.angle_off_boresight(forward(), off) < cone
+
+func _drive_heavy(delta: float) -> void:
+	_heavy_cd = maxf(_heavy_cd - delta, 0.0)
+	if _hatch_open_left > 0.0: _hatch_open_left = maxf(_hatch_open_left - delta, 0.0)
+	if loadout == Loadout.NONE: return
+	var close := _in_window(GRENADE_RANGE, GRENADE_CONE_DEG)
+	if loadout == Loadout.BOTH and not bazooka_dropped and (bazooka_ammo <= 0 or close): drop_bazooka()
+	if close and grenade_ready():
+		fire_wrist_grenade()
+	elif bazooka_ammo > 0 and _in_window(BAZOOKA_RANGE.y, BAZOOKA_CONE_DEG, BAZOOKA_RANGE.x):
+		var origin: Vector3 = bazooka_node.global_position if is_instance_valid(bazooka_node) else global_position
+		if shot_clear(origin, _aim_pos()): gus_fire_bazooka()
