@@ -86,6 +86,7 @@ func draw(canvas: CanvasItem, size: Vector2) -> void:
 	# A per-frame SystemFont rendered as solid blocks in game; reuse the HUD's working font.
 	var title_font: Font = canvas.get("_font") if canvas.get("_font") != null else ThemeDB.fallback_font
 	var body_font := title_font
+	var texts := [] # PERF 12-10：卡片文字攒到所有卡片底图画完再画（卡片上下排列互不重叠），少切字形纹理
 	for c in cards:
 		var slide := 0.0
 		var alpha := 1.0
@@ -119,11 +120,12 @@ func draw(canvas: CanvasItem, size: Vector2) -> void:
 				for i in 3: canvas.draw_polyline(PackedVector2Array([icon + Vector2(-r, -r + i * r * 0.7), icon + Vector2(0, -r * 0.4 + i * r * 0.7), icon + Vector2(r, -r + i * r * 0.7)]), Color(bar, alpha), 2.0, true)
 			_: canvas.draw_rect(Rect2(icon - Vector2(r, r) * 0.7, Vector2(r, r) * 1.4), Color(bar, alpha), false, 2.0)
 		var tx := x + 118.0 / 2160.0 * s
-		canvas.draw_string(title_font, Vector2(tx, y + 56.0 / 2160.0 * s), c.title, HORIZONTAL_ALIGNMENT_LEFT, w - 150.0 / 2160.0 * s, int(34.0 / 2160.0 * s), Color("#E6E8F0", alpha))
+		texts.append([title_font, Vector2(tx, y + 56.0 / 2160.0 * s), c.title, int(34.0 / 2160.0 * s), Color("#E6E8F0", alpha)])
 		var detail: String = c.detail if c.detail != "" else ("剩余 %.1f s" % c.remaining if c.duration > 0.0 else "")
-		if detail != "": canvas.draw_string(body_font, Vector2(tx, y + 96.0 / 2160.0 * s), detail, HORIZONTAL_ALIGNMENT_LEFT, w - 150.0 / 2160.0 * s, int(24.0 / 2160.0 * s), Color(PAN_INK, 0.75 * alpha))
+		if detail != "": texts.append([body_font, Vector2(tx, y + 96.0 / 2160.0 * s), detail, int(24.0 / 2160.0 * s), Color(PAN_INK, 0.75 * alpha)])
 		if c.duration > 0.0:
 			var ly := y + 114.0 / 2160.0 * s
 			var x1 := x + w - 30.0 / 2160.0 * s
 			canvas.draw_line(Vector2(tx, ly), Vector2(x1, ly), Color(PAN_INK, 0.18 * alpha), 1.0)
 			canvas.draw_line(Vector2(tx, ly), Vector2(tx + (x1 - tx) * clampf(c.remaining / c.duration, 0.0, 1.0), ly), Color(bar, alpha), 2.0)
+	for t in texts: canvas.draw_string(t[0], t[1], t[2], HORIZONTAL_ALIGNMENT_LEFT, w - 150.0 / 2160.0 * s, t[3], t[4])

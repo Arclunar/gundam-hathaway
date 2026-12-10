@@ -47,16 +47,18 @@ func _error_vector(from: Basis, to: Basis) -> Vector3:
 	return axis.normalized() * angle if axis.length_squared() > 0.0000000001 else Vector3.ZERO
 
 func _integrate(command, dt: float) -> void:
-	var target_rate: Vector3 = command.rotation.limit_length(1.0) * config.max_angular_rate
+	var max_rate: float = config.max_angular_rate * command.turn_scale
+	var ang_acc: float = config.angular_acceleration * command.turn_scale # reach the higher rate as quickly
+	var target_rate: Vector3 = command.rotation.limit_length(1.0) * max_rate
 	if command.rotation.length_squared() > 0.0000001:
 		target_attitude = attitude # explicit rate input owns the body; mouse goal restarts from here
 	else:
 		var error := _error_vector(attitude, target_attitude)
 		var distance := error.length()
 		if distance > 0.0001:
-			var rate := minf(minf(distance * config.attitude_gain, sqrt(1.6 * config.angular_acceleration * distance)), config.max_angular_rate)
+			var rate := minf(minf(distance * config.attitude_gain, sqrt(1.6 * ang_acc * distance)), max_rate)
 			target_rate = error / distance * rate
-	var angular_accel: Vector3 = ((target_rate - angular_velocity) * config.angular_damping).limit_length(config.angular_acceleration)
+	var angular_accel: Vector3 = ((target_rate - angular_velocity) * config.angular_damping).limit_length(ang_acc)
 	var midpoint_rate := angular_velocity + angular_accel * (dt * 0.5)
 	angular_velocity += angular_accel * dt
 	var angle := midpoint_rate.length() * dt
@@ -82,16 +84,17 @@ func _integrate(command, dt: float) -> void:
 	# D6: Q/E along the thrust frame's up axis); one shared budget; drag slows the body when nothing is pressed.
 	var local := Vector3(command.translation.x, clampf(command.vertical, -1.0, 1.0), command.translation.z)
 	var has_thrust: bool = local.length_squared() > 0.0001 and not bool(command.brake)
-	var eff_drag: float = (config.linear_drag / maxf(command.speed_scale, 0.01)) * (1.0 if has_thrust else config.coast_drag_scale)
+	# accel_scale: thrust and drag scale together under thrust -> twice the acceleration, same terminal speed.
+	var eff_drag: float = (config.linear_drag / maxf(command.speed_scale, 0.01)) * (command.accel_scale if has_thrust else config.coast_drag_scale)
 	var push: Vector3 = cruise_heading * local
-	var wanted: Vector3 = push.limit_length(1.0) * (config.thrust_acceleration * boost)
+	var wanted: Vector3 = push.limit_length(1.0) * (config.thrust_acceleration * boost * command.accel_scale)
 	if command.brake and linear_velocity.length_squared() > 0.0001:
 		# Brake replaces thrust inside the same budget/jerk path; bounded so it never reverses.
 		# Drag already decelerates; brake only adds what keeps the total inside the brake budget.
 		var drag_now: float = linear_velocity.length() * eff_drag
 		var brake: float = maxf(maxf(config.thrust_acceleration * boost, config.brake_acceleration) - drag_now, 0.0)
 		wanted = -linear_velocity.normalized() * minf(brake, linear_velocity.length() / 0.25) # fades over the last 0.25 s
-	thrust_acceleration = thrust_acceleration.move_toward(wanted, config.jerk * dt)
+	thrust_acceleration = thrust_acceleration.move_toward(wanted, config.jerk * command.accel_scale * dt)
 	acceleration_world = thrust_acceleration
 	acceleration_world -= linear_velocity * eff_drag
 	position += linear_velocity * dt + acceleration_world * (0.5 * dt * dt)

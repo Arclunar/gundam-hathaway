@@ -964,6 +964,8 @@ var _font: Font
 var _notices: Array = []
 ## V2-09: top-right slide-in cards (Simulation Xi); legacy centre notices stay for Classic.
 var notify = preload("res://scripts/ui/notify_stack.gd").new()
+## PERF 12-10：性能分拆用开关（perf_probe.gd 写入），键在就跳过那一块。默认空 = 无影响。
+var perf_off := {}
 var _guard_result_seen := ""
 var _time := 0.0
 var _flash := 0.0
@@ -1331,6 +1333,9 @@ func _draw_third_person() -> void:
 
 
 func _draw() -> void:
+	if perf_off.has("hud_draw"): return
+	_tq_depth = 0 # 上一帧若中途报错没走到 _text_batch_end，这里兜底，不让文字一直攒着不画
+	_tq.clear()
 	# Settlement owns the entire screen; no cockpit, combat HUD or trim on top.
 	if Game.phase in [Game.Phase.WIN,Game.Phase.LOSE]:
 		_draw_phase_overlay()
@@ -1339,7 +1344,7 @@ func _draw() -> void:
 		return
 	preload("res://scripts/ui/psycho_combat_overlay.gd").draw(self)
 	_draw_alarm_muted_tag()
-	if _sim_player(): notify.draw(self, size)
+	if _sim_player() and not perf_off.has("notify"): notify.draw(self, size)
 	if uses_third_person_hud():
 		_draw_third_person()
 		return
@@ -1404,6 +1409,7 @@ func _draw() -> void:
 	if player != null and is_instance_valid(player):
 		# 座舱仪表台（轮 21）：**最先画** —— 它是"座舱外壳"，
 		# 后面每一块 HUD（雷达 / 机体名 / 目标框 / 告警）都该压在它上面。
+		_text_batch_begin() # PERF 12-10：座舱读数块的文字攒到告警之前一次画（同字号同描边连续画，少切纹理）
 		_draw_cockpit_dash()
 		_draw_reticle()
 		# 第十五轮：威胁层（飞弹框 / TTI / 当前选中 / 自动拦截状态）从 `_draw_aim_cursor()`
@@ -1453,6 +1459,7 @@ func _draw() -> void:
 		if Game.tutorial_mode:
 			_draw_tutorial_block(corner_y)
 		_draw_contact_list()
+		_text_batch_end()
 		_draw_warnings()
 	_draw_notices()
 	# 轮 E：电台 / 字幕 / 对白 / 播报。
@@ -1569,7 +1576,7 @@ func _build_magnifier() -> void:
 func _tick_magnifier(delta: float = 1.0 / 60.0) -> void:
 	if _mag_vp == null:
 		return
-	if not magnifier_active():
+	if not magnifier_active() or perf_off.has("magnifier"):
 		_mag_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
 		_mag_frame = 0
 		_mag_elapsed = 0.0
@@ -2205,6 +2212,7 @@ func _draw_flight_path_marker() -> void:
 
 func _draw_target() -> void:
 	if _sim_player():  # V2-12: Simulation markers / lock frame + incoming missiles (xi_aim_markers.gd)
+		if perf_off.has("aim_markers"): return
 		preload("res://scripts/ui/xi_aim_markers.gd").targets(self)
 		preload("res://scripts/ui/xi_aim_markers.gd").incoming(self)
 		return
@@ -2707,6 +2715,7 @@ func _draw_beacon_arrow(at: Vector3, col: Color, label: String) -> void:
 	_text_center(c - tip_dir * 26.0, label, 12, col)
 
 func _draw_radar() -> void:
+	if perf_off.has("radar"): return
 	if _messer_cockpit(): return
 	if is_instance_valid(_cockpit_3d) and _cockpit_3d.visible:
 		return
@@ -6865,8 +6874,28 @@ const OUTLINE := Color(0.0, 0.05, 0.02, 0.85)
 ## ⚠️ 为什么"字重"落在了描边宽度上：工程只带一份默认字体（`ThemeDB.fallback_font`），
 ## 没有 bold 变体，也不允许往工程里塞字体文件 —— 这条规矩和"地形天空 HUD 全程序化"
 ## 是同一条。所以"强调"只能靠描边加粗表达：2 是正文、3 是强调，视觉上正好差一档。
+## PERF 12-10（第二轮）：文字批量。描边字形和填充字形在不同的字形纹理上，逐串"描边→填充"交替画，
+## 每串都要切两次纹理（= 两次绘制调用）。批量期间 `_text` / `_text_center` 只记下来，结束时按字号分组，
+## 先画全部描边、再画全部填充。只改同一批文字之间的先后（它们互不重叠），不改字体、字号、颜色、位置；
+## 文字整体仍压在本块线条之上（本来就是最后画在线条上面）。
+var _tq: Array = []
+var _tq_depth := 0
+func _text_batch_begin() -> void:
+	_tq_depth += 1
+
+func _text_batch_end() -> void:
+	_tq_depth = maxi(_tq_depth - 1, 0)
+	if _tq_depth > 0 or _tq.is_empty(): return
+	_tq.sort_custom(func(a, b): return a[2] < b[2] or (a[2] == b[2] and a[4] < b[4]))
+	for q in _tq: draw_string_outline(_font, q[0], q[1], HORIZONTAL_ALIGNMENT_LEFT, -1, q[2], q[4], OUTLINE)
+	for q in _tq: draw_string(_font, q[0], q[1], HORIZONTAL_ALIGNMENT_LEFT, -1, q[2], q[3])
+	_tq.clear()
+
 func _text(pos: Vector2, s: String, fs: int, col: Color, weight := -1) -> void:
 	_magnifier_text_rect(pos, s, fs)
+	if _tq_depth > 0:
+		_tq.append([pos, s, fs, col, UILayout.outline_for(weight)])
+		return
 	draw_string_outline(_font, pos, s, HORIZONTAL_ALIGNMENT_LEFT, -1, fs,
 		UILayout.outline_for(weight), OUTLINE)
 	draw_string(_font, pos, s, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
@@ -6892,6 +6921,9 @@ func _text_center(pos: Vector2, s: String, fs: int, col: Color, weight := -1) ->
 	var w := _font.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 	var at := pos - Vector2(w * 0.5, 0)
 	_magnifier_text_rect(at, s, fs)
+	if _tq_depth > 0:
+		_tq.append([at, s, fs, col, UILayout.outline_for(weight)])
+		return
 	draw_string_outline(_font, at, s, HORIZONTAL_ALIGNMENT_LEFT, -1, fs,
 		UILayout.outline_for(weight), OUTLINE)
 	draw_string(_font, at, s, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)

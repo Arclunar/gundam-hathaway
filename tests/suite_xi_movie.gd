@@ -22,7 +22,7 @@ static func run(t: T,host: Node) -> void:
 	var meshes: Dictionary = {}
 	for mesh: MeshInstance3D in body.model_root.find_children("*","MeshInstance3D",true,false):
 		if mesh.skin != null: meshes[str(mesh.name)] = mesh
-	t.eq(meshes.size(),113,"only the new geometry is rendered")
+	t.eq(meshes.size(),106,"only the new geometry is rendered") # 12-10: rear armor / saber split
 	for part in ["tripo_part_34","tripo_part_60","tripo_part_68","tripo_part_10","tripo_part_59","tripo_part_63"]:
 		var mesh: MeshInstance3D = meshes[part]
 		var arrays := mesh.mesh.surface_get_arrays(0)

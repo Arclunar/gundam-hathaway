@@ -34,14 +34,14 @@ extends RefCounted
 ## ⚠️ 不能用"距离"排：离我最近的未必最先打到我 —— 迎面高速飞来的一发
 ## 比"在侧后方慢慢飘的一发"危险得多。TTI 才是"我还有多久"。
 ## 纯函数，便于单测。
-static func rank_threats(me: Node3D, missiles: Array) -> Array:
+static func rank_threats(me: Node3D, missiles: Array, any_target := false) -> Array:
 	var scored: Array = []
 	for m: Node in missiles:
 		if m == null or not is_instance_valid(m) or not (m is Node3D):
 			continue
 		var mp := m as Node3D
 		# 只算"冲着我来"的：飞弹的 target 是我
-		if "target" in m and m.get("target") != me:
+		if not any_target and "target" in m and m.get("target") != me: # any_target: caller pre-filtered (unguided rounds)
 			continue
 		var to := mp.global_position - me.global_position
 		var dist := to.length()
@@ -78,6 +78,9 @@ static func engaged_targets(me: Node) -> Array:
 		var mk = m.get("intercept_target")
 		if mk != null and is_instance_valid(mk):
 			out.append(mk)
+	for f: Node in tree.get_nodes_in_group("flak_shells"): # 12-10: Xi airburst shells (key 1)
+		var fk = f.get("intercept_target")
+		if fk != null and is_instance_valid(fk): out.append(fk)
 	return out
 
 

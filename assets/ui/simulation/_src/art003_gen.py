@@ -514,8 +514,12 @@ def missile_marker(state):
     rear, apex = -L * 0.4, L * 0.6      # origin = triangle centroid-ish, glow at rear-edge middle is (rear, 0)
     w = 5 if state == "tracked" else 4
     bx, by = apex + (rear - apex) * 0.22, Hh * 0.22                                   # lower edge breaks 22% back from the apex (film)
-    b = line([(apex, 0), (rear, -Hh), (rear, Hh), (bx, by)], ink, w, 0.95)
-    b += line([(bx, by), (bx + 22, by)], ink, w, 0.95)                               # short forward tick (film)
+    # 12-10 user (film frame docs/issue/img_v3_02183_*.png, crop work/art/msl_marker/): the apex is CLOSED — the lower
+    # edge leaves the apex and runs back ~62% of the way to the break, then a small gap, then the forward tick from the
+    # rear part sticks out just below the edge. Earlier version left the whole apex-to-break span open (read as a cut corner).
+    bx, by = apex + (rear - apex) * 0.35, Hh * 0.35        # film crop: the notch sits ~35% back from the apex
+    sx, sy = apex + (bx - apex) * 0.88, by * 0.88           # apex stub almost reaches the notch (small gap)
+    b = line([(sx, sy), (apex, 0), (rear, -Hh), (rear, Hh), (bx, by), (bx + 22, by)], ink, w, 0.95)
     if state == "tracked":
         b += f'<circle cx="0" cy="0" r="128" fill="none" stroke="{red}" stroke-width="3" stroke-opacity="0.6" stroke-dasharray="40 26"/>'
         b += text(140, -96, "MSL", 28, red, anchor="start", weight=500)

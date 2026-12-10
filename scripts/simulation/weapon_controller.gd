@@ -43,7 +43,7 @@ func prepare(command, dt: float) -> void:
 	cooldown = maxf(0.0,cooldown-dt)
 	request_left = maxf(0.0,request_left-dt)
 	if command.rifle_mode_step != 0:
-		mode = posmod(mode + command.rifle_mode_step, 3) as Mode
+		mode = clampi(mode + command.rifle_mode_step, Mode.BURST, Mode.CHARGE) as Mode # 12-10 user: no wrap; wheel up -> BURST end, down -> CHARGE end
 		charge = 0.0
 		burst_left = 0
 		_charge_release = false

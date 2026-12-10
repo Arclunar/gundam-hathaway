@@ -7,6 +7,8 @@ const TRACK_TIMEOUT := 5.0 # s without sight before a track is dropped
 var tracks := {} # instance_id -> {id, unit: WeakRef, distance, identified, kind, last_seen}
 var _next_id := 1
 var visible: Array = [] # this tick, nearest first
+## 12-10 user: console multi-select for the F salvo, track ids in pick order (kept after launch; SALVO CLR clears).
+var salvo_picks: Array[int] = []
 
 func visible_hostiles(player) -> Array:
 	var camera: Camera3D = player.camera
@@ -42,6 +44,7 @@ func update(player, cycle: bool) -> void:
 	for key in tracks.keys():
 		var unit = tracks[key]["unit"].get_ref()
 		if unit == null or not unit.alive or now - tracks[key]["last_seen"] > TRACK_TIMEOUT: tracks.erase(key)
+	salvo_picks = salvo_picks.filter(func(id): return _unit_of(id) != null) # dead / lost picks drop out
 	if lock == null or not is_instance_valid(lock): return
 	lock.auto_engage_limit = 0 # this module decides; no competing cone auto-engage
 	var current = lock.target if is_instance_valid(lock.target) and lock.target.alive else null
@@ -65,6 +68,30 @@ func cycle(player) -> bool:
 	var before = player.lock.target if player.lock != null else null
 	update(player, true)
 	return player.lock != null and player.lock.target != before and player.lock.target != null
+
+func _unit_of(id: int) -> Node3D:
+	for key in tracks:
+		if tracks[key]["id"] == id:
+			var unit = tracks[key]["unit"].get_ref()
+			return unit if unit != null and unit.alive else null
+	return null
+
+## Console "toggle_salvo_pick": add / remove a live track; false if the track is gone.
+func toggle_pick(id: int) -> bool:
+	if id in salvo_picks:
+		salvo_picks.erase(id)
+		return true
+	if _unit_of(id) == null: return false
+	salvo_picks.append(id)
+	return true
+
+## Live picked units in pick order (empty = no multi-select).
+func pick_units() -> Array:
+	var out := []
+	for id in salvo_picks:
+		var u := _unit_of(id)
+		if u != null: out.append(u)
+	return out
 
 func select(player, id: int) -> bool:
 	for key in tracks:

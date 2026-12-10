@@ -73,7 +73,7 @@ static func run(t: T, host: Node) -> void:
 		sk.force_update_all_bone_transforms()
 		var left := (body.global_transform.affine_inverse()*sk.global_transform)*sk.get_bone_global_pose(sk.find_bone("Foot.L")).origin
 		var right := (body.global_transform.affine_inverse()*sk.global_transform)*sk.get_bone_global_pose(sk.find_bone("Foot.R")).origin
-		t.gt(absf(left.z-right.z),p.target_height*.035,"dash keeps feet staggered in depth: "+action)
+		t.gt(absf(left.z-right.z),p.target_height*.035*(preload("res://scripts/flight/ace_motion.gd").CRUISE_DASH_LEG_SWING if action.begins_with("dash_cruise") else 1.0),"dash keeps feet staggered in depth: "+action) # 12-10 user: cruise legs barely move
 		t.gt(left.distance_to(right),p.target_height*.15,"dash retains a stable leg spread: "+action)
 		anim.play_once("shoot",0.0,true);anim.player.advance(.14)
 		var aim_root := body.global_transform.affine_inverse()*sk.global_transform

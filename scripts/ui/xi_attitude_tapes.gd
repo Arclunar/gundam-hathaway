@@ -27,12 +27,17 @@ static func _seg(h, a: Vector2, b: Vector2, alpha: float, width := UILayout.LINE
 	h.draw_line(a, b, Color(CASING, 0.40 * alpha), width + 2.0, true)
 	h.draw_line(a, b, Color(INK, alpha), width, true)
 
+static var _font_cache: Font
+## PERF 12-10：原来每帧 new 一个 SystemFont（字形缓存每帧重建），改为只建一次，字体与字号不变。
 static func _font() -> Font:
-	var f := SystemFont.new()
-	f.font_names = PackedStringArray(["Bahnschrift", "Segoe UI"])
-	return f
+	if _font_cache == null:
+		var f := SystemFont.new()
+		f.font_names = PackedStringArray(["Bahnschrift", "Segoe UI"])
+		_font_cache = f
+	return _font_cache
 
 static func draw(h) -> void:
+	if h.perf_off.has("tapes"): return
 	if not is_instance_valid(h.player) or not is_instance_valid(h.camera): return
 	var att := attitude(h.player.global_basis)
 	var font := _font()
@@ -40,6 +45,7 @@ static func draw(h) -> void:
 	# F5 (user 12-07): the short heading tape is gone; heading now reads off the world-fixed long bus (cockpit_panorama).
 	# ---- pitch ladder: graduation P at el = P - pitch; negative pitch drawn broken
 	var pitch := att.y
+	var labels := [] # PERF 12-10：±10° 数字攒到线条画完后一起画，不在线条之间来回切字形纹理
 	for side: float in [-1.0, 1.0]:
 		var p0 := int(ceil((pitch - PITCH_WINDOW) / 2.0)) * 2
 		for p in range(p0, int(pitch + PITCH_WINDOW) + 1, 2):
@@ -61,10 +67,11 @@ static func draw(h) -> void:
 				_seg(h, _point(h, a_az, el), _point(h, b_az, el), 0.7 * fade, width)
 			if p % 10 == 0 and p != 0:
 				var label_at := _point(h, side * (PITCH_AZ + length + 0.9), el)
-				if label_at.is_finite(): h.draw_string(font, label_at - Vector2(font_px, -font_px * 0.35), "%+d" % p, HORIZONTAL_ALIGNMENT_CENTER, font_px * 2, font_px, Color(INK, 0.6 * fade))
+				if label_at.is_finite(): labels.append([label_at - Vector2(font_px, -font_px * 0.35), "%+d" % p, Color(INK, 0.6 * fade)])
 		# Fixed body-nose pointer on the inner side of each column.
 		var tip := _point(h, side * (PITCH_AZ - 0.3), 0.0)
 		if tip.is_finite():
 			var s2 := font_px * 0.5
 			_seg(h, tip + Vector2(side * s2, -s2), tip, 0.9)
 			_seg(h, tip, tip + Vector2(side * s2, s2), 0.9)
+	for l in labels: h.draw_string(font, l[0], l[1], HORIZONTAL_ALIGNMENT_CENTER, font_px * 2, font_px, l[2])

@@ -20,6 +20,14 @@ static func execute(hud, action: String, param = null) -> Dictionary:
 			if not hud.player.get("targeting"): return {"ok": false, "action": action, "reason": "no track store in this mode"}
 			var picked: bool = hud.player.targeting.select(hud.player, int(param))
 			return {"ok": picked, "action": action, "track": int(param), "reason": "" if picked else "track gone or not lockable"}
+		"toggle_salvo_pick":
+			if not hud.player.get("targeting"): return {"ok": false, "action": action, "reason": "no track store in this mode"}
+			var ok: bool = hud.player.targeting.toggle_pick(int(param))
+			return {"ok": ok, "action": action, "track": int(param), "picks": hud.player.targeting.salvo_picks.duplicate(), "reason": "" if ok else "track gone or not lockable"}
+		"clear_salvo_picks":
+			if not hud.player.get("targeting"): return {"ok": false, "action": action, "reason": "no track store in this mode"}
+			hud.player.targeting.salvo_picks.clear()
+			return {"ok": true, "action": action}
 		"cycle_target":
 			if not hud.player.get("targeting"): return {"ok": false, "action": action, "reason": "no track store in this mode"}
 			var cycled: bool = hud.player.targeting.cycle(hud.player)

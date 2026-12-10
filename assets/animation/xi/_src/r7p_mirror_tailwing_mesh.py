@@ -87,7 +87,7 @@ def main(src, out, which="tailwing", mid=-0.0196):
                 "indices": add_acc(tri, 5125, "SCALAR", 34963), "material": p["material"]})
     j["meshes"].append({"name": mesh_name, "primitives": prims})
     for name in RIGHT_OLD:
-        nodes[idx[name]].pop("mesh"); nodes[idx[name]].pop("skin", None)
+        nodes[idx[name]].pop("mesh", None); nodes[idx[name]].pop("skin", None)
     nodes[idx[RIGHT_OLD[0]]]["mesh"] = len(j["meshes"]) - 1; nodes[idx[RIGHT_OLD[0]]]["skin"] = 0
     while len(bin_) % 4: bin_.append(0)
     j["buffers"][0]["byteLength"] = len(bin_)

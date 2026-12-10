@@ -6410,7 +6410,7 @@ func destroy(killer: Node3D, reason := "") -> void:
 	_end_saber()
 	# Missile inner ring (missile.gd sets kill_style "blast"): blown apart at once, no show.
 	var blast: bool = wreck_show and str(get_meta("kill_style", "")) == "blast"
-	var fall: bool = not blast and (crash_fall or (wreck_show and randf() < CRASH_FALL_CHANCE))
+	var fall: bool = not blast and (crash_fall or (wreck_show and randf() < preload("res://scripts/data/sim_tuning.gd").f("wreck.fall_chance", CRASH_FALL_CHANCE)))
 	if fall:
 		_begin_crash()
 	elif wreck_show and not blast and _wreck_fx_parent() != null: # A: small bursts, then the big one; hull hides at the big one

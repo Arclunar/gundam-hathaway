@@ -5,7 +5,7 @@ const Instrument := preload("res://scripts/ui/third_person_hud.gd")
 static var _panel_style: StyleBoxFlat
 
 static func active(h) -> bool:
-	return Game.is_endless() and Game.phase == Game.Phase.FIGHT and not h.cockpit_only \
+	return not h.get_meta("hide_endless_panel", false) and Game.is_endless() and Game.phase == Game.Phase.FIGHT and not h.cockpit_only \
 		and is_instance_valid(h.player) and h.player.alive
 
 static func readout(elapsed: float) -> Dictionary:

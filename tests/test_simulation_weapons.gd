@@ -103,4 +103,8 @@ func _d7(s) -> void:
 	c.rifle_mode_step = 1
 	w.prepare(c, 1.0/60)
 	c.rifle_mode_step = 0
-	check(w.mode == Weapon.Mode.BURST, "D7 wheel wraps CHARGE -> BURST")
+	check(w.mode == Weapon.Mode.CHARGE, "D7 wheel down at CHARGE stays CHARGE (12-10: no wrap)")
+	c.rifle_mode_step = -5
+	w.prepare(c, 1.0/60)
+	c.rifle_mode_step = 0
+	check(w.mode == Weapon.Mode.BURST, "D7 wheel up past the end stops at BURST (12-10: no wrap)")

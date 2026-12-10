@@ -60,9 +60,15 @@ func sync(hud: Control, enabled: bool, delta: float) -> void:
 	throttle_lever.rotation.x = lerpf(0.4, -0.4, clampf(hud.player.fm.throttle, 0, 1))
 	# UPDATE_ONCE disables itself after rendering. Do not cancel a pending atlas
 	# render on intervening process ticks (physics and rendering need not align).
+	# PERF 12-10：仪表图集（3840x2160，约 1700 次绘制调用）只有舱内屏（composite）和 F9 触屏会显示；
+	# 两者都不显示时不重画（实测战斗 24 → 45 fps）。再显示时下一帧立即重画。
+	if not composite.visible and not touch_console.active:
+		_redraw_left = 0.0
+		return
 	_redraw_left -= maxf(delta, 0.0)
 	if _redraw_left > 0: return
 	_redraw_left = 1.0 / REFRESH_HZ
+	if hud.get("perf_off") != null and hud.perf_off.has("xi_atlas"): return # PERF 12-10 分拆开关
 	for key in ["player", "lock", "camera", "cockpit_basis", "cockpit_readout"]:
 		surface.set(key, hud.get(key))
 	surface.queue_redraw()

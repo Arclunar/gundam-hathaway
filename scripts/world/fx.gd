@@ -752,6 +752,107 @@ static func armor_hit(parent: Node, at: Vector3, normal: Vector3, r := 4.0) -> N
 	t.tween_callback(root.queue_free)
 	return root
 
+## 柯西盾牌空中霰弹的炸点（用户 12-10，参考影片：橙色火球 + 向四周放射、略下垂的细亮弹道线）。
+## `r` = 弹丸覆盖半径（与逻辑的毁伤半径一致）；细线约 0.45 s 内飞到 ~r，火球很小、黑烟很少。
+## 只管表现；毁伤判定在逻辑层。
+static func flak_burst(parent: Node, at: Vector3, r := 60.0) -> Node3D:
+	var root := Node3D.new()
+	root.name = "FlakBurst"
+	root.top_level = true
+	parent.add_child(root)
+	if not preload("res://scripts/world/transient_fx_budget.gd").track(root, 2.6): return root
+	root.global_position = at
+	var light := OmniLight3D.new()
+	light.light_color = Color(1.0, 0.68, 0.35)
+	light.omni_range = 2.5 * r
+	light.light_energy = 10.0
+	root.add_child(light)
+	light.create_tween().tween_property(light, "light_energy", 0.0, 0.35).set_ease(Tween.EASE_IN)
+	var glow := MeshInstance3D.new()
+	glow.mesh = _mexpl_quad(_mexpl_mat("expl_glow", true, false))
+	glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	glow.scale = Vector3.ONE * 0.12 * r
+	root.add_child(glow)
+	var gt := glow.create_tween()
+	gt.tween_property(glow, "scale", Vector3.ONE * 0.45 * r, 0.05)
+	gt.tween_interval(0.05)
+	gt.set_parallel(true)
+	gt.tween_property(glow, "scale", Vector3.ONE * 0.3 * r, 0.3)
+	gt.tween_property(glow, "transparency", 1.0, 0.3)
+	var key := "flak%.0f" % r
+	if not _mexpl_cache.has(key):
+		var fire := ParticleProcessMaterial.new() # 炸心小火球：几团橙色火焰贴着中心翻
+		fire.spread = 180.0
+		fire.initial_velocity_min = 0.1 * r
+		fire.initial_velocity_max = 0.3 * r
+		fire.damping_min = 0.4 * r
+		fire.damping_max = 0.6 * r
+		fire.scale_min = 0.12 * r
+		fire.scale_max = 0.22 * r
+		fire.scale_curve = _curve([Vector2(0.0, 0.5), Vector2(0.25, 1.0), Vector2(1.0, 1.15)])
+		fire.angle_max = 360.0
+		var fg := Gradient.new()
+		fg.set_color(0, Color(1, 0.95, 0.85, 1))
+		fg.add_point(0.25, Color(1.0, 0.6, 0.25, 1))
+		fg.add_point(0.6, Color(0.55, 0.22, 0.08, 0.7))
+		fg.set_color(fg.get_point_count() - 1, Color(0.12, 0.06, 0.03, 0))
+		fire.color_ramp = _ramp(fg)
+		var rays := ParticleProcessMaterial.new() # 无数细小弹丸：沿径向拉长的细亮线，略受重力下垂
+		rays.spread = 180.0
+		rays.initial_velocity_min = 2.2 * r
+		rays.initial_velocity_max = 3.2 * r
+		rays.damping_min = 1.5 * r
+		rays.damping_max = 2.5 * r
+		rays.gravity = Vector3(0, -0.6 * r, 0)
+		rays.particle_flag_align_y = true
+		rays.scale_min = 0.6
+		rays.scale_max = 1.0
+		var rg := Gradient.new()
+		rg.set_color(0, Color(1.0, 0.95, 0.8, 1))
+		rg.add_point(0.5, Color(1.0, 0.7, 0.35, 0.9))
+		rg.set_color(rg.get_point_count() - 1, Color(1.0, 0.45, 0.15, 0))
+		rays.color_ramp = _ramp(rg)
+		var ray_mesh := CylinderMesh.new()
+		ray_mesh.top_radius = 0.0045 * r
+		ray_mesh.bottom_radius = 0.0045 * r
+		ray_mesh.height = 0.22 * r
+		ray_mesh.radial_segments = 3
+		ray_mesh.rings = 1
+		ray_mesh.material = _additive(Color(1, 0.8, 0.5), 4.0)
+		var smoke := ParticleProcessMaterial.new() # 少量烟，影片里炸点后面基本是背景云
+		smoke.spread = 180.0
+		smoke.initial_velocity_min = 0.1 * r
+		smoke.initial_velocity_max = 0.25 * r
+		smoke.scale_min = 0.18 * r
+		smoke.scale_max = 0.3 * r
+		smoke.scale_curve = _curve([Vector2(0.0, 0.4), Vector2(0.3, 1.0), Vector2(1.0, 1.6)])
+		var kg := Gradient.new()
+		kg.set_color(0, Color(0.16, 0.12, 0.1, 0.0))
+		kg.add_point(0.15, Color(0.18, 0.14, 0.12, 0.55))
+		kg.set_color(kg.get_point_count() - 1, Color(0.12, 0.11, 0.1, 0.0))
+		smoke.color_ramp = _ramp(kg)
+		_puff_variety(smoke)
+		_mexpl_cache[key] = [fire, rays, ray_mesh, smoke]
+	var a: Array = _mexpl_cache[key]
+	for spec in [[a[0], 8, 0.5, _mexpl_quad(_mexpl_mat("expl_puff", false, true))],
+			[a[1], 90, 0.45, a[2]],
+			[a[3], 6, 2.0, _smoke_puff_quad()]]:
+		var p := GPUParticles3D.new()
+		p.process_material = spec[0]
+		p.amount = spec[1]
+		p.lifetime = spec[2]
+		p.one_shot = true
+		p.explosiveness = 0.95
+		p.local_coords = false
+		p.draw_pass_1 = spec[3]
+		p.visibility_aabb = AABB(Vector3.ONE * -2.0 * r, Vector3.ONE * 4.0 * r)
+		root.add_child(p)
+		p.emitting = true
+	var t := root.create_tween()
+	t.tween_interval(2.5)
+	t.tween_callback(root.queue_free)
+	return root
+
 static func stop_emitting(n: Node) -> void:
 	if n == null or not is_instance_valid(n): return
 	for p in n.find_children("*", "GPUParticles3D", true, false): (p as GPUParticles3D).emitting = false

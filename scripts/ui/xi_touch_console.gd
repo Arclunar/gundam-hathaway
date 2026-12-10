@@ -142,9 +142,34 @@ func _build() -> void:
 	view.exit_key = view.add_side_key(5, "EXIT", func():
 		if Time.get_ticks_msec() - int(view.exit_key.armed_ms) < 3000: set_enabled(false)
 		else: view.exit_key.armed_ms = Time.get_ticks_msec())
+	# 用户 12-10：全弹发射多选目标。SALVO SEL 切多选模式（行点按 = 选上/取消，按点选顺序编号 S1、S2…），
+	# 关闭多选或点 SALVO CLR 均会清空多选并立即刷新列表显示。
+	k_salvo_sel = view.add_side_key(1, "SALVO SEL", func():
+		_salvo_mode = not _salvo_mode
+		k_salvo_sel.active = _salvo_mode
+		if not _salvo_mode:
+			_command_param("clear_salvo_picks", null)
+			_refresh_tracks()
+			view.queue_redraw()
+		view.show_notice("SALVO SELECT: %s" % ("ON — TAP CONTACTS" if _salvo_mode else "OFF — CLEARED")))
+	view.keys.append(k_salvo_sel)
+	k_salvo_clr = view.add_side_key(2, "SALVO CLR", func():
+		var res := _command_param("clear_salvo_picks", null)
+		if not res.ok: view.reject(k_salvo_clr, String(res.get("reason", "")))
+		else:
+			_salvo_mode = false
+			k_salvo_sel.active = false
+			_refresh_tracks()
+			view.queue_redraw()
+			view.show_notice("SALVO PICKS CLEARED"))
+	view.keys.append(k_salvo_clr)
 	view.add_rows(func(r):
-		var result := _command_param("select_track", int(r.track.id))
-		if not result.ok: view.show_notice("TARGET: REFUSED — %s" % String(result.get("reason","")).to_upper()))
+		var action := "toggle_salvo_pick" if _salvo_mode else "select_track"
+		var result := _command_param(action, int(r.track.id))
+		if not result.ok: view.show_notice("%s: REFUSED — %s" % ["SALVO" if _salvo_mode else "TARGET", String(result.get("reason","")).to_upper()])
+		else:
+			_refresh_tracks()
+			view.queue_redraw())
 
 var view
 var _actions: Array[Button] = []  # [RELOAD, WEAPON]; tools/cockpit_lab.gd presses _actions[1]
@@ -157,6 +182,9 @@ var k_engvol: Dictionary
 var k_flare: Dictionary
 var k_form: Dictionary
 var k_repair: Dictionary
+var k_salvo_sel: Dictionary
+var k_salvo_clr: Dictionary
+var _salvo_mode := false
 var _track_timer := 0.0
 
 ## Fit the 1920x1080 design space into the window, keep aspect, centred.
@@ -180,6 +208,8 @@ func _refresh_tracks() -> void:
 		var u = t.unit.get_ref() if t.has("unit") else null
 		if u != null and u == target: target_id = t.id
 	var locked: bool = is_instance_valid(hud.lock) and hud.lock.is_locked()
+	var picks = hud.player.targeting.get("salvo_picks") # 按点选顺序的 track id；逻辑层没有时为 null
+	if picks == null: picks = []
 	view.blips = []
 	for t in tracks:
 		if t.has("bearing"):
@@ -198,6 +228,7 @@ func _refresh_tracks() -> void:
 			"dist": "%.1f" % (t.distance / 1000.0) if t.distance >= 1000.0 else "%d" % roundi(t.distance),
 			"unit": "km" if t.distance >= 1000.0 else "m", "state": st}
 		if t.has("bearing"): r.track["bearing"] = t.bearing
+		if picks.has(t.id): r.track["salvo_n"] = picks.find(t.id) + 1
 		r.b.visible = view.page == 0
 
 func _command_param(action: String, param) -> Dictionary:

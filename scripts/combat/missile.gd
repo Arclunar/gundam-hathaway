@@ -67,6 +67,9 @@ const FUNNEL_TURN_DECAY_WAS := 0.04
 ## 抽成常量只为了让测试能算「下限什么时候咬住」（见上面那段：两条都要到 66 s 以后，
 ## 而 `lifetime = 14 s`）—— 散在函数体里的字面量算不了这个账。
 const TURN_FLOOR := 0.55
+## 12-10: angular acceleration limit (rad/s^2) for a smooth turn; 0 = off (instant rate, the old behaviour).
+var turn_accel := 0.0
+var _turn_now := 0.0
 
 var damage := 45.0
 var damage_type := Damage.Type.FUNNEL
@@ -432,7 +435,8 @@ func _physics_process(delta: float) -> void:
 	_age += delta
 	lifetime -= delta
 	if lifetime <= 0.0:
-		_detonate(false)
+		if expire_blast: _detonate(true, null, false)
+		else: _detonate(false)
 		return
 
 	_prev_pos = global_position
@@ -461,6 +465,10 @@ func _physics_process(delta: float) -> void:
 			var axis := fwd.cross(desired)
 			var angle := fwd.angle_to(desired)
 			var rate := maxf(turn_rate - turn_decay * _age, TURN_FLOOR)
+			if turn_accel > 0.0: # 12-10 smooth turn: rate ramps up, and eases off near the aim (no kink)
+				var want := minf(rate, sqrt(2.0 * turn_accel * angle))
+				_turn_now = move_toward(_turn_now, want, turn_accel * delta)
+				rate = _turn_now
 			if axis.length_squared() > 1e-8:
 				var step: float = minf(rate * delta, angle)
 				basis = basis.rotated(axis.normalized(), step).orthonormalized()
@@ -547,8 +555,11 @@ func _aim_point() -> Vector3:
 
 	if decoy == null:
 		var target_alive: bool = target != null and is_instance_valid(target) and (not target.has_method("is_alive") or bool(target.is_alive()))
-		if not target_alive:
+		if not target_alive and not no_reacquire:
 			_reacquire_target()
+		if seeker_cone_deg > 0.0 and target_alive and rad_to_deg((-global_transform.basis.z).angle_to(target.global_position - global_position)) > seeker_cone_deg:
+			target = null # seeker lost it: straight on, never reacquire
+			no_reacquire = true
 		if target != null and is_instance_valid(target) and target.has_method("is_alive") and target.is_alive():
 			_maybe_break_lock()
 	if decoy != null and (not is_instance_valid(decoy) or decoy.is_queued_for_deletion()):
@@ -580,6 +591,12 @@ func _aim_point() -> Vector3:
 ## 原锁定目标被击毁或失效时，在 5 km 内自动寻找最近的存活敌对机体；
 ## 若 5 km 内无敌人则保持 target = null（直线飞行），每帧持续扫描直到 5 km 内出现敌人再开始跟踪。
 const REACQUIRE_RANGE := 5000.0
+## GUS-W1 (user 12-10): weak-seeker rounds. seeker_cone_deg > 0 = lose the target for good once the line of
+## sight leaves this cone around the nose; no_reacquire = never pick a new target (straight / lost rounds);
+## expire_blast = explode (no damage) when lifetime runs out. Defaults keep every other missile unchanged.
+var seeker_cone_deg := 0.0
+var no_reacquire := false
+var expire_blast := false
 
 func _reacquire_target() -> void:
 	var src: Node3D = shooter if (shooter != null and is_instance_valid(shooter)) else null

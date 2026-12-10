@@ -78,6 +78,7 @@ func row(h, r: Rect2, y: float, name: String, value: String, col: Color = INK) -
 	h._text_right(Vector2(r.end.x-10,y),value,font_size,col)
 
 func speed(h) -> void:
+	if h.get("perf_off") != null and (h.perf_off.has("readouts") or h.perf_off.has("ro_speed")): return
 	if h.player.profile.id == SuitProfile.Id.FULL_ARMOR_TB: return
 	var p = h.player
 	var r: Rect2 = readout_layout(h).speed
@@ -100,6 +101,7 @@ func speed(h) -> void:
 	elif p.fm.hovering: h._text_right(r.position+Vector2(r.size.x-10,55),"悬停",12,FIELD)
 
 func altitude(h) -> void:
+	if h.get("perf_off") != null and (h.perf_off.has("readouts") or h.perf_off.has("ro_altitude")): return
 	if h.player.profile.id == SuitProfile.Id.FULL_ARMOR_TB: return
 	var p = h.player
 	var r: Rect2 = readout_layout(h).alt
@@ -116,6 +118,7 @@ func altitude(h) -> void:
 	if p.fm.g_load>=9.0: h._text(r.position+Vector2(10,55),"%.1f G" % p.fm.g_load,12,AMBER)
 
 func health(h) -> void:
+	if h.get("perf_off") != null and (h.perf_off.has("readouts") or h.perf_off.has("ro_health")): return
 	if h.player.profile.id == SuitProfile.Id.FULL_ARMOR_TB: return
 	var p = h.player
 	var r: Rect2 = readout_layout(h).health
@@ -232,6 +235,7 @@ func weapon_rows(h) -> Array:
 	return rows
 
 func target(h) -> void:
+	if h.get("perf_off") != null and h.perf_off.has("readouts"): return
 	if h.lock==null or not is_instance_valid(h.lock.target): return
 	var t = h.lock.target
 	if not t.alive: return
@@ -272,6 +276,7 @@ func target(h) -> void:
 				h._text_center(h._project(beam)+Vector2(0,26),"吸附",11,AMBER)
 
 func weapons(h) -> void:
+	if h.get("perf_off") != null and (h.perf_off.has("readouts") or h.perf_off.has("ro_weapons")): return
 	if h.player.profile.id == SuitProfile.Id.FULL_ARMOR_TB: return
 	if h.player.profile.id == SuitProfile.Id.SAZABI:
 		_sazabi_weapons(h)
@@ -285,7 +290,7 @@ func weapons(h) -> void:
 	panel(h,r,"")
 	if combat != null:  # below the rows at 0.7x: the in-cabin right screen is drawn over the HUD left of ~x 0.84
 		var f: float = h.size.y / 2160.0 * 0.7
-		preload("res://scripts/ui/xi_weapon_block.gd").draw(h, h._font, Vector2(r.end.x - 760.0 * f, r.end.y + 12.0), f, combat)
+		if not h.perf_off.has("ro_wblock"): preload("res://scripts/ui/xi_weapon_block.gd").draw(h, h._font, Vector2(r.end.x - 760.0 * f, r.end.y + 12.0), f, combat)
 	var y := r.position.y+40
 	for entry: Dictionary in rows:
 		row(h,r,y,entry.name,entry.value,entry.get("col",INK))
@@ -294,6 +299,7 @@ func weapons(h) -> void:
 		y+=21
 
 func contacts(h) -> void:
+	if h.get("perf_off") != null and (h.perf_off.has("readouts") or h.perf_off.has("ro_contacts")): return
 	if h.player.profile.id == SuitProfile.Id.FULL_ARMOR_TB: return
 	var list: Array = h.player.contacts()
 	var r: Rect2 = readout_layout(h).contacts

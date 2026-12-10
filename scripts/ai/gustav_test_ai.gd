@@ -197,13 +197,15 @@ func deploy_flares() -> bool:
 				UpgradeFX.attach_flare_fx(fl)
 	return deployed
 
+const Tuning := preload("res://scripts/data/sim_tuning.gd")
 const MISSILE_SHIELD_RANGE := 1500.0
 const VULCAN_INTERCEPT_RANGE := 1200.0
 const VULCAN_INTERCEPT_CONE_DEG := 35.0
 const SUPPRESS_PATH_LOOKAHEAD_S := 1.4
-const SUPPRESS_BEAM_RADIUS := 150.0
-const SUPPRESS_PROJ_RADIUS := 120.0
-const SUPPRESS_BRAKE_DURATION := 1.2
+var SUPPRESS_BEAM_RADIUS: float = Tuning.f("gustav.suppress_beam_radius_m", 150.0)
+var SUPPRESS_PROJ_RADIUS: float = Tuning.f("gustav.suppress_shot_radius_m", 120.0)
+var SUPPRESS_BRAKE_DURATION: float = Tuning.f("gustav.suppress_beam_brake_s", 1.2)
+var SUPPRESS_SHOT_BRAKE_S: float = Tuning.f("gustav.suppress_shot_brake_s", 0.9)
 var suppress_brake_left := 0.0
 var _last_seen_beam_tick := -1
 
@@ -230,7 +232,7 @@ func _tick_suppression_reaction(delta: float) -> void:
 					var p_pos: Vector3 = child.global_position
 					var p_vel: Vector3 = (-child.global_basis.z) * child.speed
 					if Ballistics.segment_distance(p_pos, p_pos + p_vel * 0.6, path_start, path_end) <= SUPPRESS_PROJ_RADIUS:
-						suppress_brake_left = maxf(suppress_brake_left, 0.9)
+						suppress_brake_left = maxf(suppress_brake_left, SUPPRESS_SHOT_BRAKE_S)
 						break
 	if suppress_brake_left > 0.0:
 		fm.speed = move_toward(fm.speed, fm.min_speed * 0.35, fm.brake * 2.2 * delta)
@@ -350,14 +352,19 @@ const BAZOOKA_REST_R := Vector3(0.269, 0.02, -0.025)
 const BAZOOKA_REST_L := Vector3(-0.230, 0.035, 0.045)
 const POD_REST := Vector3(-0.222, 0.142, -0.009)
 const BAZOOKA_REAR_LOCAL := Vector3(0, 0.045, 0.425)
-const BAZOOKA_ROUNDS := 5
-const GRENADE_ROUNDS := 2 # user 12-09: 2 per Gustav
-const BAZOOKA_INTERVAL := 1.2
-const GRENADE_INTERVAL := 0.6
-const BAZOOKA_RANGE := Vector2(600.0, 4200.0)
-const BAZOOKA_CONE_DEG := 6.0
-const GRENADE_RANGE := 1500.0
-const GRENADE_CONE_DEG := 12.0
+var BAZOOKA_ROUNDS: int = Tuning.i("gustav.bazooka_rounds", 5)
+var GRENADE_ROUNDS: int = Tuning.i("gustav.grenade_rounds", 2)
+var BAZOOKA_INTERVAL: float = Tuning.f("gustav.bazooka_interval_s", 1.2)
+var GRENADE_INTERVAL: float = Tuning.f("gustav.grenade_interval_s", 0.6)
+var BAZOOKA_RANGE := Vector2(Tuning.f("gustav.bazooka_min_range_m", 600.0), Tuning.f("gustav.bazooka_max_range_m", 2000.0))
+var BAZOOKA_CONE_DEG: float = Tuning.f("gustav.bazooka_fire_cone_deg", 6.0)
+var BAZOOKA_TURN_RATE: float = Tuning.f("gustav.bazooka_turn_rate_rad_s", 0.5) # Missile.TURN_FLOOR 0.55 still applies
+var BAZOOKA_TURN_ACCEL: float = Tuning.f("gustav.bazooka_turn_accel_rad_s2", 1.0)
+var BAZOOKA_SEEKER_CONE_DEG: float = Tuning.f("gustav.bazooka_seeker_cone_deg", 30.0)
+var BAZOOKA_LIFETIME_S: float = Tuning.f("gustav.bazooka_lifetime_s", 20.0)
+var WRIST_GRENADE_LIFETIME_S: float = Tuning.f("gustav.grenade_lifetime_s", 20.0)
+var GRENADE_RANGE: float = Tuning.f("gustav.grenade_range_m", 1000.0)
+var GRENADE_CONE_DEG: float = Tuning.f("gustav.grenade_fire_cone_deg", 12.0)
 const HATCH_OPEN_S := 0.15
 var loadout: int = Loadout.NONE
 var bazooka_ammo := 0
@@ -417,9 +424,17 @@ func drop_bazooka() -> bool:
 	return true
 
 ## Straight unguided round (Missile body, target null) from `origin` toward the observed lead point.
-func _straight_round(origin: Vector3, speed: float, damage: float) -> Missile:
+## `seek` = weak-seeker bazooka round (user 12-10): tracks `observed_target` until it leaves the seeker cone.
+func _straight_round(origin: Vector3, speed: float, damage: float, seek := false) -> Missile:
 	var aim := Ballistics.intercept_point(origin, _aim_pos(), observed_velocity, speed)
-	var r := Missile._configure(origin, origin.direction_to(aim), null, self, damage)
+	var r := Missile._configure(origin, origin.direction_to(aim), observed_target if seek else null, self, damage)
+	r.no_reacquire = not seek
+	r.lifetime = BAZOOKA_LIFETIME_S if seek else WRIST_GRENADE_LIFETIME_S
+	if seek:
+		r.turn_rate = BAZOOKA_TURN_RATE
+		r.turn_accel = BAZOOKA_TURN_ACCEL # 12-10 user: smooth turn
+		r.seeker_cone_deg = BAZOOKA_SEEKER_CONE_DEG
+		r.expire_blast = true
 	r.trail_level = Missile.Trail.HIGH
 	r.speed = speed
 	r.max_speed = speed
@@ -427,11 +442,14 @@ func _straight_round(origin: Vector3, speed: float, damage: float) -> Missile:
 	Missile._attach(projectile_container, r, origin)
 	return r
 
+var BAZOOKA_SPEED_MPS: float = Tuning.f("gustav.bazooka_speed_mps", 300.0)
+var WRIST_GRENADE_SPEED_MPS: float = Tuning.f("gustav.grenade_speed_mps", 200.0)
+
 func gus_fire_bazooka() -> bool:
 	if bazooka_ammo <= 0 or not is_instance_valid(bazooka_node) or _heavy_cd > 0.0 or projectile_container == null: return false
 	var muzzle_n := bazooka_node.find_child("muzzle", true, false) as Node3D
 	var muzzle: Vector3 = muzzle_n.global_position if muzzle_n != null else bazooka_node.global_position
-	var r := _straight_round(muzzle, NuSpecW1.BAZOOKA_SPEED, NuSpecW1.BAZOOKA_DAMAGE)
+	var r := _straight_round(muzzle, BAZOOKA_SPEED_MPS, NuSpecW1.BAZOOKA_DAMAGE, true)
 	r.detonated.connect(func(v): if v is FlightBody: bazooka_hits += 1)
 	FX.bazooka_fire(projectile_container, muzzle, bazooka_node.global_transform * BAZOOKA_REAR_LOCAL, -r.global_basis.z, hull_radius() * 0.6)
 	_recoil(bazooka_node)
@@ -451,7 +469,7 @@ func fire_wrist_grenade() -> bool:
 	var n := GRENADE_ROUNDS - grenade_ammo + 1
 	var port := pod_node.find_child("pod_launch_%d" % n, true, false) as Node3D
 	var origin: Vector3 = port.global_position if port != null else pod_node.global_position
-	var r := _straight_round(origin, profile.grenade_speed, profile.grenade_damage)
+	var r := _straight_round(origin, WRIST_GRENADE_SPEED_MPS, profile.grenade_damage)
 	r.detonated.connect(func(v): if v is FlightBody: grenade_hits += 1)
 	FX.launch_flash(projectile_container, origin, 0.6)
 	var wh := pod_node.find_child("pod_warhead_%d" % n, true, false) as Node3D

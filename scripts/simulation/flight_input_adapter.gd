@@ -6,7 +6,7 @@ var bindings := {
 	"forward": [KEY_W], "back": [KEY_S], "left": [KEY_A], "right": [KEY_D],
 	"up": [KEY_E], "down": [KEY_Q], "roll_modifier": [KEY_SPACE],
 	"pitch_up": [KEY_UP], "pitch_down": [KEY_DOWN], "yaw_left": [KEY_LEFT], "yaw_right": [KEY_RIGHT],
-	"boost": [KEY_SHIFT], "brake": [KEY_X], "hold_ctrl": [KEY_CTRL],
+	"boost": [KEY_SHIFT], "brake": [], "hold_ctrl": [KEY_CTRL], "flare": [KEY_X], "intercept": [KEY_4], "flak": [KEY_1], # 12-10 user: X = flares (Ctrl still brakes)
 	"cruise_toggle": [KEY_Z],
 	"vulcan": [KEY_2], "saber": [KEY_3],
 	"missile": [KEY_F], "funnel_missile": [KEY_G], "cycle_target": [KEY_TAB],
@@ -36,6 +36,9 @@ var spread_debug := false # D5 debug circle, F3 (default hidden)
 var cycle_target_edge := false
 var missile_salvo_edge := false # F tap: full salvo
 var funnel_edge := false # H tap
+var flare_edge := false # X tap
+var intercept_edge := false # 4 tap
+var flak_edge := false # 1 tap
 var missile_single_edge := false # Space + F tap: one missile
 var _missile_hold := 0.0 # Space + F held: stream after MISSILE_STREAM_DELAY
 const MISSILE_STREAM_DELAY := 0.25
@@ -58,6 +61,9 @@ func clear() -> void:
 	missile_salvo_edge = false
 	missile_single_edge = false
 	funnel_edge = false
+	flare_edge = false
+	intercept_edge = false
+	flak_edge = false
 	saber_edge = false
 	wheel_steps = 0
 	_missile_hold = 0.0
@@ -87,6 +93,9 @@ func feed(event: InputEvent) -> void:
 				"toggle_cockpit_console": cockpit_console_visible = not cockpit_console_visible
 				"cycle_target": cycle_target_edge = true
 				"funnel_missile": funnel_edge = true
+				"flare": flare_edge = true
+				"intercept": intercept_edge = true
+				"flak": flak_edge = true
 				"missile":
 					if is_down("roll_modifier"): missile_single_edge = true
 					else: missile_salvo_edge = true
@@ -152,6 +161,13 @@ func sample(tick_id: int, delta: float, _maximum_rate: float):
 	else: _missile_hold = 0.0
 	command.missile_stream = _missile_hold >= MISSILE_STREAM_DELAY
 	command.funnel_pressed = funnel_edge
+	command.flare_pressed = flare_edge
+	flare_edge = false
+	command.intercept_pressed = intercept_edge
+	command.intercept_held = is_down("intercept")
+	intercept_edge = false
+	command.flak_pressed = flak_edge
+	flak_edge = false
 	command.funnel_held = is_down("funnel_missile")
 	funnel_edge = false
 	command.shield_held = shield_held

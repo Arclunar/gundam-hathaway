@@ -212,6 +212,10 @@ func _draw_row(r: Dictionary) -> void:
 	_text(r.pos + Vector2(58, 54), t.get("name", ""), 17, txt, HORIZONTAL_ALIGNMENT_LEFT)
 	_text(r.pos + Vector2(ROW_SIZE.x - 12, 30), t.get("dist", "--"), 18, C_AMBER, HORIZONTAL_ALIGNMENT_RIGHT, 500)
 	_text(r.pos + Vector2(ROW_SIZE.x - 12, 44), t.get("unit", "km"), 11, Color(txt, 0.7), HORIZONTAL_ALIGNMENT_RIGHT)
+	if t.has("salvo_n"):  # 全弹发射分配顺序徽标（用户 12-10）：琥珀色圆框 + S1/S2…
+		var bc: Vector2 = r.pos + Vector2(30, 40)
+		draw_arc(bc, 17.0, 0.0, TAU, 24, C_AMBER, 2.0, true)
+		_text(bc + Vector2(0, 6), "S%d" % int(t.salvo_n), 14, C_AMBER)
 	if t.has("bearing"):  # relative bearing arrow, 0 = nose, right positive (spec §4b)
 		var a := deg_to_rad(float(t.bearing) - 90.0)
 		var c: Vector2 = r.pos + Vector2(ROW_SIZE.x - 26, 58)

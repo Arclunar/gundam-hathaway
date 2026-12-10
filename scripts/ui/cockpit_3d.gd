@@ -76,6 +76,7 @@ func _process(delta: float) -> void:
 	var enabled: bool = Game.phase in [Game.Phase.INTRO,Game.Phase.FIGHT] and hud.visible and hud.first_person_view() and not hud.cockpit_only and is_instance_valid(hud.player) and hud.can_draw()
 	if enabled:
 		enabled = hud.player.profile.id in [SuitProfile.Id.FULL_ARMOR_TB,SuitProfile.Id.PSYCHO_ZAKU_TB,SuitProfile.Id.XI,SuitProfile.Id.XI_FINAL,SuitProfile.Id.REGZ_CUSTOM,SuitProfile.Id.PENELOPE,SuitProfile.Id.ARIZEUS,SuitProfile.Id.GP03D,SuitProfile.Id.NEUE_ZIEL,SuitProfile.Id.GP03S,SuitProfile.Id.NU_GUNDAM,SuitProfile.Id.SAZABI,SuitProfile.Id.ZORIN_SOUL,SuitProfile.Id.MESSER_M01,SuitProfile.Id.MESSER_CMD,SuitProfile.Id.MESSER_F01]
+	if hud.perf_off.has("cockpit3d"): enabled = false
 	_sync_gp03_ink(enabled and hud.player.profile.id in [SuitProfile.Id.GP03D,SuitProfile.Id.NU_GUNDAM,SuitProfile.Id.SAZABI])
 	visible = enabled
 	# World-space combat cues and readouts must remain above the solid cockpit.
@@ -85,12 +86,12 @@ func _process(delta: float) -> void:
 	var use_messer: bool = enabled and preload("res://scripts/ui/messer_cockpit.gd").supports(hud.player.profile.id)
 	messer.sync(hud,use_messer,delta)
 	var use_xi: bool = enabled and preload("res://scripts/ui/xi_cinema_cockpit.gd").supports(hud.player.profile.id)
-	xi_cinema.sync(hud,use_xi,delta)
+	xi_cinema.sync(hud,use_xi and not hud.perf_off.has("xi_cabin"),delta)
 	texture_rect.visible = not use_messer and not use_xi
 	if use_xi:
 		# Opaque cabin solids must occlude exterior target/attitude projections.
 		z_index = 0
-		panorama.sync(hud,true,0.0,true)
+		panorama.sync(hud,not hud.perf_off.has("panorama"),0.0,true)
 		return
 	if use_messer:
 		z_index = -1

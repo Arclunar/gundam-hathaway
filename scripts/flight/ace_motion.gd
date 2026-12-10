@@ -159,7 +159,7 @@ static func finish(anim: ModelAnimator,body) -> void:
 		var alias: String="__ace_"+name
 		library.add_animation(alias,clip);anim.pose_overrides[name]=alias
 
-const CRUISE_DASH_LEG_SWING := 0.2
+const CRUISE_DASH_LEG_SWING := 0.0
 
 static func cruise_ready(body) -> bool:
 	return body.model_anim != null and body.model_anim.has("dash_cruise_f")

@@ -9,8 +9,8 @@ const ART := {
 	"hover": ["panorama/markers/target_hover_blank.png", 140, 100, 300],
 	"selected": ["panorama/markers/target_selected_blank.png", 310, 290, 620],
 	"locked": ["panorama/markers/target_locked_blank.png", 310, 290, 620],
-	"msl": ["panorama/markers/missile_detected.png", 170, 170, 380],
-	"msl_tracked": ["panorama/markers/missile_tracked_blank.png", 170, 170, 380],
+	"msl": ["panorama/markers/missile_detected.png", 110, 170, 380], # 12-10：锚点 = 后边中点（电影里导弹光点在三角形后边上，尖端朝飞行方向）
+	"msl_tracked": ["panorama/markers/missile_tracked_blank.png", 110, 170, 380],
 	"frame_search": ["hud/lock/lock_frame_search.png", 470, 500, 940],
 	"frame_locked": ["hud/lock/lock_frame_locked.png", 470, 500, 940],
 	"tag": ["hud/lock/lock_tag_blank.png", 150, 110, 480],
@@ -117,6 +117,21 @@ static func targets(h) -> void:
 	h._text(tag_at + Vector2(150, 10) * f * 0.6, name, fs, Color(LABEL, 0.95))
 	h._text(tag_at + Vector2(150, 10) * f * 0.6 + Vector2(0, fs * 1.2), dist_str, fs, Color(INK, 0.85))
 
+## 用户 12-10：不制导的直线弹（古斯塔夫火箭弹 / 腕部榴弹，target = null）也画三角框——
+## 条件：敌方打的、正在接近、按当前直线航迹会从柯西 UNGUIDED_MISS_HULLS 个机体半径内穿过。打偏的不画。
+const UNGUIDED_MISS_HULLS := 4.0
+const ENGAGED_ALPHA := 0.45
+const ENGAGED_COLOR := Color(0.55, 0.95, 0.65, 0.95)
+static func _unguided_threat(player: Node3D, m: Node3D) -> bool:
+	var sh = m.get("shooter")
+	if sh == null or not is_instance_valid(sh) or not (sh.has_method("is_hostile_to") and sh.is_hostile_to(player)): return false
+	var dir: Vector3 = -m.global_basis.z
+	var rel: Vector3 = player.global_position - m.global_position
+	var along := rel.dot(dir)
+	if along <= 0.0: return false # 已经飞过去了
+	var r: float = player.hull_radius() if player.has_method("hull_radius") else 10.0
+	return (rel - dir * along).length() <= r * UNGUIDED_MISS_HULLS
+
 ## F6: Simulation never refreshes PlayerController's threat cache, so read the live missiles aimed at us directly;
 ## "tti" here is range / closing speed (range if not closing), only used to pick the tracked one.
 static func incoming(h) -> void:
@@ -130,6 +145,9 @@ static func incoming(h) -> void:
 			list.append({"missile": m, "tti": d / closing if closing > 1.0 else d})
 		elif m.get("shooter") == h.player:
 			own.append(m)
+		elif m.get("target") == null and _unguided_threat(h.player, m):
+			var d: float = m.global_position.distance_to(h.player.global_position)
+			list.append({"missile": m, "tti": d / maxf(float(m.get("speed")), 1.0)})
 	if not list.is_empty(): missiles(h, list, null)
 	var f: float = h.size.y / 2160.0
 	for m in own:
@@ -151,6 +169,7 @@ static func missiles(h, threat_list: Array, sel) -> void:
 			if m != null and is_instance_valid(m) and float(th.get("tti", INF)) < best:
 				best = float(th.get("tti", INF))
 				tracked = m
+	var engaged: Array = Interceptor.engaged_targets(h.player) # 用户 12-10：已被我方拦截弹咬住的来袭弹
 	for th in threat_list:
 		var m = th.get("missile")
 		if m == null or not is_instance_valid(m) or not h._visible(m.global_position): continue
@@ -159,7 +178,11 @@ static func missiles(h, threat_list: Array, sel) -> void:
 		var rot := 0.0
 		if h._visible(ahead): rot = (h._project(ahead) - mp).angle()
 		var is_tracked: bool = m == tracked
-		put(h, "msl_tracked" if is_tracked else "msl", mp, f, 1.0, rot)
+		var is_engaged: bool = engaged.has(m)
+		# 已有拦截弹咬着：三角框调暗 + 绿色 ICPT 标签，读作"这枚有人管了"
+		put(h, "msl_tracked" if is_tracked else "msl", mp, f, 1.0, rot, ENGAGED_ALPHA if is_engaged else 1.0)
+		if is_engaged:
+			h._text(mp + Vector2(-60, 70) * f, "ICPT", maxi(12, roundi(30.0 * f)), ENGAGED_COLOR)
 		if is_tracked:
 			var d: float = h.player.global_position.distance_to(m.global_position)
 			h._text(mp + Vector2(80, -60) * f, "MSL  " + dist_text(d), maxi(12, roundi(34.0 * f)), Color(INK, 0.9))

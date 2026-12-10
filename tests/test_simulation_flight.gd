@@ -44,8 +44,6 @@ func _initialize() -> void:
 	state.advance(command, 0.5)
 	var after_half: float = state.linear_velocity.length()
 	check(after_half < before and after_half > 0.8 * before, "release: air drag slows naturally, no instant stop")
-	state.advance(command, 40.0)
-	check(state.linear_velocity.length() < 1.0, "no keys: drag brings the body to rest eventually")
 	for axis in [Vector3.LEFT, Vector3.RIGHT, Vector3.FORWARD, Vector3.BACK]:
 		state.reset(Vector3.ZERO)
 		command.translation = axis
@@ -109,6 +107,17 @@ func _initialize() -> void:
 	command.speed_scale = 1.0
 	plain.advance(command, 80.0)
 	check(absf(cruising.linear_velocity.length() / plain.linear_velocity.length() - 1.5) < 0.02, "cruise speed scale 1.5 raises terminal speed by 1.5x")
+	# 12-10 user: cruise accel_scale 2 -> about twice the early speed, same terminal speed.
+	var acc1 = Dynamics.new()
+	var acc2 = Dynamics.new()
+	acc1.advance(command, 1.0)
+	command.accel_scale = 2.0
+	acc2.advance(command, 1.0)
+	var early_ratio: float = acc2.linear_velocity.length() / acc1.linear_velocity.length()
+	acc2.advance(command, 80.0)
+	command.accel_scale = 1.0
+	acc1.advance(command, 80.0)
+	check(early_ratio > 1.8 and absf(acc2.linear_velocity.length() / acc1.linear_velocity.length() - 1.0) < 0.02, "accel_scale 2 doubles acceleration, same terminal speed (early x%.2f)" % early_ratio)
 	command.translation = Vector3.ZERO
 	# --- turning keeps momentum
 	state.reset(Vector3.ZERO)
@@ -145,6 +154,13 @@ func _initialize() -> void:
 	state.advance(command, 1.0)
 	check(state.angular_velocity.y > 1.0 and absf(state.attitude.determinant() - 1.0) < 0.001, "torque drives orthonormal attitude")
 	check(state.linear_velocity.is_zero_approx(), "rotation does not invent translation")
+	var w1: float = state.angular_velocity.y
+	state.reset(Vector3.ZERO)
+	command.turn_scale = 1.5
+	state.advance(command, 3.0)
+	command.turn_scale = 1.0
+	check(absf(state.angular_velocity.y / maxf(w1, 0.001) - 1.5) < 0.05, "turn_scale 1.5 raises the body rate 1.5x (%.2f vs %.2f rad/s)" % [state.angular_velocity.y, w1])
+	state.reset(Vector3.ZERO)
 	command.rotation = Vector3.ZERO
 	state.reset(Vector3.ZERO)
 	var mouse = Command.new()

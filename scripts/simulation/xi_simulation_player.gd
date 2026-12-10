@@ -120,6 +120,8 @@ func initialize_simulation() -> void:
 		_model_skel.add_child(salvo_pose)
 		salvo_first_shot_s = MissileSalvoModifier.FIRST_SHOT_S
 		_cache_launcher_offsets()
+	flak_pose = FlakAimModifier.setup(_model_skel) # 12-10: key 1 arm raise (after the salvo modifier)
+	if flak_pose != null: _model_skel.add_child(flak_pose)
 	FX.xi_port_decals(_model_skel) # R7-E: launcher port decals (visual only)
 	_install_lean_aliases()
 	# D3: the Classic XI 'detect' beep (xi_detect every 1.5 s, not tied to any sensor state) is the ding-ding; off in Simulation.
@@ -196,9 +198,17 @@ func _physics_process(delta: float) -> void:
 		command.turn_request += aim.update(command.aim_delta, global_basis, delta, command.force_independent)
 		command.heading_follows_body = false # thrust reference stays put while the body turns to aim
 		command.aim_ray_direction = aim.direction
-	command.speed_scale = lerpf(1.0, 1.5, cruise_morph) # cruise form raises the speed limit smoothly
+	command.speed_scale = lerpf(1.0, CRUISE_SPEED_SCALE, cruise_morph) # cruise form raises the speed limit smoothly
+	command.accel_scale = lerpf(1.0, CRUISE_ACCEL_SCALE, cruise_morph) # 12-10 user
+	command.turn_scale = lerpf(1.0, CRUISE_TURN_SCALE, cruise_morph) # 12-10 user
 	_tick_weapons(delta) # existing vulcan/funnel/shield cooldowns and timers (Classic weapon clocks)
 	if infinite_ammo: flare_count = flare_mag_size()
+	if command.flare_pressed: deploy_flares() # X
+	if command.intercept_pressed or (command.intercept_held and _single_timer <= 0.0): _fire_intercept() # 4
+	_flak_cd = maxf(_flak_cd - delta, 0.0)
+	if infinite_ammo: flak_ammo = FLAK_ROUNDS
+	if command.flak_pressed: fire_flak() # 1
+	if flak_pose != null and flak_pose.advance(delta): _launch_flak()
 	melee_guard.tick(self, delta) # R7-H: FlightBody ticks it in the _physics_process this one replaces (guard card froze at 2.0 s)
 	targeting.update(self, command.cycle_target)
 	# R3: Simulation skips PlayerController._think, so refresh the incoming-missile table here (intercept, HUD).
@@ -574,8 +584,9 @@ func _tick_missiles(delta: float, target: Node3D) -> void:
 	_funnel_timer = maxf(_funnel_timer - delta, 0.0)
 	var ready_ := alive and not weapons_locked() and not is_staggered() and projectile_container != null and not in_transform()
 	var busy := slash_left > 0.0 or shield_up # arms / legs committed elsewhere
+	var picks: Array = targeting.pick_units() # 12-10: console multi-select, round-robin over the salvo
 	if command.missile_salvo:
-		if target == null:
+		if target == null and picks.is_empty():
 			missile_no_target.emit()
 		elif salvo_charges <= 0:
 			missile_refused.emit(salvo_cooldown_left if salvo_cooldown_left > 0.0 else SALVO_COOLDOWN_S)
@@ -591,7 +602,11 @@ func _tick_missiles(delta: float, target: Node3D) -> void:
 			_salvo_clock += delta
 			while not salvo_queue.is_empty() and _salvo_clock >= 0.0:
 				var shot: Array = salvo_queue.pop_front()
-				_launch_one(shot[0], shot[1], target)
+				var aim_at: Node3D = target
+				if not picks.is_empty():
+					aim_at = picks[_salvo_pick_i % picks.size()]
+					_salvo_pick_i += 1
+				_launch_one(shot[0], shot[1], aim_at)
 				_salvo_clock -= SALVO_RIPPLE_S
 			if salvo_queue.is_empty() and salvo_charges < SALVO_MAX_CHARGES and salvo_cooldown_left <= 0.0:
 				salvo_cooldown_left = SALVO_COOLDOWN_S
@@ -619,6 +634,7 @@ func _tick_missiles(delta: float, target: Node3D) -> void:
 	missiles_left = missile_ammo_total()
 	funnel_count = missiles_left
 
+var _salvo_pick_i := 0
 func _start_salvo() -> void:
 	var was_empty := salvo_queue.is_empty()
 	var added := 0
@@ -630,6 +646,7 @@ func _start_salvo() -> void:
 	if added == 0: return
 	salvo_charges = maxi(salvo_charges - 1, 0)
 	if was_empty:
+		_salvo_pick_i = 0
 		_salvo_clock = -salvo_first_shot_s
 		if salvo_pose != null: salvo_pose.play()
 	Game.funnels_fired += 1
@@ -651,7 +668,7 @@ func _launch_single(l: String, target: Node3D) -> void:
 	if salvo_pose != null and l.begins_with("msl_knee_"): salvo_pose.kick("Thigh." + side, global_basis.z)
 
 ## One round out of `slot` (a launcher, or funnel_L/R for kind "funnel"); no lock -> straight ahead.
-func _launch_one(slot: String, tube: int, target: Node3D, body_kind := "micro") -> void:
+func _launch_one(slot: String, tube: int, target: Node3D, body_kind := "micro") -> Missile:
 	var local := launcher_anchor(slot, tube) if body_kind == "micro" else skirt_anchor(slot)
 	var side := signf(local.x) if local.x != 0.0 else 1.0
 	var lr := -1.0 if slot.ends_with("_L") else 1.0
@@ -676,7 +693,8 @@ func _launch_one(slot: String, tube: int, target: Node3D, body_kind := "micro") 
 		Missile.Trail.HIGH, deploy_s, eject_spd, body_kind)
 	m.precise_guidance = true
 	m.max_speed = 700.0 * randf_range(0.93, 1.07)
-	m.turn_rate = 8.5 * randf_range(0.92, 1.08)
+	m.turn_rate = MISSILE_TURN_RATE * randf_range(0.92, 1.08)
+	m.turn_accel = MISSILE_TURN_ACCEL # 12-10 user: smoother turns
 	m.turn_decay = 0.005
 	m.fuse_radius = 32.0
 	m.lifetime = 22.0
@@ -692,6 +710,77 @@ func _launch_one(slot: String, tube: int, target: Node3D, body_kind := "micro") 
 	FX.launch_flash(projectile_container, origin) # R6-A: ~1 m puff + 60 ms flash + small light (no 10 m smoke ball)
 	Audio.play_self(funnel_launch_sound, -3.0) # R7-H: per round; AudioDirector's thunder gap thins a salvo to ~4 claps
 	_on_funnel_launch()
+	return m
+
+## 12-10 user (4 key): one interceptor at the most urgent incoming round no interceptor has engaged yet
+## (guided rounds aimed at us + unguided rounds whose line passes near us). Single-shot ammo / interval.
+func _next_threat() -> Node3D:
+	var incoming: Array = []
+	for m in get_tree().get_nodes_in_group("missiles"):
+		if not is_instance_valid(m) or m.is_queued_for_deletion() or m.get("shooter") == self: continue
+		if m.get("target") == self or (m.get("target") == null and XiAimMarkersLib._unguided_threat(self, m)): incoming.append(m)
+	return Interceptor.pick_available(Interceptor.rank_threats(self, incoming, true), Interceptor.engaged_targets(self))
+
+func _fire_intercept() -> bool:
+	var l := _pick_single()
+	if l == "" or projectile_container == null: return false
+	var threat := _next_threat()
+	if threat == null: return false
+	_single_timer = SINGLE_INTERVAL_S
+	var m := _launch_one(l, (LAUNCHER_ROUNDS - missile_ammo[l]) % 3, threat)
+	m.arm_intercept(threat)
+	return true
+const XiAimMarkersLib := preload("res://scripts/ui/xi_aim_markers.gd")
+
+## 12-10 user (key 1): airburst shell from the left-arm shield at the next unengaged threat (same pick as key 4).
+const Tuning := preload("res://scripts/data/sim_tuning.gd")
+var FLAK_ROUNDS: int = Tuning.i("xi.flak_rounds", 6)
+var FLAK_COOLDOWN_S: float = Tuning.f("xi.flak_cooldown_s", 1.5)
+var FLAK_RADIUS: float = Tuning.f("xi.flak_radius_m", 60.0)
+var FLAK_SPEED: float = Tuning.f("xi.flak_speed_mps", 1050.0)
+var CRUISE_SPEED_SCALE: float = Tuning.f("xi.cruise_speed_scale", 1.5)
+var CRUISE_ACCEL_SCALE: float = Tuning.f("xi.cruise_accel_scale", 2.0)
+var CRUISE_TURN_SCALE: float = Tuning.f("xi.cruise_turn_scale", 1.5)
+var MISSILE_TURN_RATE: float = Tuning.f("xi.missile_turn_rate_rad_s", 8.5)
+var MISSILE_TURN_ACCEL: float = Tuning.f("xi.missile_turn_accel_rad_s2", 12.0)
+var flak_ammo := FLAK_ROUNDS
+var _flak_cd := 0.0
+var flak_pose: FlakAimModifier
+var _flak_threat: Node3D
+## While the arm is still rising the reserved threat counts as engaged (Interceptor.engaged_targets reads
+## intercept_target of "flak_shells" members), so key 4 / key 1 never double up on it.
+var intercept_target: Node3D:
+	get: return _flak_threat
+## Key 1: reserve the threat and raise the arm; the shell leaves at FlakAimModifier.FIRE_T (shield has priority).
+func fire_flak() -> bool:
+	if flak_ammo <= 0 or _flak_cd > 0.0 or projectile_container == null or shield_up: return false
+	if flak_pose != null and flak_pose.active(): return false
+	var threat := _next_threat()
+	if threat == null: return false
+	flak_ammo -= 1
+	_flak_cd = FLAK_COOLDOWN_S
+	_flak_threat = threat
+	add_to_group("flak_shells")
+	if flak_pose != null: flak_pose.play(threat.global_position)
+	else: _launch_flak()
+	return true
+
+func _launch_flak() -> void:
+	var threat := _flak_threat
+	_flak_threat = null
+	remove_from_group("flak_shells")
+	if threat == null or not is_instance_valid(threat) or projectile_container == null: return
+	var origin: Vector3 = flak_pose.muzzle_world() if flak_pose != null else global_position - global_basis.z * 4.0
+	var tv: Vector3 = (-threat.global_basis.z) * float(threat.get("speed"))
+	var at := Ballistics.intercept_point(origin, threat.global_position, tv, FLAK_SPEED)
+	var shell := preload("res://scripts/combat/flak_shell.gd").new()
+	shell.shooter = self
+	shell.intercept_target = threat
+	shell.speed = FLAK_SPEED
+	shell.radius = FLAK_RADIUS
+	projectile_container.add_child(shell)
+	shell.launch(origin, at)
+	FX.launch_flash(projectile_container, origin, 0.4)
 
 ## Rear-skirt funnel launch point. The Xi model has no skirt mount (funnel_L/R resolves to the placeholder
 ## rig's shoulder rack), so: Hips origin + back / down / side offsets x target_height (geometric estimate).

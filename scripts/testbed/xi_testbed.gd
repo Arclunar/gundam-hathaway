@@ -93,6 +93,7 @@ func _ready() -> void:
 	DisplayServer.window_set_title("XI / " + MapDef.by_id(launch_settings.map).name_cn)
 	Game.reset()
 	if enemies_enabled: Game.match_mode = Game.MatchMode.ENDLESS
+	if enemies_enabled and "--perf-no-warmup" not in args: preload("res://scripts/testbed/combat_warmup.gd").run() # 12-10 first-shot hitch
 	Game.active_suit = SuitProfile.Id.XI
 	Game.active_map = MapDef.by_id(launch_settings.map)
 	Game.active_time_of_day = Game.active_map.time_of_day
@@ -110,6 +111,7 @@ func _ready() -> void:
 	projectiles.name = "Projectiles"
 	projectiles.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(projectiles)
+	if enemies_enabled and "--perf-no-warmup" not in args: preload("res://scripts/testbed/combat_warmup.gd").fx(projectiles)
 	chase = preload("res://scripts/simulation/simulation_camera.gd").new()
 	chase.first_person = Settings.first_person
 	chase.process_mode = Node.PROCESS_MODE_PAUSABLE
@@ -117,6 +119,7 @@ func _ready() -> void:
 	var layer := CanvasLayer.new()
 	add_child(layer)
 	hud = FlightHUD.new()
+	hud.set_meta("hide_endless_panel", true) # 12-10 user: ENDLESS here only spawns enemies; no wave/tier panel
 	layer.add_child(hud)
 	# V2-01: alarms stay quiet until a threat is near (auto gate); the console mute key forces silence.
 	Settings.alarm_auto_gate = true
@@ -199,6 +202,8 @@ func _ready() -> void:
 	if "--manual-display" in args: # R-NC: does the picture fill a window sized by the user's display settings?
 		for i in 90: await get_tree().process_frame
 		print("MANUAL_DISPLAY os_window=%s window.size=%s viewport=%s visible_rect=%s" % [DisplayServer.window_get_size(), get_window().size, get_viewport().size, get_viewport().get_visible_rect().size])
+	if "--perf-probe" in args: # 12-10 performance A/B (windowed)
+		await preload("res://scripts/testbed/perf_probe.gd").run(self)
 	if "--r10-probe" in args: # R10 rifle hit-rate measurement (windowed)
 		await preload("res://scripts/testbed/r10_probe.gd").run(self)
 		get_tree().quit(0)
@@ -277,7 +282,7 @@ func _spawn_enemies() -> void:
 			if slowed and not upgraded:
 				enemy_speed_mult = GUSTAV_SPEED_FACTOR # --gustav-baseline keeps original R11 factor
 			elif suit.id == SuitProfile.Id.GUSTAV00:
-				enemy_speed_mult = SIM_GUSTAV_SPEED_SCALE
+				enemy_speed_mult = preload("res://scripts/data/sim_tuning.gd").f("gustav.speed_scale", SIM_GUSTAV_SPEED_SCALE)
 			else:
 				enemy_speed_mult = SIM_ENEMY_SPEED_SCALE
 			ai.set_enemy_speed_mult(enemy_speed_mult) # top speed (+ accel / brake, rederived)
@@ -457,7 +462,7 @@ func _process(delta: float) -> void:
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 		banner.text = "模拟操控 V0.2 | F6 切到经典 | F7 重置 | F1 视角 | F8 截图 | F9 双屏 | F12/End 结束计分 | F10 退出
 W/S/A/D/Q/E 推进（松开靠空气阻力减速）· Space+A/D 滚转 · 鼠标 = 目标姿态 · Z 巡航形态 %s
-Shift 加大推力 · Ctrl/X 制动 · F4 鼠标飞行 %s · 按住中键 转头 · F2 舱内显示机身 · F3 散布圈 · F11 舱内中控
+Shift 加大推力 · Ctrl 制动 · X 干扰弹 · 1 霰弹 · 4 拦截弹 · F4 鼠标飞行 %s · 按住中键 转头 · F2 舱内显示机身 · F3 散布圈 · F11 舱内中控
 左键 步枪（滚轮切模式：%s）· 按住 2 火神炮（可与左键同时）· 3 光束军刀（再按连击）· F 导弹（Space+F 单发/连发）
 Tab 切目标 · 后侧键 举盾 · 右键 瞄准（+前侧键 = 独立瞄准）· F5 瞄准 %s · C 火控锁定 %s · R 换弹 | %.1f m/s / %.2f rad/s" % ["开" if adapter.cruise else "关", "开" if adapter.mouse_flight else "关", player.combat.MODE_NAMES[player.combat.mode], ["混合","独立","完全跟随"][adapter.aim_mode], "开" if adapter.automatic_fire_control else "关", player.dynamics.linear_velocity.length(), player.dynamics.angular_velocity.length()]
 	else:
@@ -466,7 +471,7 @@ Tab 切目标 · 后侧键 举盾 · 右键 瞄准（+前侧键 = 独立瞄准�
 		var alive_count := 0
 		for ai in enemy_nodes:
 			if is_instance_valid(ai) and ai.alive: alive_count += 1
-		banner.text += "\n第 %d 波 | 敌机 %s ×%d | 存活 %d | 已击毁 %d | N 重生 | 敌方射击 %d | 命中 Xi %d（Xi 无敌）" % [wave_number, enemy_label, launch_settings.count, alive_count, total_kills, enemy_shots, player_hits]
+		banner.text += "\n敌机 %s ×%d | 存活 %d | 已击毁 %d | N 重生 | 敌方射击 %d | 命中 Xi %d（Xi 无敌）" % [enemy_label, launch_settings.count, alive_count, total_kills, enemy_shots, player_hits]
 	banner.text += "\n环境：" + MapDef.by_id(launch_settings.map).name_cn
 	if get_tree().paused: banner.text +="\n已暂停 — Esc 继续 / F7 重置 / F10 退出"
 	elif not player.alive: banner.text += "\n机体被击毁 — F7 重置"
@@ -737,7 +742,7 @@ func _anim_smoke() -> void:
 	_check(player.cruise_morph > 0.99 and player.in_cruise_form(), "Z enters cruise form (morph %.2f)" % player.cruise_morph)
 	_check(absf(player.command.speed_scale - 1.5) < 0.01, "cruise raises the speed limit to 1.5x")
 	await _shot("v2_cruise_on")
-	# F11: cruise toe point — the modifier's written Foot.L rotation matches the GLB pose (<1 deg).
+	# F11: cruise toe point — the modifier's written Foot.L rotation matches the GLB pose (<1 deg). Table = 12-10 straight-toe GLB (user: toes point down), measured in Godot bone-local space.
 	var toe = player._cruise_toe
 	_check(toe != null, "F11: CruiseToeModifier attached")
 	if toe != null:
@@ -745,7 +750,7 @@ func _anim_smoke() -> void:
 		var tq: Quaternion = toe.target_of("Foot.L")
 		var got: Quaternion = toe.last_written.get("Foot.L", Quaternion.IDENTITY)
 		var qdeg := func(a: Quaternion, b: Quaternion) -> float: return rad_to_deg(2.0 * acos(clampf(absf(a.dot(b)), 0.0, 1.0)))
-		_check(qdeg.call(got, tq) < 1.0 and qdeg.call(tq, Quaternion(-0.13052, -0.10653, -0.00155, 0.98570)) < 0.5, "F11: cruise Foot.L pose within 1 deg of the GLB pose (%.2f deg, table %.3f deg)" % [qdeg.call(got, tq), qdeg.call(tq, Quaternion(-0.13052, -0.10653, -0.00155, 0.98570))])
+		_check(qdeg.call(got, tq) < 1.0 and qdeg.call(tq, Quaternion(0.0, -0.10745, 0.0, 0.994211)) < 0.5, "F11: cruise Foot.L pose within 1 deg of the GLB pose (%.2f deg, table %.3f deg, glb %s)" % [qdeg.call(got, tq), qdeg.call(tq, Quaternion(0.0, -0.10745, 0.0, 0.994211)), tq])
 		await _pose_shots("", 0.0, "f11_cruise_toe_%s", ["B"])
 	await _mouse_button(MOUSE_BUTTON_RIGHT, true)
 	await _frames(60)
@@ -1591,6 +1596,32 @@ func _r9_infinite_ammo() -> void:
 
 func _enemy_smoke() -> void:
 	player.infinite_ammo = false # rifle / flare consumption checks
+	var fl0: int = get_tree().get_nodes_in_group("flares").size()
+	await _key(KEY_X, true)
+	await _frames(2)
+	await _key(KEY_X, false)
+	_check(get_tree().get_nodes_in_group("flares").size() > fl0, "12-10: X releases the Xi's flares")
+	# 12-10: key 4 interceptor and key 1 flak each take the next unengaged incoming round.
+	var g0: BanditAI = enemy_nodes[0]
+	var inc_a := Missile.spawn(projectiles, player.global_position + player.forward() * 1500.0, -player.forward(), player, g0, 0.0)
+	var inc_b := Missile.spawn(projectiles, player.global_position + player.forward() * 1600.0 + player.right() * 100.0, -player.forward(), player, g0, 0.0)
+	await _frames(1)
+	await _key(KEY_4, true)
+	await _frames(2)
+	await _key(KEY_4, false)
+	await _key(KEY_1, true)
+	await _frames(2)
+	await _key(KEY_1, false)
+	var eng := Interceptor.engaged_targets(player)
+	_check(eng.size() == 2 and eng[0] != eng[1] and get_tree().get_nodes_in_group("flak_shells").size() == 1 and (player.flak_pose == null or player.flak_pose.active()), "12-10: key 4 + key 1 (arm rising) engage two different incoming rounds - live Gustav rounds may outrank the test pair (engaged %d, a %s b %s, shells %d, flak ammo %d)" % [eng.size(), eng.has(inc_a), eng.has(inc_b), get_tree().get_nodes_in_group("flak_shells").size(), player.flak_ammo])
+	var gone := false
+	for i in 120:
+		await get_tree().physics_frame
+		if not is_instance_valid(inc_a) or not is_instance_valid(inc_b) or inc_a.is_queued_for_deletion() or inc_b.is_queued_for_deletion():
+			gone = true
+			break
+	_check(player.flak_pose != null, "12-10: key 1 raises the left arm (FlakAimModifier loaded from xi_flak_aim.glb)")
+	_check(gone, "12-10: an interceptor / flak burst destroys an incoming round")
 	_check(enemy_nodes.size() == 2 and enemy_nodes.all(func(a): return is_instance_valid(a) and a.alive), "two armed Gustav00 spawned")
 	_check(enemy_nodes[0].profile.rifle_count > 0 or enemy_nodes[0].profile.vulcan_ammo > 0, "enemy profile is the armed variant")
 	var start_distance: float = enemy_nodes[0].global_position.distance_to(player.global_position)
@@ -1680,6 +1711,8 @@ func _enemy_smoke() -> void:
 ## GUS-W1: three loadouts attach correctly (shots), the both-loadout refuses the grenade until the bazooka is
 ## dropped, a live 30 s fight fires and logs bazooka / grenade rounds and hits, N leaves no dropped weapon or round.
 func _gus_weapons_smoke() -> void:
+	var tn := preload("res://scripts/data/sim_tuning.gd")
+	_check(tn.f("gustav.bazooka_rounds", -1.0) == 5.0 and tn.f("xi.cruise_accel_scale", -1.0) == 2.0 and tn.f("no.such.key", 7.0) == 7.0, "12-10: tuning/sim_tuning.csv loads (bazooka_rounds %.0f, cruise_accel %.1f)" % [tn.f("gustav.bazooka_rounds", -1.0), tn.f("xi.cruise_accel_scale", -1.0)])
 	for k in 3:
 		forced_gus_loadout = k
 		_spawn_enemies()
@@ -1693,6 +1726,25 @@ func _gus_weapons_smoke() -> void:
 		g.set_physics_process(true)
 	var g = enemy_nodes[0]
 	_check(not g.grenade_ready() and not g.fire_wrist_grenade(), "GUS-W1: both loadout - no wrist grenade before the bazooka is dropped")
+	# 12-10 weak seeker: tracks the Xi, loses it for good outside the cone; straight rounds never acquire.
+	var gg = enemy_nodes[0]
+	gg.observed_target = player
+	var front: Vector3 = player.global_position + player.forward() * 2000.0
+	var sr: Missile = gg._straight_round(front, 936.0, 0.0, true)
+	var gr: Missile = gg._straight_round(front, 624.0, 0.0)
+	sr.look_at(player.global_position, Vector3.UP)
+	gr.look_at(player.global_position, Vector3.UP)
+	await _frames(2)
+	var tracked: bool = sr.target == player and gr.target == null
+	sr.look_at(sr.global_position * 2.0 - player.global_position, Vector3.UP) # nose away: 180 deg off
+	await _frames(2)
+	var lost: bool = sr.target == null
+	sr.look_at(player.global_position, Vector3.UP)
+	await _frames(2)
+	_check(tracked and lost and sr.target == null and gr.target == null and sr.expire_blast, "GUS-W1: bazooka seeker tracks, loses lock outside %.0f deg and never reacquires; grenade never acquires" % gg.BAZOOKA_SEEKER_CONE_DEG)
+	sr.queue_free()
+	gr.queue_free()
+	gg.observed_target = null
 	for e in enemy_nodes: # bring them into range ahead of the Xi
 		e.global_position = player.global_position + player.forward() * 1800.0 + e.right() * 200.0
 		e.look_at(player.global_position, Vector3.UP)
@@ -1974,9 +2026,9 @@ func _flight_smoke_run() -> void:
 	await _frames(30)
 	var released: float = player.dynamics.linear_velocity.length()
 	_check(released > 0.5, "released input keeps momentum (no instant stop; thrust unwinds through jerk limit)")
-	await _key(KEY_X, true)
+	await _key(KEY_CTRL, true) # X is flares since 12-10
 	await _frames(45)
-	await _key(KEY_X, false)
+	await _key(KEY_CTRL, false)
 	_check(player.dynamics.linear_velocity.length() < coast.length() * 0.6, "active thrust braking decelerates")
 	await _key(KEY_SPACE, true)
 	await _key(KEY_A, true)

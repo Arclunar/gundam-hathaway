@@ -45,7 +45,7 @@ func _initialize() -> void:
 	for s in ["L", "R"]: # 悬停腿形：Hips 局部系里腿向的外张（X）和前后（Z）角
 		var d: Vector3 = ref[s]["dir"]
 		print("XI_CRUISE_LEGS hover leg %s dir=%s out=%.1f deg fwd=%.1f deg" % [s, d, rad_to_deg(asin(absf(d.x))), rad_to_deg(asin(d.z))])
-	var scen := [["hover", []], ["forward", [KEY_W]], ["boost_forward", [KEY_W, KEY_SHIFT]], ["brake", [KEY_X]],
+	var scen := [["hover", []], ["forward", [KEY_W]], ["boost_forward", [KEY_W, KEY_SHIFT]], ["brake", [KEY_CTRL]],
 		["strafe_left", [KEY_A]], ["strafe_right", [KEY_D]], ["climb", [KEY_E]], ["yaw_right", [KEY_RIGHT]], ["pitch_up", [KEY_UP]],
 		["boost_strafe_right", [KEY_D, KEY_SHIFT]]]
 	var report := {"leg_len_model": leg_len}

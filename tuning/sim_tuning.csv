@@ -1,0 +1,35 @@
+﻿参数,数值,说明
+# 古斯塔夫（敌机）,,
+gustav.speed_scale,0.13,古斯塔夫速度倍率（相对机体原始性能，越小越慢）
+gustav.beam_width_m,9,古斯塔夫光束步枪光束粗细（米）
+gustav.bazooka_speed_mps,300,火箭弹速度（米/秒）
+gustav.bazooka_min_range_m,600,火箭弹最近开火距离（米）
+gustav.bazooka_max_range_m,2000,火箭弹最远开火距离（米）
+gustav.bazooka_fire_cone_deg,6,目标在机头前多少度内才开火
+gustav.bazooka_rounds,5,每台火箭弹数量
+gustav.bazooka_interval_s,1.2,火箭弹发射间隔（秒）
+gustav.bazooka_turn_rate_rad_s,0.5,火箭弹制导转向速度（弧度/秒；引擎最低 0.55）
+gustav.bazooka_seeker_cone_deg,30,火箭弹导引头视场：目标偏出这个角度就永久脱锁
+gustav.bazooka_lifetime_s,20,火箭弹自爆时间（秒）
+gustav.grenade_speed_mps,200,腕部榴弹速度（米/秒）
+gustav.grenade_range_m,1000,腕部榴弹开火距离（米）
+gustav.grenade_fire_cone_deg,12,目标在机头前多少度内才发射榴弹
+gustav.grenade_rounds,2,每台腕部榴弹数量
+gustav.grenade_interval_s,0.6,榴弹发射间隔（秒）
+gustav.grenade_lifetime_s,20,榴弹自爆时间（秒）
+gustav.suppress_beam_radius_m,150,光束从航线多近掠过会被震慑减速（米）
+gustav.suppress_beam_brake_s,1.2,被光束震慑后减速时长（秒）
+gustav.suppress_shot_radius_m,120,实弹从航线多近掠过会被震慑减速（米）
+gustav.suppress_shot_brake_s,0.9,被实弹震慑后减速时长（秒）
+wreck.fall_chance,0.4,敌机被击毁时起火坠落的概率（其余为空中爆炸）
+# 柯西（玩家）,,
+xi.cruise_speed_scale,1.5,巡航形态极速倍率
+xi.cruise_accel_scale,2,巡航形态加速度倍率（极速不变）
+xi.cruise_turn_scale,1.5,巡航形态转向角速度倍率
+xi.flak_rounds,6,1 键空中霰弹数量
+xi.flak_cooldown_s,1.5,霰弹冷却（秒）
+xi.flak_radius_m,60,霰弹毁伤半径（米）
+xi.flak_speed_mps,1050,霰弹飞行速度（米/秒）
+xi.missile_turn_rate_rad_s,8.5,柯西导弹最大转向角速度（弧度/秒）
+xi.missile_turn_accel_rad_s2,12,柯西导弹转向角加速度（弧度/秒²；越小越平滑，0=关闭平滑）
+gustav.bazooka_turn_accel_rad_s2,1,古斯塔夫火箭弹转向角加速度（弧度/秒²；越小越平滑，0=关闭平滑）
