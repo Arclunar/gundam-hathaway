@@ -11,6 +11,53 @@ const RED := Color("#C2453C")
 const PLATE := Color("#10131F")
 const OFF := Color("#2A2E44")
 
+## PERF 12-11: the block costs ~400 draw calls a frame, so it is rendered into a transparent SubViewport and only
+## redrawn when its visible state changes; the HUD shows the texture with premultiplied blending (same pixels).
+## The sprite is a child of the HUD, so it sits on top of HUD items drawn after weapons() (none overlap it today).
+const PAD := 8.0
+static func draw_cached(h: Control, font: Font, o: Vector2, f: float, combat) -> void:
+	var vp: SubViewport = h.get_node_or_null("WBlockCache")
+	var spr: Sprite2D = h.get_node_or_null("WBlockSprite")
+	if vp == null:
+		vp = SubViewport.new()
+		vp.name = "WBlockCache"
+		vp.transparent_bg = true
+		vp.disable_3d = true
+		vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		var canvas := Node2D.new()
+		canvas.draw.connect(_draw_args.bind(canvas))
+		vp.add_child(canvas)
+		h.add_child(vp)
+		spr = Sprite2D.new()
+		spr.name = "WBlockSprite"
+		spr.centered = false
+		spr.texture = vp.get_texture()
+		var m := CanvasItemMaterial.new()
+		m.blend_mode = CanvasItemMaterial.BLEND_MODE_PREMULT_ALPHA # the viewport stores premultiplied colour
+		spr.material = m
+		h.add_child(spr)
+	var base := o.floor() - Vector2(PAD, PAD)
+	var inner := o - base # keep the sub-pixel offset so text lands on the same pixels as a direct draw
+	vp.size = Vector2i(ceili(W * f + PAD * 2.0 + 1.0), ceili(H * f + PAD * 2.0 + 1.0))
+	var now := Time.get_ticks_msec() / 1000.0
+	var reloading: bool = combat.state == combat.State.RELOADING
+	var prog: float = 1.0 - combat.reload_left / maxf(combat.reload_seconds, 0.001) if reloading else 0.0
+	var c: float = clampf(combat.charge, 0.0, 1.0)
+	var sig := [font, inner, f, combat.mode, combat.MODE_NAMES.size(), combat.capacity, combat.ammo, reloading, int(prog * combat.capacity),
+		roundi(combat.heat * 20.0), combat.overheated, combat.overheated and fmod(now, 0.2) < 0.1,
+		roundi((W - 126) * c * f), roundi(sin(now * TAU * 2.0) * 4.0) if c >= 1.0 else 0, vp.size]
+	if vp.get_meta("sig", []) != sig:
+		vp.set_meta("sig", sig)
+		vp.set_meta("args", [font, inner, f, combat])
+		vp.get_child(0).queue_redraw()
+		vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+	spr.position = base
+	spr.visible = true
+
+static func _draw_args(canvas: Node2D) -> void:
+	var a: Array = canvas.get_parent().get_meta("args", [])
+	if a.size() == 4 and is_instance_valid(a[3]): draw(canvas, a[0], a[1], a[2], a[3])
+
 static func draw(ci: CanvasItem, font: Font, o: Vector2, f: float, combat) -> void:
 	var P := func(x: float, y: float) -> Vector2: return o + Vector2(x, y) * f
 	var poly := func(pts: Array, col: Color, w: float, fill := Color(0, 0, 0, 0)) -> void:
@@ -31,13 +78,16 @@ static func draw(ci: CanvasItem, font: Font, o: Vector2, f: float, combat) -> vo
 	poly.call([Vector2(0, 0), Vector2(W - 20, 0), Vector2(W, 20), Vector2(W, H), Vector2(20, H), Vector2(0, H - 20)], Color(INK, 0.5), 2, Color(PLATE, 0.7))
 	txt.call(24, 40, "BEAM RIFLE", 22, Color(INK, 0.8))
 	var mode: int = combat.mode
-	for i in 3:
-		var x := 230.0 + i * 172.0
+	var n: int = combat.MODE_NAMES.size() # 12-11: STREAM added (programmer) - the row keeps its old total width
+	var sx := 172.0 if n <= 3 else 140.0 # 12-11 user: 4 modes were too cramped -> row starts earlier, uses the panel width
+	var x0 := 230.0 if n <= 3 else 186.0 # clear of the "BEAM RIFLE" title (artist 12-11: BURST overlapped it)
+	for i in n:
+		var x := x0 + i * sx
 		var on := i == mode
-		poly.call([Vector2(x + 14, 14), Vector2(x + 150, 14), Vector2(x + 164, 36), Vector2(x + 150, 58), Vector2(x + 14, 58), Vector2(x, 36)],
+		poly.call([Vector2(x + 14, 14), Vector2(x + sx - 22, 14), Vector2(x + sx - 8, 36), Vector2(x + sx - 22, 58), Vector2(x + 14, 58), Vector2(x, 36)],
 			Color(INK, 0.95) if on else Color(DIM, 0.6), 3 if on else 2, Color("#2A2E44", 0.85) if on else Color(PLATE, 0.85))
-		if on: ci.draw_line(P.call(x + 22, 52), P.call(x + 142, 52), Color(PINK, 0.9), maxf(1.0, 4 * f))
-		txt.call(x + 82, 44, combat.MODE_NAMES[i], 22, Color(INK, 1.0 if on else 0.55), HORIZONTAL_ALIGNMENT_CENTER)
+		if on: ci.draw_line(P.call(x + 22, 52), P.call(x + sx - 30, 52), Color(PINK, 0.9), maxf(1.0, 4 * f))
+		txt.call(x + (sx - 8) * 0.5, 44, combat.MODE_NAMES[i], 20 if n > 3 else 22, Color(INK, 1.0 if on else 0.55), HORIZONTAL_ALIGNMENT_CENTER)
 	# magazine: one slanted capsule per energy unit; while reloading fill left to right, the filling cell is half
 	var cap: int = combat.capacity
 	var reloading: bool = combat.state == combat.State.RELOADING
@@ -68,7 +118,7 @@ static func draw(ci: CanvasItem, font: Font, o: Vector2, f: float, combat) -> vo
 			var x: float = 96.0 + (W - 120.0) * t
 			ci.draw_line(P.call(x, y - 8), P.call(x, y + 34), Color(INK, 0.8), maxf(1.0, 2.5 * f))
 	else:
-		txt.call(24, y + 20, "HEAT", 20, Color(INK, 0.7 if mode == combat.Mode.AUTO else 0.35))
+		txt.call(24, y + 20, "HEAT", 20, Color(INK, 0.7 if mode in [combat.Mode.AUTO, combat.Mode.STREAM] else 0.35))
 		var over: bool = combat.overheated
 		var blink: bool = over and fmod(now, 0.2) < 0.1
 		for k in 20:

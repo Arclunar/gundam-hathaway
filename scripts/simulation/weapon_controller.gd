@@ -15,8 +15,9 @@ var last_rejection := ""
 var request_left := 0.0
 var reload_pending := false
 # D7: wheel-selected rifle modes sharing one energy magazine (ammo/capacity).
-enum Mode { BURST, AUTO, CHARGE }
-const MODE_NAMES := ["BURST", "AUTO", "CHARGE"]
+enum Mode { BURST, AUTO, CHARGE, STREAM }
+const MODE_NAMES := ["BURST", "AUTO", "CHARGE", "STREAM"]
+const STREAM_HEAT_TIME := 4.0 # 12-11 user: continuous beam; s of firing until overheat -> forced reload
 const BURST_ROUNDS := 3
 const BURST_GAP := 0.09 # s between rounds inside a burst
 const HEAT_PER_SHOT := 0.2 # AUTO: 5 back-to-back shots overheat
@@ -43,12 +44,12 @@ func prepare(command, dt: float) -> void:
 	cooldown = maxf(0.0,cooldown-dt)
 	request_left = maxf(0.0,request_left-dt)
 	if command.rifle_mode_step != 0:
-		mode = clampi(mode + command.rifle_mode_step, Mode.BURST, Mode.CHARGE) as Mode # 12-10 user: no wrap; wheel up -> BURST end, down -> CHARGE end
+		mode = clampi(mode + command.rifle_mode_step, Mode.BURST, Mode.STREAM) as Mode # 12-10 user: no wrap; wheel up -> BURST end, down -> CHARGE end
 		charge = 0.0
 		burst_left = 0
 		_charge_release = false
 	if command.primary_pressed: request_left = 0.8
-	if mode != Mode.AUTO or not command.primary_held:
+	if mode not in [Mode.AUTO, Mode.STREAM] or not command.primary_held:
 		if not overheated: heat = maxf(0.0, heat - HEAT_COOL * dt)
 	if (command.reload_requested or reload_pending) and ammo < capacity and reload_left <= 0.0:
 		reload_left = reload_seconds
@@ -74,6 +75,7 @@ func prepare(command, dt: float) -> void:
 			if command.primary_held and raise_amount >= 1.0: charge = minf(charge + dt / CHARGE_TIME, 1.0)
 			if command.primary_released: _charge_release = true
 			wants_fire = _charge_release
+		Mode.STREAM: wants_fire = command.primary_held
 	wants_fire = wants_fire and not command.head_look
 	var aiming: bool = command.fps_aim or wants_fire or (mode == Mode.CHARGE and command.primary_held)
 	if aiming: hold_left = 0.7
@@ -91,6 +93,16 @@ func authorize(snapshot, tick: int) -> bool:
 	elif ammo <= 0: last_rejection = "empty"
 	elif not snapshot.authorizes(tick): last_rejection = "muzzle invalid, unreachable, or stale"
 	return last_rejection.is_empty()
+
+## STREAM: the beam is on this tick; heat builds, full heat forces a reload.
+func stream_tick(dt: float) -> void:
+	state = State.FIRING
+	heat += dt / STREAM_HEAT_TIME
+	if heat >= 0.999:
+		heat = 1.0
+		overheated = true
+		reload_pending = true
+		if ammo >= capacity: ammo = capacity - 1 # request path needs a non-full magazine to start the reload
 
 ## Energy this shot takes from the shared magazine (charge shots cost more, capped by what is left).
 func shot_cost() -> int:

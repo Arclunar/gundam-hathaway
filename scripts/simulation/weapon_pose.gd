@@ -45,6 +45,7 @@ var recoil_t := 1.0
 var recoil_peak := 0.0
 var recoil_env := 0.0 # also read by the first-person camera (not bone-mounted)
 
+var aim_from_tip := false # fallback rig (no Weapon.R): direction = tip -> aim point
 func bind(body) -> void:
 	host = body
 	sk = body._model_skel
@@ -57,9 +58,13 @@ func bind(body) -> void:
 	head = sk.find_bone("Head") # optional
 	spine = sk.find_bone("Spine")
 	shoulder_r = sk.find_bone("Shoulder.R")
-	if mini(mini(upper,lower),mini(hand,gun)) < 0: return
-	var geometry: Dictionary = Geometry.weapon_geometry(body)
-	if geometry.is_empty(): return
+	var geometry: Dictionary = Geometry.weapon_geometry(body) if gun >= 0 else {}
+	if geometry.is_empty() and hand >= 0: # 12-11 Penelope: no Weapon.R rig; the rifle is rigid parts under Hand.R
+		geometry = _hand_rifle_geometry(body, hand)
+		if not geometry.is_empty():
+			gun = hand
+			aim_from_tip = true
+	if mini(mini(upper,lower),mini(hand,gun)) < 0 or geometry.is_empty(): return
 	var rest: Transform3D = body.global_transform.affine_inverse()*sk.global_transform*sk.get_bone_global_rest(gun)
 	tip_local = rest.affine_inverse() * geometry.tip
 	axis_local = (rest.basis.inverse()*geometry.axis).normalized()
@@ -69,6 +74,35 @@ func bind(body) -> void:
 	for connection in player.get_signal_connection_list("mixer_applied"):
 		player.disconnect("mixer_applied",connection.callable)
 	available = true
+
+## Rigid-part models (Penelope): the rifle = the longest part meshes skinned to bones below Hand.R (fingers are short).
+func _hand_rifle_geometry(body, hand_bone: int) -> Dictionary:
+	var points: Array[Vector3] = []
+	for mi: MeshInstance3D in body.model_root.find_children("*", "MeshInstance3D", true, false):
+		if mi.mesh == null or mi.skin == null: continue
+		var extent := mi.mesh.get_aabb().size
+		if maxf(extent.x, maxf(extent.y, extent.z)) < body.profile.model_native_height * 0.12: continue
+		var xf: Transform3D = body.global_transform.affine_inverse() * mi.global_transform
+		for surface in mi.mesh.get_surface_count():
+			var arrays := mi.mesh.surface_get_arrays(surface)
+			var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+			var bones: PackedInt32Array = arrays[Mesh.ARRAY_BONES]
+			var weights: PackedFloat32Array = arrays[Mesh.ARRAY_WEIGHTS]
+			if vertices.is_empty() or bones.is_empty(): continue
+			var stride: int = bones.size() / vertices.size()
+			var slot := 0
+			for k in stride: if weights[k] > weights[slot]: slot = k
+			var b: int = mi.skin.get_bind_bone(bones[slot])
+			if b < 0: b = sk.find_bone(str(mi.skin.get_bind_name(bones[slot])))
+			var under := false
+			while b >= 0 and not under:
+				under = b == hand_bone
+				b = sk.get_bone_parent(b)
+			if not under: continue
+			for v in vertices: points.append(xf * v)
+	var g := Geometry.pca_tip(points)
+	if not g.is_empty(): print("WEAPON_POSE hand rifle: %d points, axis %s, tip %s" % [points.size(), g.axis, g.tip])
+	return g
 
 func _world(bone: int) -> Transform3D:
 	return sk.global_transform*sk.get_bone_global_pose(bone)
@@ -192,6 +226,8 @@ func evaluate(command, raised: float, target: Vector3, dt: float):
 	result.transform = _world(gun)
 	result.transform.origin = result.transform * tip_local
 	result.forward = (_world(gun).basis*axis_local).normalized()
+	# 12-11 Penelope: her muzzle_R helper is not on the barrel axis, so the beam leaves the tip toward the aim point
+	if aim_from_tip and (target - result.transform.origin).length_squared() > 1.0: result.forward = (target - result.transform.origin).normalized()
 	result.alignment_error = result.forward.angle_to(raw)
 	result.valid = result.transform.origin.is_finite()
 	result.raised = raised >= 0.999

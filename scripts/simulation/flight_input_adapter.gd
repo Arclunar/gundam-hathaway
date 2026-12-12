@@ -26,7 +26,7 @@ var fps_aim := false
 var automatic_fire_control := true
 var aim_delta := Vector2.ZERO
 var aim_mode := 0 # AimController.Mode. shortcut: session-only (F5); persist in the settings page at S6
-var side_held := false # RMB + front side button (XBUTTON2) = forced independent aim
+var side_held := false # front side button (XBUTTON2) held = vulcan (12-11 user; was forced independent aim)
 var shield_held := false # back side button (XBUTTON1) held = shield up
 var saber_edge := false
 var wheel_steps := 0 # D7 rifle mode
@@ -149,7 +149,7 @@ func sample(tick_id: int, delta: float, _maximum_rate: float):
 	if mouse_flight and not head_look:
 		command.turn_request = Vector2(-mouse_delta.x, -mouse_delta.y) * mouse_sensitivity
 	command.cruise = cruise
-	command.vulcan_held = is_down("vulcan")
+	command.vulcan_held = is_down("vulcan") or side_held
 	command.saber_pressed = saber_edge
 	command.rifle_mode_step = wheel_steps
 	wheel_steps = 0
@@ -184,7 +184,6 @@ func sample(tick_id: int, delta: float, _maximum_rate: float):
 	command.fps_aim = fps_aim
 	command.automatic_fire_control = automatic_fire_control
 	command.aim_delta = aim_delta
-	command.force_independent = fps_aim and side_held
 	command.aim_mode = aim_mode
 	aim_delta = Vector2.ZERO
 	mouse_delta = Vector2.ZERO

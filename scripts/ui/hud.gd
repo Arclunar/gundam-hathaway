@@ -1333,6 +1333,8 @@ func _draw_third_person() -> void:
 
 
 func _draw() -> void:
+	var wb := get_node_or_null("WBlockSprite")
+	if wb != null: wb.visible = false # PERF 12-11：弹仓块缓存贴图，本帧 weapons() 画到它时才重新显示
 	if perf_off.has("hud_draw"): return
 	_tq_depth = 0 # 上一帧若中途报错没走到 _text_batch_end，这里兜底，不让文字一直攒着不画
 	_tq.clear()

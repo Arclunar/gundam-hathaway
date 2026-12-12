@@ -105,6 +105,7 @@ var missiles_launched := 0 # Simulation count (micro + funnel), for tests
 
 func initialize_simulation() -> void:
 	dynamics.config.top_speed = profile.player_top_speed()
+	profile.vulcan_damage *= Tuning.f("xi.vulcan_damage_mult", 5.0) # 12-11 user: stronger vulcan
 	dynamics.reset(global_position, global_basis)
 	input_adapter.mouse_sensitivity = dynamics.config.mouse_sensitivity
 	assist_on = false
@@ -182,7 +183,7 @@ func _physics_process(delta: float) -> void:
 		input_adapter.clear()
 		combat.cancel_requests()
 	_input_allowed = allowed
-	command = input_adapter.sample(Engine.get_physics_frames(), delta, dynamics.config.max_angular_rate)
+	command = preload("res://scripts/testbed/replay.gd").filter_command(self, input_adapter.sample(Engine.get_physics_frames(), delta, dynamics.config.max_angular_rate)) # 12-11 record / replay
 	if is_instance_valid(camera):
 		command.aim_ray_origin = camera.global_position
 		command.aim_ray_direction = -global_basis.z
@@ -201,6 +202,7 @@ func _physics_process(delta: float) -> void:
 	command.speed_scale = lerpf(1.0, CRUISE_SPEED_SCALE, cruise_morph) # cruise form raises the speed limit smoothly
 	command.accel_scale = lerpf(1.0, CRUISE_ACCEL_SCALE, cruise_morph) # 12-10 user
 	command.turn_scale = lerpf(1.0, CRUISE_TURN_SCALE, cruise_morph) # 12-10 user
+	command.brake_as_reverse = cruise_morph
 	_tick_weapons(delta) # existing vulcan/funnel/shield cooldowns and timers (Classic weapon clocks)
 	if infinite_ammo: flare_count = flare_mag_size()
 	if command.flare_pressed: deploy_flares() # X
@@ -261,6 +263,13 @@ func _physics_process(delta: float) -> void:
 	_tick_fire_control_lock(delta)
 	weapon_pose.look_override = Vector2(-camera.orbit.x, -camera.orbit.y) if (is_instance_valid(camera) and camera.has_method("orbiting") and camera.orbiting()) else null
 	muzzle_snapshot = weapon_pose.evaluate(command,combat.raise_amount,aim_target,delta)
+	if not weapon_pose.available and combat.raise_amount >= 0.999: # 12-11 Penelope: no Weapon.R rig -> fire from the profile's rifle muzzle
+		var m: Vector3 = _muzzle_local[0] if not _muzzle_local.is_empty() else Vector3(profile.target_height * 0.2, profile.target_height * 0.1, -profile.target_height * 0.3)
+		muzzle_snapshot.transform = Transform3D(global_basis, global_transform * m)
+		muzzle_snapshot.forward = (aim_target - muzzle_snapshot.transform.origin).normalized()
+		muzzle_snapshot.valid = muzzle_snapshot.forward.is_finite() and muzzle_snapshot.forward.is_normalized()
+		muzzle_snapshot.raised = true
+		muzzle_snapshot.source = "profile muzzle fallback (no rigid rifle rig)"
 	if muzzle_snapshot.valid:
 		actual_aim_point = muzzle_snapshot.transform.origin+muzzle_snapshot.forward*10000.0
 		var barrel_query := PhysicsRayQueryParameters3D.create(muzzle_snapshot.transform.origin,actual_aim_point)
@@ -276,7 +285,77 @@ func _physics_process(delta: float) -> void:
 	rifle_reloading = combat.reload_left > 0.0
 	reload_timer = combat.reload_left
 
+## 12-11 user: STREAM rifle mode, a continuous beam that destroys a Gustav in about STREAM_KILL_S of contact.
+const STREAM_KILL_S := 0.5
+const STREAM_TRACK_RAD_S := 1.5 # max sweep rate of the stream beam toward its target (~86 deg/s)
+var _stream_dir := Vector3.ZERO
+var _stream_target: Node3D
+var _stream_had_target := false
+var _stream_beam: Node3D # one continuous beam (XiBeam.sustain), freed by its own fade once firing stops
+## 12-11 user: one continuous beam sound. The shot's attack plays once, then its steady middle (0.42-0.72 s of
+## 光束发射.wav) ping-pong loops until the beam stops. shortcut: no dedicated hum asset; swap the stream when art supplies one.
+var _stream_hum: AudioStreamPlayer
+var _stream_hum_left := 0.0 # beam must be refreshed within this time or the hum stops
+
+func _stream_hum_on() -> void:
+	_stream_hum_left = 0.08
+	if _stream_hum == null:
+		var src := Audio.get_stream_for("xi_beam_rifle") as AudioStreamWAV
+		if src == null: return
+		var s := src.duplicate() as AudioStreamWAV
+		s.loop_mode = AudioStreamWAV.LOOP_PINGPONG
+		s.loop_begin = int(0.42 * s.mix_rate)
+		s.loop_end = int(0.72 * s.mix_rate)
+		_stream_hum = AudioStreamPlayer.new()
+		_stream_hum.stream = s
+		_stream_hum.volume_db = -6.0 + SoundBank.gain_db("xi_beam_rifle")
+		_stream_hum.bus = Audio._bus_for("xi_beam_rifle")
+		add_child(_stream_hum)
+	if not _stream_hum.playing: _stream_hum.play()
+
+func _tick_stream_hum(delta: float) -> void:
+	if _stream_hum == null or not _stream_hum.playing: return
+	_stream_hum_left -= delta
+	if _stream_hum_left <= 0.0: _stream_hum.stop()
+
+func _tick_stream(delta: float) -> void:
+	if not (is_instance_valid(projectile_container) and combat.authorize(muzzle_snapshot, command.tick_id)): return
+	var origin: Vector3 = muzzle_snapshot.transform.origin
+	# 12-11 user: the beam keeps correcting onto the target while it fires (turn-rate limited sweep), instead of
+	# staying where it started. Goal = fire-control target, else the lock target, else the aim point.
+	# 12-11 user: the beam sticks to the target it started on; once that target dies it holds its direction (no
+	# snap to the next lock) until the trigger is released and pressed again.
+	var fresh: bool = not is_instance_valid(_stream_beam) or _stream_beam.age >= XiBeam.HOLD or _stream_dir == Vector3.ZERO
+	if fresh:
+		_stream_dir = muzzle_snapshot.forward
+		_stream_target = fc_target if fc_locked() else (lock.target if is_instance_valid(lock) and is_instance_valid(lock.target) and lock.target.alive else null)
+		_stream_had_target = _stream_target != null
+	var goal := Vector3.ZERO
+	if is_instance_valid(_stream_target) and _stream_target.alive: goal = _stream_target.global_position
+	elif not _stream_had_target and desired_aim_point != Vector3.ZERO: goal = desired_aim_point
+	var want: Vector3 = (goal - origin).normalized() if goal != Vector3.ZERO else _stream_dir
+	var ang := _stream_dir.angle_to(want)
+	if ang > 0.0001: _stream_dir = _stream_dir.slerp(want, minf(1.0, STREAM_TRACK_RAD_S * delta / ang)).normalized()
+	var dir: Vector3 = _stream_dir
+	var result := XiBeam.hitscan(self, origin, dir, XiBeam.RANGE)
+	var victim = result["collider"]
+	if victim != null and victim != self and (not victim.has_method("is_hostile_to") or victim.is_hostile_to(self)):
+		var hp_max: float = float(victim.get("max_hp")) if victim.get("max_hp") != null else 500.0
+		if victim.has_method("take_damage"): victim.take_damage(hp_max / STREAM_KILL_S * delta * damage_mult, self, Damage.Type.BEAM)
+		last_hit_msec = Time.get_ticks_msec()
+		last_hit_tick = command.tick_id
+	else: victim = null
+	if is_instance_valid(_stream_beam) and _stream_beam.age < XiBeam.HOLD: _stream_beam.sustain(origin, dir, result["point"])
+	else: _stream_beam = XiBeam.spawn(projectile_container, self, origin, dir, result["point"], false, 0.8, profile.id == SuitProfile.Id.PENELOPE)
+	_stream_hum_on()
+	last_beam = {"tick": command.tick_id, "origin": origin, "point": result["point"], "collider": victim, "charge": 0.0, "mode": combat.mode, "kill": false}
+	combat.stream_tick(delta)
+
 func _tick_beam(delta: float) -> void:
+	_tick_stream_hum(delta)
+	if combat.mode == Combat.Mode.STREAM and charge_left <= 0.0:
+		_tick_stream(delta)
+		return
 	if charge_left > 0.0:
 		charge_left -= delta
 		if is_instance_valid(_charge_sprite) and muzzle_snapshot.valid:
@@ -408,7 +487,7 @@ func _release_beam() -> void:
 		last_hit_msec = Time.get_ticks_msec()
 		last_hit_tick = command.tick_id
 	else: victim = null
-	XiBeam.spawn(projectile_container, self, origin, dir, result["point"], victim != null, 1.0 + CHARGE_WIDTH_GAIN*charged)
+	XiBeam.spawn(projectile_container, self, origin, dir, result["point"], victim != null, 1.0 + CHARGE_WIDTH_GAIN*charged, profile.id == SuitProfile.Id.PENELOPE)
 	last_beam = {"tick": command.tick_id, "origin": origin, "point": result["point"], "collider": victim, "charge": charged, "mode": combat.mode, "kill": kill}
 	combat.committed(muzzle_snapshot)
 	if infinite_ammo and combat.ammo <= 0: combat.ammo = combat.capacity # R9: refill the instant it runs dry (heat / charge / R stay)
@@ -427,8 +506,14 @@ func _tick_secondary_weapons(delta: float) -> void:
 	_tick_saber_combo(delta)
 	weapon_pose.slashing = slash_left > 0.0
 	_tick_missiles(delta, target)
+	# 12-11 user: Penelope test - the back side button fires the twin shoulder mega particle cannons instead of the shield.
+	if profile.id == SuitProfile.Id.PENELOPE:
+		mega_cd_left = maxf(0.0, mega_cd_left - delta)
+		if command.shield_held and not _shield_was_held: _fire_mega_cannons(target)
+		_tick_mega_cannons(delta)
+		_shield_was_held = command.shield_held
 	# Shield: held = up; firing still allowed; locked while slashing.
-	if command.shield_held and slash_left <= 0.0:
+	elif command.shield_held and slash_left <= 0.0:
 		if not _shield_was_held:
 			if raise_shield(): play_model_action(_shield_clip("shield_up"))
 		if shield_up:
@@ -442,6 +527,59 @@ func _tick_secondary_weapons(delta: float) -> void:
 		if shield_up:
 			shield_timer = 0.0001 # existing _tick_shield lowers it and starts the cooldown
 			play_model_action(_shield_clip("shield_down"))
+
+var MEGA_DAMAGE: float = Tuning.f("penelope.mega_damage", 2000.0) # per barrel per shot
+var MEGA_WIDTH: float = Tuning.f("penelope.mega_width_mult", 2.5) # x the Xi rifle beam width
+var MEGA_COOLDOWN: float = Tuning.f("penelope.mega_cooldown_s", 6.0)
+var mega_cd_left := 0.0
+
+## 12-11 user: press = both shoulder cannons fire at once, drawn like the Xi rifle shot (charge flash + beam) but
+## thicker and pink; then MEGA_COOLDOWN. Muzzles sit above the upper-arm bones.
+## shortcut: the movie model has no named cannon bones; the offset is estimated, move it if the beams start off the barrels.
+var _mega_charge_left := 0.0
+var _mega_sprites := []
+
+func _fire_mega_cannons(_target: Node3D) -> void:
+	if mega_cd_left > 0.0 or _mega_charge_left > 0.0 or slash_left > 0.0 or not is_instance_valid(projectile_container): return
+	mega_cd_left = MEGA_COOLDOWN
+	_mega_charge_left = BEAM_CHARGE # the Xi shot's 70 ms muzzle build-up, then the beam
+	for k in 2:
+		var spr := Sprite3D.new()
+		spr.texture = XiBeam.MUZZLE_FLARE_NOSTAR
+		spr.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		spr.shaded = false
+		spr.modulate = Color(1.0, 0.45, 0.85)
+		projectile_container.add_child(spr)
+		_mega_sprites.append(spr)
+
+func _mega_muzzle(bone: String) -> Vector3:
+	var at: Vector3 = rig_anchor(bone)
+	if at == Vector3.ZERO: at = Vector3((-0.25 if bone.ends_with("L") else 0.25) * profile.target_height, profile.target_height * 0.3, 0.0)
+	return global_transform * (at + Vector3.UP * profile.target_height * 0.12)
+
+const MEGA_BONES := ["UpperArm.L", "UpperArm.R"]
+func _tick_mega_cannons(delta: float) -> void:
+	if _mega_charge_left <= 0.0: return
+	_mega_charge_left -= delta
+	var k_glow := 1.0 - maxf(_mega_charge_left, 0.0) / BEAM_CHARGE
+	for k in _mega_sprites.size():
+		if is_instance_valid(_mega_sprites[k]):
+			_mega_sprites[k].global_position = _mega_muzzle(MEGA_BONES[k])
+			_mega_sprites[k].pixel_size = XiBeam.capped_pixel_size(_mega_sprites[k], CHARGE_MAX_M * 1.6 * lerpf(0.3, 1.0, k_glow), 0.05)
+	if _mega_charge_left > 0.0: return
+	for spr in _mega_sprites: if is_instance_valid(spr): spr.queue_free()
+	_mega_sprites.clear()
+	for bone in MEGA_BONES:
+		var origin := _mega_muzzle(bone)
+		var dir := -global_basis.z # 12-11 user: the shoulder cannons fire straight ahead along the body
+		var result := XiBeam.hitscan(self, origin, dir, XiBeam.CHARGE_RANGE)
+		var victim = result["collider"]
+		var hit: bool = victim != null and victim != self and victim.has_method("take_damage") and (not victim.has_method("is_hostile_to") or victim.is_hostile_to(self))
+		if hit:
+			victim.take_damage(MEGA_DAMAGE * damage_mult, self, Damage.Type.BEAM)
+			last_hit_msec = Time.get_ticks_msec()
+		XiBeam.spawn(projectile_container, self, origin, dir, result["point"], hit, MEGA_WIDTH, true)
+	Audio.play_self("xi_beam_rifle", 0.0, 0.8)
 
 ## D2 / mot006 §6: in cruise form the shield plays the *_cruise clips so the wings stay deployed.
 func _shield_clip(base: String) -> String:
@@ -984,6 +1122,7 @@ func _sync_cockpit_shield() -> void:
 		if want:
 			for mi in _cockpit_shield_src: mi.global_transform = _cockpit_shield_src[mi].global_transform
 
+var _penelope_pose := preload("res://scripts/flight/penelope_accel_pose.gd").new()
 func _update_visuals(delta: float) -> void:
 	_sync_cockpit_shield()
 	# R7-H: own nav lights off (they sit on placeholder-rig anchors and float beside the movie model); enemies keep theirs.
@@ -1008,6 +1147,9 @@ func _update_visuals(delta: float) -> void:
 		elif dir == "d" and not anim_has("fly_d"): vertical_pitch = 10.0
 		_lean = lerpf(_lean, -LEAN_MAX_DEG * sqrt(forward_ratio) + 6.0 * clampf(-speed_ratio / 0.2, 0.0, 1.0) - (6.0 if fm.boosting else 0.0) + vertical_pitch, 1.0 - exp(-LEAN_RESPONSE * delta))
 		model_pivot.rotation_degrees = Vector3(flight_pitch_deg + _lean + intent.z * 5.0, 0.0, -intent.x * 6.0)
+		if profile.id == SuitProfile.Id.PENELOPE: # 12-11 美术师: acceleration pose + tail whip (penelope_accel_pose.gd)
+			model_pivot.rotation_degrees += _penelope_pose.step(velocity, global_basis, delta, alive)
+			if _form_weld != null and "tail_angles" in _form_weld: _form_weld.tail_angles = _penelope_pose.tail # applied after the mixer by weld()
 	# G7: reuse the saber hit reaction for any hit on the Simulation Xi.
 	if is_instance_valid(spin_pivot): spin_pivot.rotation_degrees = melee_hit_reaction.step(delta)
 	_sync_xi_plumes()

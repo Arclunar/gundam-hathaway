@@ -196,3 +196,47 @@ static func _row(label: String, s: Dictionary) -> String:
 	return "%-48s fps %5.1f | frame %5.1f ms (worst %5.1f) | process %5.2f ms | physics %5.2f ms | nodes %d missiles %d particles %d lights %d audio3d %d draw %d" % [
 		label, s["fps"], s["frame_ms"], s["worst_ms"], s["process_ms"], s["physics_ms"],
 		p["nodes"], p["missiles"], p["particles"], p["lights"], p["audio"], p["draw"]]
+
+## 12-10 user: "新一波敌人出现的时候会卡住几秒". Times the wave spawn (clear + spawn) several times, and the model load alone.
+static func spawn_probe(tb: Node) -> void:
+	var tree: SceneTree = tb.get_tree()
+	await _settle(tree, 1.0)
+	var model := "res://assets/models/gustav_upgrade/gustav_upgrade.glb"
+	for i in 3:
+		await tree.process_frame
+		var t := Time.get_ticks_usec()
+		tb._spawn_wave_staggered() # the game's wave path: one Gustav per frame
+		var spawn_ms := (Time.get_ticks_usec() - t) / 1000.0
+		var worst := 0.0
+		var last := t
+		for f in 30: # frames during and right after the spawn (incl. first render of the new models)
+			await tree.process_frame
+			var now := Time.get_ticks_usec()
+			worst = maxf(worst, (now - last) / 1000.0)
+			last = now
+		print("SPAWN_PROBE wave %d: first spawn call %.1f ms, worst frame %.1f ms, enemies %d" % [i, spawn_ms, worst, tb.enemy_nodes.size()])
+	var t2 := Time.get_ticks_usec()
+	var r := ResourceLoader.load(model)
+	print("SPAWN_PROBE model load alone %.1f ms (cached before: kept by the probe now)" % ((Time.get_ticks_usec() - t2) / 1000.0))
+	r = null
+	tree.quit(0)
+
+## 12-11 user: "巡航模式下右键瞄准时机体会晃动". Cruise + RMB aim, steady mouse; logs body/model motion per tick.
+static func cruise_aim_probe(tb: Node) -> void:
+	var tree: SceneTree = tb.get_tree()
+	var p = tb.player
+	var ia = p.input_adapter
+	await _settle(tree, 0.5)
+	ia.cruise = "--probe-ms" not in OS.get_cmdline_user_args()
+	for k in ia.bindings["forward"]: ia.held[k] = true
+	for i in 240: await tree.physics_frame
+	ia.fps_aim = true
+	var phase := ["aim_still", "aim_turn"]
+	for ph in phase:
+		for i in 120:
+			if ph == "aim_turn": ia.aim_delta = Vector2(1.5, 0.0)
+			await tree.physics_frame
+			if i % 4 == 0:
+				var e: Vector3 = p.global_basis.get_euler() * 57.2958
+				print("CAP %s %03d yaw %.2f pitch %.2f roll %.2f | w %.3f | pivot %s | lean %.2f | act %s | zone %s herr %.2f | v %.0f morph %.2f" % [ph, i, e.y, e.x, e.z, p.dynamics.angular_velocity.length(), str(p.model_pivot.rotation_degrees.snapped(Vector3.ONE * 0.1)), p._lean, p.model_fsm.current_action() if p.model_fsm != null else "-", p.aim.zone, rad_to_deg(p.aim.h_error), p.dynamics.linear_velocity.length(), p.cruise_morph])
+	tree.quit(0)

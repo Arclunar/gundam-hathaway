@@ -15,6 +15,7 @@ var turn_scale := 1.0 # 12-10 user: cruise x1.5 body rate
 var cruise := false # Z toggle request
 var boost := false
 var brake := false
+var brake_as_reverse := 0.0 # 12-11 user: cruise Ctrl brake = full reverse key (0 normal .. 1 cruise)
 var primary_pressed := false
 var primary_held := false
 var primary_released := false

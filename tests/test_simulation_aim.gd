@@ -98,7 +98,7 @@ func _initialize() -> void:
 	click.pressed = true
 	click.button_index = MOUSE_BUTTON_XBUTTON2
 	adapter.feed(click)
-	check(not adapter.sample(1, 0.016, 1.4).force_independent, "side button alone does nothing (needs RMB)")
+	check(adapter.sample(1, 0.016, 1.4).vulcan_held, "12-11: front side button held fires the vulcan")
 	click.button_index = MOUSE_BUTTON_RIGHT
 	adapter.feed(click)
 	var motion := InputEventMouseMotion.new()
@@ -106,7 +106,7 @@ func _initialize() -> void:
 	motion.screen_relative = motion.relative
 	adapter.feed(motion)
 	var ads = adapter.sample(2, 0.016, 1.4)
-	check(ads.force_independent and ads.turn_request == Vector2.ZERO and ads.aim_delta.x < 0.0 and ads.aim_delta.y > 0.0, "RMB+side forces independent; mouse feeds aim, not the flight target")
+	check(not ads.force_independent and ads.turn_request == Vector2.ZERO and ads.aim_delta.x < 0.0 and ads.aim_delta.y > 0.0, "RMB: mouse feeds aim, not the flight target; side button no longer forces independent")
 	var cycle := InputEventKey.new()
 	cycle.physical_keycode = KEY_F5
 	cycle.pressed = true

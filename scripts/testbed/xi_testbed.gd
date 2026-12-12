@@ -49,7 +49,7 @@ var _approach_notified := {}
 var _enemy_approaching_active := false
 var _enemy_attack_alarm_left := 0.0
 var _alarm_tone_cd := 0.0
-const WAVE_RESPAWN_DELAY_S := 2.5
+const WAVE_RESPAWN_DELAY_S := 10.0 # 12-11 user: next wave 10 s after the last enemy dies
 var wave_number := 1
 var waves_cleared := 0
 var total_kills := 0
@@ -70,6 +70,7 @@ const SIM_GUSTAV_SPEED_SCALE := 0.13 # Gustav slightly slower than Messer / ace 
 const TESTBED_MAGAZINE := 30 # V2-02 testbed-only; SuitProfile data untouched
 var weapon_overlay: Control
 
+const Replay := preload("res://scripts/testbed/replay.gd")
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	Settings.begin_isolated()
@@ -92,6 +93,7 @@ func _ready() -> void:
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(out_dir))
 	DisplayServer.window_set_title("XI / " + MapDef.by_id(launch_settings.map).name_cn)
 	Game.reset()
+	Replay.setup(self) # 12-11 --record / --replay <file>: seed + recorder / player node
 	if enemies_enabled: Game.match_mode = Game.MatchMode.ENDLESS
 	if enemies_enabled and "--perf-no-warmup" not in args: preload("res://scripts/testbed/combat_warmup.gd").run() # 12-10 first-shot hitch
 	Game.active_suit = SuitProfile.Id.XI
@@ -182,6 +184,7 @@ func _ready() -> void:
 		return
 	if "--anim-smoke" in args: await _anim_smoke()
 	if "--combat2-smoke" in args: await _combat2_smoke()
+	if "--penelope-smoke" in args: await preload("res://scripts/testbed/penelope_smoke.gd").run(self) # 12-11
 	if "--cruise-shot" in args: # R7-P: cruise form front / back / side / top captures (Z = input_adapter.cruise)
 		Settings.first_person = false
 		player.input_adapter.cruise = true
@@ -202,6 +205,10 @@ func _ready() -> void:
 	if "--manual-display" in args: # R-NC: does the picture fill a window sized by the user's display settings?
 		for i in 90: await get_tree().process_frame
 		print("MANUAL_DISPLAY os_window=%s window.size=%s viewport=%s visible_rect=%s" % [DisplayServer.window_get_size(), get_window().size, get_viewport().size, get_viewport().get_visible_rect().size])
+	if "--cruise-aim-probe" in args: # 12-11 cruise RMB aim wobble
+		await preload("res://scripts/testbed/perf_probe.gd").cruise_aim_probe(self)
+	if "--spawn-probe" in args: # 12-10 wave spawn hitch
+		await preload("res://scripts/testbed/perf_probe.gd").spawn_probe(self)
 	if "--perf-probe" in args: # 12-10 performance A/B (windowed)
 		await preload("res://scripts/testbed/perf_probe.gd").run(self)
 	if "--r10-probe" in args: # R10 rifle hit-rate measurement (windowed)
@@ -214,7 +221,7 @@ func _ready() -> void:
 func _spawn_player() -> void:
 	player = preload("res://scripts/simulation/xi_simulation_player.gd").new() if simulation_mode else PlayerController.new()
 	player.name = "XiPlayer"
-	player.profile = SuitProfile.xi()
+	player.profile = SuitProfile.penelope() if "--penelope" in OS.get_cmdline_user_args() else SuitProfile.xi() # 12-11 Penelope test
 	player.team = 0
 	player.is_player = true
 	player.display_name = player.profile.display_name
@@ -258,9 +265,23 @@ func _spawn_player() -> void:
 func _spawn_enemies() -> void:
 	_clear_enemies()
 	for i in int(launch_settings.count):
+		_spawn_enemy(i)
+
+## 12-10 user (a new wave froze the game): each Gustav costs ~100 ms to build, so a new wave builds one per frame.
+func _spawn_wave_staggered() -> void:
+	_clear_enemies()
+	for i in int(launch_settings.count):
+		_spawn_enemy(i)
+		await get_tree().process_frame
+		if resetting or not enemies_enabled: return
+
+var _wave_dir := Vector3.FORWARD # direction of the current wave (picked by its first enemy)
+func _spawn_enemy(i: int) -> void:
 		var suit := SuitProfile.by_id(launch_settings.suit)
 		var slowed := simulation_mode and suit.id == SuitProfile.Id.GUSTAV00
 		if slowed: suit.turn_scale *= GUSTAV_SPEED_FACTOR # R11: Gustav only
+		if slowed: suit.ifield_hp = 0.0 # 12-11 user: Gustav I-field off
+		if slowed: suit.rifle_steady_speed = preload("res://scripts/data/sim_tuning.gd").f("gustav.beam_speed_m_s", 1500.0) # 12-11 user: slower beam (AI lead uses the same value)
 		# GUS-001 / GUS-ART-001: only this Simulation fixture opts in; --gustav-baseline
 		# retains the original policy, model, and spawn speed for measured comparison.
 		var upgraded := slowed and "--gustav-baseline" not in OS.get_cmdline_user_args()
@@ -291,6 +312,12 @@ func _spawn_enemies() -> void:
 		var lateral := (float(i) - float(launch_settings.count - 1) * 0.5) * 700.0
 		var spawn_dist := 2200.0 if focus_free else 5500.0
 		var pos: Vector3 = player.global_position + player.right()*lateral + Vector3.UP*(40.0*i) + player.forward()*spawn_dist
+		# 12-11 user: each wave appears as one group from a random direction, not in front of the Xi's view
+		# (the formation keeps its spacing; smokes keep the fixed layout)
+		if not focus_free and not " ".join(OS.get_cmdline_user_args()).contains("-smoke"):
+			if i == 0: _wave_dir = Vector3.FORWARD.rotated(Vector3.UP, randf() * TAU) + Vector3.UP * randf_range(-0.05, 0.05)
+			var side := _wave_dir.cross(Vector3.UP).normalized()
+			pos = player.global_position + _wave_dir * spawn_dist + side * lateral + Vector3.UP * (40.0 * i)
 		if launch_settings.map == MapDef.Id.COLONY_RUINS:
 			var base_foe: Vector3 = world.spawn_point_foe(player.global_position, 85.0, world.match_spawn_radius())
 			var col_offset := float(i) - float(launch_settings.count - 1) * 0.5
@@ -464,7 +491,7 @@ func _process(delta: float) -> void:
 W/S/A/D/Q/E 推进（松开靠空气阻力减速）· Space+A/D 滚转 · 鼠标 = 目标姿态 · Z 巡航形态 %s
 Shift 加大推力 · Ctrl 制动 · X 干扰弹 · 1 霰弹 · 4 拦截弹 · F4 鼠标飞行 %s · 按住中键 转头 · F2 舱内显示机身 · F3 散布圈 · F11 舱内中控
 左键 步枪（滚轮切模式：%s）· 按住 2 火神炮（可与左键同时）· 3 光束军刀（再按连击）· F 导弹（Space+F 单发/连发）
-Tab 切目标 · 后侧键 举盾 · 右键 瞄准（+前侧键 = 独立瞄准）· F5 瞄准 %s · C 火控锁定 %s · R 换弹 | %.1f m/s / %.2f rad/s" % ["开" if adapter.cruise else "关", "开" if adapter.mouse_flight else "关", player.combat.MODE_NAMES[player.combat.mode], ["混合","独立","完全跟随"][adapter.aim_mode], "开" if adapter.automatic_fire_control else "关", player.dynamics.linear_velocity.length(), player.dynamics.angular_velocity.length()]
+Tab 切目标 · 后侧键 举盾 · 右键 瞄准 · 前侧键 按住火神炮· F5 瞄准 %s · C 火控锁定 %s · R 换弹 | %.1f m/s / %.2f rad/s" % ["开" if adapter.cruise else "关", "开" if adapter.mouse_flight else "关", player.combat.MODE_NAMES[player.combat.mode], ["混合","独立","完全跟随"][adapter.aim_mode], "开" if adapter.automatic_fire_control else "关", player.dynamics.linear_velocity.length(), player.dynamics.angular_velocity.length()]
 	else:
 		banner.text = "经典 | F6 切到模拟 | " + banner.text
 	if enemies_enabled:
@@ -481,16 +508,25 @@ func _input(event: InputEvent) -> void:
 	if not event is InputEventKey or not event.pressed or event.echo: return
 	match event.physical_keycode:
 		KEY_F6:
+			if Replay.mode != "":
+				# 12-11: F6 swaps in the Classic controller, which reads the keyboard directly and is not recorded.
+				if is_instance_valid(hud): hud.notify.push("replay_f6", hud.notify.Kind.INFO, "录制/回放中", "录制或回放期间不能用 F6 切换到经典模式", 2.5)
+				get_viewport().set_input_as_handled()
+				return
 			if not resetting:
 				if simulation_mode: player.clear_simulation_input()
 				simulation_mode = not simulation_mode
 				_reset()
 			get_viewport().set_input_as_handled()
 		KEY_F7:
+			if Replay.mode == "play": return
+			Replay.event("reset")
 			if not resetting: _reset()
 			get_viewport().set_input_as_handled()
 		KEY_N: # respawn enemies (F is the missile key)
-			if enemies_enabled and not resetting and not get_tree().paused: _spawn_enemies()
+			if Replay.mode != "play" and enemies_enabled and not resetting and not get_tree().paused:
+				Replay.event("respawn")
+				_spawn_enemies()
 		KEY_F12, KEY_END:
 			if not resetting:
 				_toggle_scoreboard(not scoreboard_open)
@@ -542,6 +578,7 @@ func _reset() -> void:
 	print("XI_TESTBED_RESET")
 
 func _tick_wave_respawn(delta: float) -> void:
+	if Replay.mode == "play": return # waves come from the recorded "wave" events, on their recorded ticks
 	if not enemies_enabled or int(launch_settings.get("count", 0)) <= 0 or focus_free or scoreboard_open or resetting:
 		return
 	var alive_count := 0
@@ -560,7 +597,8 @@ func _tick_wave_respawn(delta: float) -> void:
 	if _wave_respawn_left <= 0.0:
 		_wave_respawn_left = -1.0
 		wave_number += 1
-		_spawn_enemies()
+		Replay.event("wave")
+		_spawn_wave_staggered()
 		Audio.play_self("ui_confirm", -4.0)
 		if is_instance_valid(hud):
 			hud.notify.push("wave_new", hud.notify.Kind.HIT, "NEW ENEMIES DETECTED", "新的敌人出现了！（第 %d 波 · %s ×%d）" % [wave_number, enemy_label, int(launch_settings.count)], 3.0)
@@ -1544,7 +1582,7 @@ func _r11_one_shot() -> void:
 	player.combat.mode = player.combat.Mode.AUTO
 	player.combat.heat = 0.0
 	player.spread_hit_bloom = 0.0
-	var full: bool = e.hp >= e.max_hp - 0.01 and e.ifield_hp > 0.0
+	var full: bool = e.hp >= e.max_hp - 0.01 # 12-11: Gustav I-field is off in Simulation
 	var hits := [0]
 	var on_beam := func(): if player.last_beam.get("collider") == e: hits[0] += 1
 	player.beam_fired.connect(on_beam)

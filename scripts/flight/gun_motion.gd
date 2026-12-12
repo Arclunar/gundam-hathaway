@@ -39,6 +39,10 @@ static func weapon_geometry(body) -> Dictionary:
 			if bone_name.is_empty(): bone_name = str(body._model_skel.get_bone_name(mi.skin.get_bind_bone(bind)))
 			if bone_name != "Weapon.R" and not (bone_name == "Hand.R" and long_mesh): continue
 			for vertex in vertices: points.append(xf * vertex)
+	return pca_tip(points)
+
+## Long axis (power iteration, pointing forward-ish) and the mean of the 2 % farthest points along it.
+static func pca_tip(points: Array[Vector3]) -> Dictionary:
 	if points.size() < 20: return {}
 	var center := Vector3.ZERO
 	for point in points: center += point

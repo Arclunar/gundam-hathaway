@@ -21,7 +21,8 @@ var screen_updates := 0
 var touch_console
 
 static func supports(id: int) -> bool:
-	return id in [SuitProfile.Id.XI, SuitProfile.Id.XI_FINAL]
+	# 12-11 user: the Penelope Simulation test (--penelope) uses the Xi cockpit and F9 console too
+	return id in [SuitProfile.Id.XI, SuitProfile.Id.XI_FINAL] or (id == SuitProfile.Id.PENELOPE and "--penelope" in OS.get_cmdline_user_args())
 
 static func relative_eye(body_basis: Basis, world_eye: Basis) -> Basis:
 	return (body_basis.inverse() * world_eye).orthonormalized()

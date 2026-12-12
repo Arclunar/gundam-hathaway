@@ -290,7 +290,7 @@ func weapons(h) -> void:
 	panel(h,r,"")
 	if combat != null:  # below the rows at 0.7x: the in-cabin right screen is drawn over the HUD left of ~x 0.84
 		var f: float = h.size.y / 2160.0 * 0.7
-		if not h.perf_off.has("ro_wblock"): preload("res://scripts/ui/xi_weapon_block.gd").draw(h, h._font, Vector2(r.end.x - 760.0 * f, r.end.y + 12.0), f, combat)
+		if not h.perf_off.has("ro_wblock"): preload("res://scripts/ui/xi_weapon_block.gd").draw_cached(h,h._font, Vector2(r.end.x - 760.0 * f, r.end.y + 12.0), f, combat)
 	var y := r.position.y+40
 	for entry: Dictionary in rows:
 		row(h,r,y,entry.name,entry.value,entry.get("col",INK))

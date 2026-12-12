@@ -773,9 +773,11 @@ func _check_intercept() -> void:
 			o_a = o_b
 		if not Ballistics.swept_bounds_overlap(my_a,my_b,o_a,o_b,INTERCEPT_RADIUS):continue
 		if Ballistics.segment_distance(my_a, my_b, o_a, o_b) <= INTERCEPT_RADIUS:
-			# 对撞：两发一起炸，弹体不留
-			o.intercept()
-			intercept()
+			# 对撞：两发一起炸，弹体不留。12-11 用户：4 键拦截击毁要正常爆炸且伤人；
+			# 来袭弹的爆炸记在拦截方名下，只伤拦截方的敌人（不炸到自己）
+			o.shooter = shooter
+			o._detonate(true)
+			_detonate(true)
 			return
 
 

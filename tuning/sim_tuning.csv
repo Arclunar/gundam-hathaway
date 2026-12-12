@@ -26,6 +26,7 @@ wreck.fall_chance,0.4,敌机被击毁时起火坠落的概率（其余为空中�
 xi.cruise_speed_scale,1.5,巡航形态极速倍率
 xi.cruise_accel_scale,2,巡航形态加速度倍率（极速不变）
 xi.cruise_turn_scale,1.5,巡航形态转向角速度倍率
+xi.vulcan_damage_mult,5,柯西火神炮伤害倍率（每发伤害 = 原值 × 此值）
 xi.flak_rounds,6,1 键空中霰弹数量
 xi.flak_cooldown_s,1.5,霰弹冷却（秒）
 xi.flak_radius_m,60,霰弹毁伤半径（米）
@@ -33,3 +34,10 @@ xi.flak_speed_mps,1050,霰弹飞行速度（米/秒）
 xi.missile_turn_rate_rad_s,8.5,柯西导弹最大转向角速度（弧度/秒）
 xi.missile_turn_accel_rad_s2,12,柯西导弹转向角加速度（弧度/秒²；越小越平滑，0=关闭平滑）
 gustav.bazooka_turn_accel_rad_s2,1,古斯塔夫火箭弹转向角加速度（弧度/秒²；越小越平滑，0=关闭平滑）
+gustav.beam_speed_m_s,1500,古斯塔夫光束步枪弹速（米/秒，匀速；原为先2880后极快）
+gustav.beam_width_mult,0.5,古斯塔夫光束粗细（柯西步枪光束的倍数）
+gustav.beam_bolt_len_m,260,古斯塔夫光束光柱长度（米）
+# 佩涅罗佩（测试机）,,
+penelope.mega_damage,2000,肩部米加粒子炮每门每发伤害
+penelope.mega_width_mult,2.5,米加粒子炮光束粗细（柯西步枪光束的倍数）
+penelope.mega_cooldown_s,6,米加粒子炮冷却（秒）

@@ -21,9 +21,20 @@ const UpgradeFX := preload("res://scripts/ai/gustav_upgrade_fx.gd")
 const VULCAN_LIFETIME_JITTER_MAX := 0.2
 const NuSpecW1 := preload("res://scripts/data/nu_spec.gd")
 
+## 12-11 user: Xi vulcan hits put the Gustav in a hit state that throws its aim off (the motion layer already
+## shakes the body on `damaged`). The aim point wanders by SUPPRESS_SPREAD x target distance while it lasts.
+const SUPPRESS_S := 0.8
+const SUPPRESS_SPREAD := 0.12
+var suppressed_left := 0.0
+var _suppress_offset := Vector3.ZERO
+
+func _on_suppress_hit(_amount: float, _source: Node3D, damage_type: int) -> void:
+	if damage_type == Damage.Type.VULCAN: suppressed_left = SUPPRESS_S
+
 func _aim_pos() -> Vector3:
 	# World origin is a valid observed position, not an uninitialized sentinel.
-	return _lag_pos if is_instance_valid(observed_target) else global_position
+	if not is_instance_valid(observed_target): return global_position
+	return _lag_pos + _suppress_offset * global_position.distance_to(_lag_pos) if suppressed_left > 0.0 else _lag_pos
 
 func _ready() -> void:
 	min_separation = 0.0
@@ -36,11 +47,15 @@ func _ready() -> void:
 	avoidance_side = -1.0 if policy_seed % 2 == 0 else 1.0
 	super._ready()
 	beam_fired.connect(func(): rifle_shots += 1)
+	damaged.connect(_on_suppress_hit)
 	gun_fired.connect(func(): gun_shots += 1)
 	preload("res://scripts/ai/gustav_motion_layer.gd").attach(self) # GUS-M1 视觉动作层（美术师）：移动扰动 / 看目标 / 受击 / 惯性 / 后坐
 
 func _tick_aim_error(delta: float) -> void:
 	lock_evade_cooldown = maxf(0.0, lock_evade_cooldown - delta)
+	suppressed_left = maxf(0.0, suppressed_left - delta)
+	if suppressed_left > 0.0: # new random wander each tick, eased so the aim shakes rather than teleports
+		_suppress_offset = _suppress_offset.lerp(Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1)) * SUPPRESS_SPREAD, 0.25)
 	if not is_instance_valid(_target) or not _target.alive:
 		observed_target = null
 		observed_velocity = Vector3.ZERO
@@ -184,7 +199,8 @@ func _fire_beam_upgraded(trigger: bool, target: Node3D = null, lead := false) ->
 		if projectile_container.get_child_count() > before_count:
 			var proj := projectile_container.get_child(projectile_container.get_child_count() - 1) as Node3D
 			if proj != null:
-				UpgradeFX.attach_rifle_beam(proj, -proj.global_basis.z)
+				# 12-11 user: Xi-style beam, pink, thinner, slower (speed = profile.rifle_steady_speed, set at spawn)
+				preload("res://scripts/simulation/xi_beam_bolt.gd").follow(projectile_container, proj, self, muzzle, Tuning.f("gustav.beam_width_mult", 0.5), Tuning.f("gustav.beam_bolt_len_m", 260.0))
 	return fired
 
 func deploy_flares() -> bool:

@@ -65,6 +65,16 @@ static func muzzle_style(s: Sprite3D, size_m: float) -> float:
 	s.pixel_size = capped_pixel_size(s, size_m, 0.04 if d < 60.0 else 0.06)
 	return lerpf(0.3, 1.0, clampf((d - 20.0) / 40.0, 0.0, 1.0))
 
+## 12-11 Penelope mega particle cannons: the same beam in pink.
+static var _pink: ShaderMaterial
+static func _pink_material() -> ShaderMaterial:
+	if _pink == null:
+		_pink = _shared_material().duplicate()
+		_pink.set_shader_parameter("core_color", Color(1.0, 0.92, 0.98))
+		_pink.set_shader_parameter("halo_color", Color(1.0, 0.30, 0.78))
+		_pink.set_shader_parameter("bloom_color", Color(0.70, 0.10, 0.50))
+	return _pink
+
 static func _shared_material() -> ShaderMaterial:
 	if _material == null:
 		_material = ShaderMaterial.new()
@@ -82,7 +92,7 @@ var _flash: Sprite3D
 var _impact: Array[Sprite3D] = []
 var _impact_age := -1.0
 
-static func spawn(container: Node, shooter: Node3D, from: Vector3, dir: Vector3, end: Vector3, hit: bool, width_mult := 1.0) -> Node3D:
+static func spawn(container: Node, shooter: Node3D, from: Vector3, dir: Vector3, end: Vector3, hit: bool, width_mult := 1.0, pink := false) -> Node3D:
 	var fx: Node3D = preload("res://scripts/simulation/xi_beam.gd").new()
 	fx.host = shooter
 	fx.width_m = WIDTH * width_mult
@@ -96,7 +106,22 @@ static func spawn(container: Node, shooter: Node3D, from: Vector3, dir: Vector3,
 	fx.global_basis = Basis(side, up, side.cross(up)).orthonormalized()
 	fx.host_offset = from - shooter.global_position
 	fx._build(end, hit)
+	if pink: fx._beam.material_override = _pink_material()
 	return fx
+
+## 12-11 STREAM mode: one beam kept alive and re-aimed every tick; once calls stop it fades like a shot.
+func sustain(from: Vector3, dir: Vector3, end: Vector3) -> void:
+	age = 0.0
+	length_m = maxf(from.distance_to(end), 1.0)
+	global_position = from
+	var up := dir.normalized()
+	var side := up.cross(Vector3.UP if absf(up.y) < 0.97 else Vector3.RIGHT).normalized()
+	global_basis = Basis(side, up, side.cross(up)).orthonormalized()
+	if is_instance_valid(host): host_offset = from - host.global_position
+	if is_instance_valid(_beam):
+		_beam.set_instance_shader_parameter("length_m", length_m)
+		_beam.set_instance_shader_parameter("age", 0.0)
+		_beam.extra_cull_margin = length_m
 
 func _build(end: Vector3, hit: bool) -> void:
 	_beam = MeshInstance3D.new()
@@ -139,7 +164,7 @@ func _process(delta: float) -> void:
 	# D1: hold and afterglow both stay in the shooter's moving frame (translation only).
 	if is_instance_valid(host): global_position = host.global_position + host_offset
 	if is_instance_valid(_beam): _beam.set_instance_shader_parameter("age", age)
-	_shared_material().set_shader_parameter("root_fade_m", 8.0 if Settings.first_person else 4.0) # spec §10.6: 1P 25 -> 8 m (near end read too dark vs film)
+	(_beam.material_override as ShaderMaterial).set_shader_parameter("root_fade_m", 8.0 if Settings.first_person else 4.0) # spec §10.6: 1P 25 -> 8 m (near end read too dark vs film)
 	if is_instance_valid(_flash):
 		var level := muzzle_style(_flash, MUZZLE_FLASH_M) * FLASH_ENERGY
 		_flash.modulate = Color(level, level, level, 1.0 - clampf(age / HOLD, 0.0, 1.0))

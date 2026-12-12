@@ -2910,7 +2910,7 @@ static func missile_trail(parent: Node3D, scale := 0.5,
 		scale *= 0.15
 		EMIT_SPAN = 24.0
 		p.emitting = false
-		parent.get_tree().create_timer(0.2, false).timeout.connect(func(): if is_instance_valid(p): p.emitting = true)
+		parent.get_tree().create_timer(0.2, false).timeout.connect(p.set.bind("emitting", true)) # bound to p: dropped if the missile dies first (a lambda capturing p logged "Lambda capture ... was freed")
 	pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
 	pm.emission_box_extents = Vector3(0.0, 0.0, EMIT_SPAN * 0.5)
 	pm.emission_shape_offset = Vector3(0.0, 0.0, EMIT_SPAN * 0.5)

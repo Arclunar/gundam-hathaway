@@ -297,6 +297,31 @@ static func find_player(root: Node) -> AnimationPlayer:
 ## ⚠️ `CACHE_MODE_IGNORE` 是刻意的：这几个场景只是**动作的容器**，
 ## 摘完就丢。走默认缓存的话，一台机入场会把 3 份 203 网格全留在资源缓存里
 ## （实测每份约 4.3 MB 源 glb，展开更大），纯属白占内存。
+## 12-10 (user: a new enemy wave froze the game): every spawn re-read all extra glb files (Gustav: 27, ~85 ms).
+## Keep only the extracted Animation resources per file (no scenes / meshes), keyed by path + mtime.
+static var _extra_anim_cache := {} # path|mtime -> Array of [name, Animation]
+
+static func _extra_anims(path: String) -> Array:
+	var key := path + "|" + str(FileAccess.get_modified_time(path))
+	if _extra_anim_cache.has(key):
+		return _extra_anim_cache[key]
+	var out := []
+	var ps := ResourceLoader.load(path, "PackedScene", ResourceLoader.CACHE_MODE_IGNORE) as PackedScene
+	if ps == null:
+		push_warning("[ModelAnimator] 额外动作文件不是 PackedScene：%s" % path)
+		return out # not cached: a later fix of the file is picked up
+	var tmp := ps.instantiate()
+	var ap := find_player(tmp)
+	if ap == null:
+		push_warning("[ModelAnimator] %s 里没有 AnimationPlayer" % path)
+	else:
+		for n in ap.get_animation_list():
+			var a := ap.get_animation(n)
+			if a != null: out.append([str(n), a])
+	tmp.free()
+	_extra_anim_cache[key] = out
+	return out
+
 func _graft_extras() -> void:
 	if _extra_files.is_empty():
 		return
@@ -305,27 +330,13 @@ func _graft_extras() -> void:
 		if path == "" or not ResourceLoader.exists(path):
 			push_warning("[ModelAnimator] 额外动作文件不存在：%s" % path)
 			continue
-		var ps := ResourceLoader.load(path, "PackedScene", ResourceLoader.CACHE_MODE_IGNORE) as PackedScene
-		if ps == null:
-			push_warning("[ModelAnimator] 额外动作文件不是 PackedScene：%s" % path)
-			continue
-		var tmp := ps.instantiate()
-		var ap := find_player(tmp)
-		if ap == null:
-			push_warning("[ModelAnimator] %s 里没有 AnimationPlayer" % path)
-			tmp.free()
-			continue
-		for n in ap.get_animation_list():
-			var nm := str(n)
+		for pair in _extra_anims(path):
+			var nm: String = pair[0]
 			if actions.has(nm):
 				continue          # 同名不覆盖：主实例自己的那份优先
-			var a := ap.get_animation(nm)
-			if a == null:
-				continue
-			# 一次性动作拷一份再改 loop_mode，避免动到原资源。
-			_add_into_default_library(nm, a.duplicate() as Animation)
+			# 一次性动作拷一份再改 loop_mode，避免动到原资源（也不动缓存里那份）。
+			_add_into_default_library(nm, (pair[1] as Animation).duplicate() as Animation)
 			actions[nm] = true
-		tmp.free()
 
 
 ## 把一个 Animation 塞进默认动画库（没有就建）。

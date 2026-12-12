@@ -93,6 +93,9 @@ func _integrate(command, dt: float) -> void:
 		# Drag already decelerates; brake only adds what keeps the total inside the brake budget.
 		var drag_now: float = linear_velocity.length() * eff_drag
 		var brake: float = maxf(maxf(config.thrust_acceleration * boost, config.brake_acceleration) - drag_now, 0.0)
+		# 12-11 user: in cruise, Ctrl decelerates exactly like holding the key opposite the motion (thrust + thrust-mode drag).
+		var reverse_total: float = config.thrust_acceleration * boost * command.accel_scale + linear_velocity.length() * config.linear_drag / maxf(command.speed_scale, 0.01) * command.accel_scale
+		brake = lerpf(brake, maxf(reverse_total - drag_now, 0.0), clampf(command.brake_as_reverse, 0.0, 1.0))
 		wanted = -linear_velocity.normalized() * minf(brake, linear_velocity.length() / 0.25) # fades over the last 0.25 s
 	thrust_acceleration = thrust_acceleration.move_toward(wanted, config.jerk * command.accel_scale * dt)
 	acceleration_world = thrust_acceleration

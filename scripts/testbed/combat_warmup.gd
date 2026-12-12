@@ -16,6 +16,13 @@ static func run() -> void:
 	for f in ResourceLoader.list_directory("res://assets/models/missiles/"):
 		if f.get_extension() == "glb": Missile._model(f) # fills Missile's own cache
 	for name in SoundBank.SFX: Audio._stream(name, false) # AudioDirector caches by name
+	# 12-10 user "新一波敌人出现的时候会卡住几秒": once a wave's wrecks are freed nothing references the Gustav
+	# model, so the next wave's first Gustav reloaded and re-parsed it (~1.7 s). Keep it cached.
+	const LowTex := preload("res://scripts/flight/low_texture_models.gd")
+	for path in ["res://assets/models/gustav_upgrade/gustav_upgrade.glb", SuitProfile.by_id(SuitProfile.Id.GUSTAV00).model_path]:
+		if path != "" and ResourceLoader.exists(path):
+			var model = load(LowTex.resolve_model(path))
+			if model != null: _held.append(model)
 	print("COMBAT_WARMUP %d resources + %d sounds in %d ms" % [_held.size(), SoundBank.SFX.size(), Time.get_ticks_msec() - t])
 
 ## First-call costs of the combat FX (material/particle setup), paid once at start far below the map.

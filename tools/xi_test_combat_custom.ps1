@@ -3,6 +3,8 @@ param(
     [string]$EnemyCount = '2',
     [string]$EnemyType = 'GUSTAV00',
     [string]$Map = 'PACIFIC',
+    [switch]$Penelope,
+    [switch]$Record,
     [switch]$NonInteractive,
     [switch]$DryRun
 )
@@ -48,10 +50,13 @@ if (-not $NonInteractive) {
     $EnemyType=Read-Selection '敌机机体（同场统一类型）' $catalog.suits $EnemyType
     Write-Host $catalog.unsupported
     $Map=Read-Selection '地图（使用现有地图预设）' $catalog.maps $Map
+    if (-not $Record) { $Record = ((Read-Host '录制本局以便回放？(y/N)').Trim() -ieq 'y') }
 }
 if ([int]$EnemyCount -gt 4) { Write-Host '提示：多于4台会增加模型、AI和特效开销，8台为本入口上限。' }
 $launchArgs=@('--','--simulation','--enemies','--enemy-count',$EnemyCount,'--enemy-type',$EnemyType,'--map',$Map)
-Write-Host "启动：$EnemyCount 台 $EnemyType / $Map"
+if ($Penelope) { $launchArgs+='--penelope' } # 12-11: Penelope as the player suit
+if ($Record) { $launchArgs+='--record' } # 12-11: record for replay (xi_replay.cmd)
+Write-Host "启动：$(if ($Penelope) {'佩涅罗佩'} else {'柯西'}) vs $EnemyCount 台 $EnemyType / $Map"
 if ($DryRun) { @{entry=(Join-Path $projectRoot 'xi_test.cmd');arguments=$launchArgs;project=$projectRoot} | ConvertTo-Json -Compress; exit 0 }
 & (Join-Path $projectRoot 'xi_test.cmd') @launchArgs
 exit $LASTEXITCODE
