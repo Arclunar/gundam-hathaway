@@ -243,7 +243,7 @@ const CRUISE_HOLD_CLIP := &"__cruise_hold__"
 ##
 ## ⚠️ 必须在 `inst` **已经进树**之后调 —— 摘动画那一步要实例化另一个场景，
 ## 没进树时 `AnimationPlayer` 拿不到 `root_node` 的解析上下文。
-static func setup(inst: Node3D, extra_files: Array = []) -> ModelAnimator:
+static func setup(inst: Node3D, extra_files: Array = [], prepared_clips: Dictionary = {}) -> ModelAnimator:
 	var ma := ModelAnimator.new()
 	ma._extra_files = extra_files
 	if inst == null:
@@ -269,7 +269,7 @@ static func setup(inst: Node3D, extra_files: Array = []) -> ModelAnimator:
 	ma._own_default_library()
 	for n in ap.get_animation_list():
 		ma.actions[str(n)] = true
-	ma._graft_extras()
+	ma._graft_extras(prepared_clips)
 	# ★★ N50：建"恒定静置段"（见 `REST_CLIP` 的长说明）。
 	#    ⚠️ 必须放在 `_graft_extras()` **之后**：`_track_base()` 要从 `actions` 里的
 	#    动画抄一条轨道的路径前缀，候选越多越稳（主实例自带的 `fly` 此时也在表里）。
@@ -322,11 +322,18 @@ static func _extra_anims(path: String) -> Array:
 	_extra_anim_cache[key] = out
 	return out
 
-func _graft_extras() -> void:
+func _graft_extras(prepared_clips: Dictionary = {}) -> void:
 	if _extra_files.is_empty():
 		return
 	for p in _extra_files:
 		var path := str(p)
+		if prepared_clips.has(path):
+			for pair in prepared_clips[path]:
+				var name: String = pair[0]
+				if not actions.has(name):
+					_add_into_default_library(name, pair[1])
+					actions[name] = true
+			continue
 		if path == "" or not ResourceLoader.exists(path):
 			push_warning("[ModelAnimator] 额外动作文件不存在：%s" % path)
 			continue

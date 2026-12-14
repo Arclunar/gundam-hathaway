@@ -47,7 +47,7 @@ var next_shot:=0.0
 func launch(host, leader:FlightBody, single:bool) -> void:
 	fixture=host
 	faction=leader.team
-	leader.add_child(self)
+	if get_parent() == null: leader.add_child(self)
 	setup(leader,Kind.GUSTAV_SINGLE if single else Kind.KILCE)
 	leader.pedal=self
 	leader.apply_pedal_flight_bonus()

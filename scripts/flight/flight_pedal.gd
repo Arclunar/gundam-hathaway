@@ -888,8 +888,13 @@ func _on_material_style_changed() -> void:
 		_apply_model_materials()
 
 
+# Only opted-in platforms share these static overrides, never a rider's cloud-shaded material.
+var platform_paint: Dictionary
+
 func _apply_model_materials() -> void:
 	_material_cel_mode = Settings.cel_shading
+	var shared := not platform_paint.is_empty()
+	var palette: Dictionary = platform_paint[_material_cel_mode] if shared else {}
 	for c: Node in _model.find_children("*", "MeshInstance3D", true, false):
 		var mi := c as MeshInstance3D
 		if mi == null or mi.mesh == null:
@@ -897,12 +902,16 @@ func _apply_model_materials() -> void:
 		for i in mi.mesh.get_surface_count():
 			var src := mi.mesh.surface_get_material(i)
 			if src is StandardMaterial3D:
+				if palette.has(src):
+					mi.set_surface_override_material(i, palette[src])
+					continue
 				var mat := (src as StandardMaterial3D).duplicate() as StandardMaterial3D
 				mi.set_surface_override_material(i, mat)
 				if kind in [Kind.KILCE, Kind.GUSTAV_SINGLE]:
 					SUIT_MATERIALS.apply(mat, SuitProfile.Id.GUSTAV00, true)
 				else:
 					FX.toonify(mat)
+				if shared: palette[src] = mat
 
 
 func _build_visual() -> void:

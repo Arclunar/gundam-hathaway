@@ -270,16 +270,20 @@ func _spawn_player() -> void:
 ## Mirrors main._attach_ai without Main: same BanditAI, armed Gustav00 profile, own LockOnSystem.
 ## shortcut: no flight pedal and no formation logic; both enemies simply hunt the Xi.
 func _spawn_enemies() -> void:
+	_wave_assets.clear()
 	_clear_enemies()
 	for i in int(launch_settings.count):
 		_spawn_enemy(i)
 
-## 12-10 user (a new wave froze the game): each Gustav costs ~100 ms to build, so a new wave builds one per frame.
+## Keep the one-unit-per-frame cadence on average, including two-seat platforms. A reset cancels the old wave.
 var wave_epoch:=0
 var support_boards:Array[FlightPedal]=[]
 # Instantiated riders do not keep their PackedScene alive. Retain only the
 # variants used by this testbed, across passenger deaths and wave resets.
 var _board_scenes: Dictionary = {}
+var _wave_model: PackedScene
+var _platform_paint := {false: {}, true: {}}
+var _wave_assets := preload("res://scripts/testbed/gustav_wave_assets.gd").new()
 
 func _retain_board_scene(kind: int, state: int) -> void:
 	var path := FlightPedal.model_path_of(kind, state)
@@ -288,13 +292,25 @@ func _retain_board_scene(kind: int, state: int) -> void:
 	if scene != null: _board_scenes[path] = scene
 
 
+# Large wrecks can still be falling when the timer expires. Detach them
+# immediately, then release their meshes separately from new unit registration.
+var _retired_wrecks: Array[Node] = []
+var _changing_wave := false
+
 func _spawn_wave_staggered() -> void:
+	_changing_wave = true
 	_clear_enemies()
+	_changing_wave = false
 	var epoch:=wave_epoch
 	for i in int(launch_settings.count):
 		_spawn_enemy(i)
-		await get_tree().process_frame
-		if epoch!=wave_epoch or resetting or not enemies_enabled: return
+		# A fully prepared two-seat platform must enter with both crew members.
+		var board := enemy_nodes[i].pedal_owner()
+		var paired := is_instance_valid(board) and board.riders.size() == 2
+		if paired and i % 2 == 0: continue
+		for step in (2 if paired else 1):
+			await get_tree().process_frame
+			if epoch!=wave_epoch or resetting or not enemies_enabled: return
 
 var _wave_dir := Vector3.FORWARD # direction of the current wave (picked by its first enemy)
 var _wave_drop := Vector2(5500.0, 1500.0) # upgraded Gustav waves: horizontal distance, height above the Xi
@@ -312,13 +328,19 @@ func _spawn_enemy(i: int) -> void:
 		var upgraded_model := preload("res://scripts/testbed/gustav_model.gd").selected()
 		if upgraded and ResourceLoader.exists(upgraded_model):
 			suit.model_path = upgraded_model
+		# Custom enemy types are not covered by Gustav warmup. Keep the scene
+		# alive across the gap after the last instance has been destroyed.
+		if i == 0 and not upgraded and not suit.model_path.is_empty():
+			var model_path := preload("res://scripts/flight/low_texture_models.gd").resolve_model(suit.model_path)
+			if ResourceLoader.exists(model_path): _wave_model = load(model_path) as PackedScene
 		var use_board:bool=upgraded and launch_settings.get("enemy_pedal","PAIR")!="OFF" and (not focus_free or "--sfs-check" in OS.get_cmdline_user_args()) and not " ".join(OS.get_cmdline_user_args()).contains("-smoke")
 		var cooperative:bool=upgraded and launch_settings.count>=2 and launch_settings.get("gustav_team",false) and (not focus_free or "--gustav-team" in OS.get_cmdline_user_args() or "--sfs-check" in OS.get_cmdline_user_args())
 		if cooperative and not is_instance_valid(gustav_team):
 			gustav_team=preload("res://scripts/testbed/gustav_team.gd").new()
 			gustav_team.process_physics_priority=-1
 			units.add_child(gustav_team)
-		var ai: BanditAI = preload("res://scripts/testbed/gustav_team_member.gd").new() if cooperative else preload("res://scripts/testbed/gustav_escort.gd").new() if use_board else (preload("res://scripts/ai/gustav_test_ai.gd").new() if upgraded else BanditAI.new())
+		var ai: BanditAI = _wave_assets.take_unit(i) if upgraded else null
+		if ai == null: ai = preload("res://scripts/testbed/gustav_team_member.gd").new() if cooperative else preload("res://scripts/testbed/gustav_escort.gd").new() if use_board else (preload("res://scripts/ai/gustav_test_ai.gd").new() if upgraded else BanditAI.new())
 		if upgraded: ai.policy_seed = 8100 + i
 		ai.name = ("Gustav%d" if suit.id == SuitProfile.Id.GUSTAV00 else "Enemy%d") % i
 		ai.team = 1
@@ -330,7 +352,14 @@ func _spawn_enemy(i: int) -> void:
 		if cooperative:
 			ai.set("flight_index",i)
 			gustav_team.members.append(ai)
-		units.add_child(ai)
+		if ai.is_inside_tree():
+			ai.activate_enemy()
+			ai.process_mode = Node.PROCESS_MODE_INHERIT
+			ai.visible = true
+		else:
+			if upgraded: _wave_assets.assign_to(ai)
+			units.add_child(ai)
+		if upgraded and i == 0: _wave_assets.learn(ai)
 		var enemy_speed_mult := 1.0
 		if simulation_mode:
 			if slowed and not upgraded:
@@ -381,9 +410,11 @@ func _spawn_enemy(i: int) -> void:
 					_retain_board_scene(shared.kind, FlightPedal.Vis.BOTH)
 					shared.passenger(ai)
 			elif policy!="OFF":
-				var board=preload("res://scripts/testbed/gustav_support_pedal.gd").new()
+				var board = _wave_assets.take_board(i)
+				if board == null: board = preload("res://scripts/testbed/gustav_support_pedal.gd").new()
 				var single:bool=policy=="SOLO" or i+1==launch_settings.count
 				_retain_board_scene(FlightPedal.Kind.GUSTAV_SINGLE if single else FlightPedal.Kind.KILCE, FlightPedal.Vis.SLOT0_ONLY)
+				board.platform_paint = _platform_paint
 				board.launch(self,ai,single)
 				support_boards.append(board)
 		var lk := LockOnSystem.new()
@@ -518,7 +549,11 @@ func _clear_enemies() -> void:
 	for ai in enemy_nodes:
 		if is_instance_valid(ai):
 			Game.forget_locks_of(ai)
-			ai.free()
+			if _changing_wave and not ai.alive and ai.get_parent() == units:
+				units.remove_child(ai)
+				_retired_wrecks.append(ai)
+			else:
+				ai.free()
 	for lk in enemy_locks:
 		if is_instance_valid(lk): lk.free()
 	enemy_nodes.clear()
@@ -527,6 +562,9 @@ func _clear_enemies() -> void:
 	if wfx != null: wfx.free() # wreck show: no fire / smoke / pending airburst survives N or F7
 
 func _process(delta: float) -> void:
+	if not _retired_wrecks.is_empty() and (not enemies_enabled or enemy_nodes.size() >= int(launch_settings.count)):
+		var wreck: Node = _retired_wrecks.pop_back()
+		if is_instance_valid(wreck): wreck.free()
 	if not is_instance_valid(player): return
 	if not get_tree().paused:
 		_session_elapsed += delta
@@ -677,6 +715,8 @@ func _input(event: InputEvent) -> void:
 
 func _reset() -> void:
 	resetting = true
+	_wave_assets.clear()
+	_wave_assets = preload("res://scripts/testbed/gustav_wave_assets.gd").new()
 	_toggle_scoreboard(false)
 	wave_number = 1
 	waves_cleared = 0
@@ -709,7 +749,6 @@ func _reset() -> void:
 	print("XI_TESTBED_RESET")
 
 func _tick_wave_respawn(delta: float) -> void:
-	if Replay.mode == "play": return # waves come from the recorded "wave" events, on their recorded ticks
 	if not enemies_enabled or int(launch_settings.get("count", 0)) <= 0 or focus_free or scoreboard_open or resetting:
 		return
 	var alive_count := 0
@@ -720,12 +759,17 @@ func _tick_wave_respawn(delta: float) -> void:
 	if alive_count > 0:
 		_wave_respawn_left = -1.0
 		return
+	if Replay.mode == "play":
+		# Only the recorded wave event may activate the staged units.
+		_wave_assets.prepare(self, int(launch_settings.count), launch_settings.get("enemy_pedal","PAIR"))
+		return
 	if _wave_respawn_left < 0.0:
 		waves_cleared += 1
 		_wave_respawn_left = WAVE_RESPAWN_DELAY_S
 		if is_instance_valid(hud):
 			hud.notify.push("wave_clear", hud.notify.Kind.INFO, "WAVE %d CLEARED" % wave_number, "本批敌人已全部消灭，新的敌人即将接近…", WAVE_RESPAWN_DELAY_S)
 		return
+	_wave_assets.prepare(self, int(launch_settings.count), launch_settings.get("enemy_pedal","PAIR"))
 	_wave_respawn_left -= delta
 	if _wave_respawn_left <= 0.0:
 		_wave_respawn_left = -1.0
@@ -2230,6 +2274,9 @@ func _flight_smoke_run() -> void:
 	get_tree().quit(0 if failures == 0 else 1)
 
 func _exit_tree() -> void:
+	for wreck in _retired_wrecks:
+		if is_instance_valid(wreck): wreck.free()
+	_retired_wrecks.clear()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	get_tree().paused = false
 	Settings.end_isolated()

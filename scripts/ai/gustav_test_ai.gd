@@ -36,7 +36,34 @@ func _aim_pos() -> Vector3:
 	if not is_instance_valid(observed_target): return global_position
 	return _lag_pos + _suppress_offset * global_position.distance_to(_lag_pos) if suppressed_left > 0.0 else _lag_pos
 
+# Standby units only build their visual tree. No group, Game registration,
+# physics shape, audio, squad or AI exists until the wave activates them.
+var standby := false
+var _standby_model: Node3D
+var _visual_step := 0
+
 func _ready() -> void:
+	if standby:
+		_standby_model = _mount_visual()
+		visible = false
+		_visual_step = 1
+		return
+	activate_enemy()
+
+func finish_visual_step() -> bool:
+	if _visual_step == 1:
+		_apply_owner_materials()
+		_visual_step = 2
+		return false
+	if _visual_step == 2:
+		_bind_visual(_standby_model)
+		_standby_model = null
+		_visual_step = 0
+	return true
+
+func activate_enemy() -> void:
+	while _visual_step != 0: finish_visual_step()
+	standby = false
 	min_separation = 0.0
 	policy_rng.seed = policy_seed
 	# Read the unchanged projectile defaults rather than duplicating its lifetime/radius.

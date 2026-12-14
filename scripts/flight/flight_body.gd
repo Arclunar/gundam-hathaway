@@ -975,6 +975,10 @@ func flare_mag_size() -> int:
 var nu_systems: Node3D
 var nu_motion: SkeletonModifier3D
 
+# Optional, single-use resources prepared while the previous wave is gone.
+var prepared_paint: Dictionary
+var prepared_clips: Dictionary
+
 func _ready() -> void:
 	if profile == null:
 		profile = SuitProfile.penelope() if team != 0 else SuitProfile.xi()
@@ -1008,7 +1012,12 @@ func _ready() -> void:
 	# ★63-24：修复包个数也从机体表取（默认 3）—— A7「修复包增备」改的就是它。
 	repair_packs = profile.repair_packs
 
-	_build_visual()
+	if model_root == null:
+		_build_visual()
+	elif _material_cel_mode != Settings.cel_shading:
+		_on_material_style_changed()
+	prepared_paint = {}
+	prepared_clips = {}
 	Settings.changed.connect(_on_material_style_changed)
 	_build_collision()
 	_build_attachments()
@@ -1452,6 +1461,13 @@ func _apply_profile_to_flight() -> void:
 
 
 func _build_visual() -> void:
+	var inst := _mount_visual()
+	_apply_owner_materials()
+	_bind_visual(inst)
+
+
+# The same three steps can run on separate frames for a dormant wave unit.
+func _mount_visual() -> Node3D:
 	# ⚠️ `spin_pivot`（轮 33）挂在 `model_pivot` **之上**：转身只写在这一层，
 	# 且它的轴是机体的上轴（不含模型前倾）。三条理由见 `dash_spin` 的说明。
 	spin_pivot = Node3D.new()
@@ -1516,7 +1532,10 @@ func _build_visual() -> void:
 		_model_mounts[str(mount.name).trim_prefix("Mount_")] = mount
 	_center_and_measure()
 	model_pivot.rotation_degrees = Vector3(flight_pitch_deg, 0.0, 0.0)
-	_apply_owner_materials()
+	return inst
+
+
+func _bind_visual(inst: Node3D) -> void:
 	# ⚠️ **必须在 `_collect_muzzles()` 之前** —— 那一步要读 `rig_anchor()`，
 	# 而锚点是不是从模型骨架取，由这里的 `_model_skel` 决定。顺序反了就会
 	# 用"上一台机体"（或占位骨架）的锚点定炮口，且不报任何错。
@@ -1749,7 +1768,7 @@ func _setup_model_anim(inst: Node3D) -> void:
 		_model_skel = c as Skeleton3D
 		break
 	var extras: Array = profile.model_anim_files if profile != null else []
-	model_anim = ModelAnimator.setup(inst, extras)
+	model_anim = ModelAnimator.setup(inst, extras, prepared_clips)
 	if profile != null:
 		model_anim.idle_action = profile.model_anim_idle
 		model_anim.burst_action = profile.model_anim_burst
@@ -2576,7 +2595,9 @@ func _apply_owner_materials(update_ranges := true) -> void:
 				mi.set_surface_override_material(i, src)
 				continue
 			var mat: StandardMaterial3D
-			if src is StandardMaterial3D:
+			if prepared_paint.has(src) and not prepared_paint[src].is_empty():
+				mat = prepared_paint[src].pop_back()
+			elif src is StandardMaterial3D:
 				mat = (src as StandardMaterial3D).duplicate() as StandardMaterial3D
 			else:
 				mat = StandardMaterial3D.new()
