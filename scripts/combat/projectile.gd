@@ -112,6 +112,7 @@ var visual_only := false
 var damage := 4.0
 var damage_type := Damage.Type.VULCAN
 var lifetime := 1.6
+var defense_id:=0 # Only Simulation key 2 opts into missile-only contact.
 var shooter: Node3D = null
 var emitter: CollisionObject3D = null
 var direction := Vector3.FORWARD
@@ -193,6 +194,7 @@ static func spawn(container: Node, from: Vector3, dir: Vector3, shooter_unit: No
 	_ensure_assets()
 	var p := Projectile.new()
 	p.shooter = shooter_unit
+	if damage_kind==Damage.Type.VULCAN and is_instance_valid(shooter_unit): p.defense_id=shooter_unit.get_meta("sim_defense_id",0)
 	p.direction = dir.normalized()
 	p.damage = damage_amount
 	p.damage_type = damage_kind
@@ -230,6 +232,7 @@ static func spawn(container: Node, from: Vector3, dir: Vector3, shooter_unit: No
 	else:
 		mi.scale = Vector3(p.size_mul, p.size_mul, axial)
 	p.add_child(mi)
+	if damage_kind==Damage.Type.BEAM: preload("res://scripts/world/beam_bounce.gd").register(mi,color,0.90)
 	p._tracer=mi
 	p._tracer_length=(BEAM_LENGTH if damage_kind==Damage.Type.BEAM else 16.0)*axial
 	p._sync_tracer()
@@ -383,7 +386,7 @@ func _physics_process(delta: float) -> void:
 	if _pq == null:
 		_pq = PhysicsShapeQueryParameters3D.new()
 		_pq.shape = _sweep_shape
-		_pq.collision_mask = WORLD_LAYER if visual_only else WORLD_LAYER | UNIT_LAYER | FIN_HIT_LAYER
+		_pq.collision_mask = WORLD_LAYER if visual_only or defense_id!=0 else WORLD_LAYER | UNIT_LAYER | FIN_HIT_LAYER
 	_pq.transform = Transform3D(Basis(), from)
 	_pq.motion = motion
 	if shooter != null and is_instance_valid(shooter):
@@ -605,6 +608,7 @@ func _missile_in_path(from: Vector3, to: Vector3) -> Missile:
 		var m := n as Missile
 		if m == null or not is_instance_valid(m) or m.shooter == shooter:
 			continue
+		if defense_id!=0 and (m.get_instance_id()!=defense_id or m.is_queued_for_deletion()): continue
 		var a := m._prev_pos
 		var b := m.global_position
 		if a == Vector3.ZERO:

@@ -709,6 +709,8 @@ var flare_interval := 0.6
 ## ⚠️ 用计时器而不是"还剩几颗"：干扰弹是"一次撒一把、烧几秒"的东西，
 ## 用数量表达会让"刚撒完"和"撒完很久"完全没区别。
 var flare_active := 0.0
+var flare_burst_id := 0
+var flare_burst: Array[Flare] = []
 
 # ---- 修复包（1.2 用户要求）----
 #
@@ -4454,6 +4456,12 @@ func _rifle_muzzle_local(index: int) -> Vector3:
 	return spin_pivot.transform.basis*point if is_instance_valid(spin_pivot) else point
 
 
+func _emit_rifle_shot(origin: Vector3, dir: Vector3, span: float) -> Projectile:
+	return Projectile.beam(projectile_container, origin, dir, self,
+			profile.rifle_damage * damage_mult * RIFLE_DAMAGE_MULT, profile.beam_color(), span,
+			profile.rifle_scale, profile.rifle_steady_speed)
+
+
 ## 光束步枪。总弹药无限，打空自动换弹，R 可提前更换未满弹匣；
 ## 另外还需要 `rifle_count > 0`（柯西可以把枪丢掉换脱锁）。
 ## `lead` = true 时朝提前量打（AI 用），false 时机头指哪儿打哪儿（玩家用，靠 HUD 提前量自己瞄）。
@@ -4511,10 +4519,8 @@ func fire_beam(trigger: bool, target: Node3D = null, lead := false) -> bool:
 		# 弹速的真源：`profile.rifle_steady_speed`（阿利宙斯 > 0 ⇒ 整条弹道匀速）。
 		# ⚠️ 与 `_lead_point()` 的提前量读的是**同一个字段** —— 改一个不改另一个
 		# 就是本文件反复点名的"准星与实际弹道对不上"。
-		var pellet := Projectile.beam(projectile_container, origin, dir, self,
-			profile.rifle_damage * damage_mult * RIFLE_DAMAGE_MULT, profile.beam_color(), span,
-			profile.rifle_scale, profile.rifle_steady_speed)
-		if is_player:
+		var pellet := _emit_rifle_shot(origin,dir,span)
+		if is_player and pellet != null:
 			Game.shots_fired += 1
 			Game.beam_shots += 1
 			pellet.rifle_recorder = Game.rifle_stats
@@ -4964,7 +4970,8 @@ func deploy_flares() -> bool:
 	# 1.2（方案 C-3）：干扰弹不再只是"骗导弹"——它同时**压对方的锁定质量**。
 	# 3.0 秒的有效期是按"撒出去、烧完"给的，正好覆盖一次急转脱离的时间尺度。
 	flare_active = FLARE_ACTIVE_TIME
-	Flare.deploy_burst(projectile_container, global_position - up() * 6.0, fm.velocity, 6)
+	flare_burst_id += 1
+	flare_burst = Flare.deploy_burst(projectile_container, global_position - up() * 6.0, fm.velocity, 6)
 	if is_player:
 		Game.flares_used += 1
 	return true
@@ -6316,10 +6323,10 @@ func _apply_damage(amount: float, source: Node3D, damage_type: int) -> void:
 
 
 ## Explosion + boom_l of a destroyed unit (on the spot, or when a crash_fall wreck hits the sea / times out).
-func _wreck_boom() -> void:
+func _wreck_boom(surface := false) -> void:
 	var parent := _wreck_fx_parent() if wreck_show else get_parent()
 	if parent != null:
-		FX.missile_explosion(parent, global_position, "wreck")
+		FX.missile_explosion(parent, global_position, "wreck", surface)
 	# boom_l = 机体爆炸。max_distance 放得很大：十几公里外有人被打爆时，
 	# 夜战里应该还能听到一点动静，而不是死寂。
 	Audio.play_3d("boom_l", global_position, 2.0, randf_range(0.94, 1.04), 26000.0)
@@ -6336,6 +6343,9 @@ var wreck_show := false
 func _wreck_fx_parent() -> Node:
 	var c: Node = projectile_container if is_instance_valid(projectile_container) else get_parent()
 	if c == null: return null
+	return wreck_container(c)
+
+static func wreck_container(c:Node) -> Node:
 	var w := c.get_node_or_null("WreckFx")
 	if w == null:
 		w = Node3D.new()
@@ -6377,7 +6387,7 @@ func _tick_crash(delta: float) -> void:
 	global_basis = global_basis.rotated(_crash_spin.normalized(), _crash_spin.length() * delta).orthonormalized()
 	if hit.is_empty() and global_position.y > CRASH_SEA_Y and _crash_left > 0.0: return
 	_crash_left = -1.0
-	_wreck_boom()
+	_wreck_boom(not hit.is_empty() or global_position.y <= CRASH_SEA_Y)
 	_model_wish = false
 	if model_root != null: model_root.visible = false
 	FX.stop_emitting(_crash_smoke)
@@ -6396,6 +6406,13 @@ func hull_radius() -> float:
 	set_meta("hull_r", r)
 	return r
 
+const GUSTAV_COOKOFF_CHANCE := 0.05
+const GUSTAV_COOKOFF_SCALE := 20.0
+
+func _gustav_cookoff() -> bool:
+	return profile != null and profile.id == SuitProfile.Id.GUSTAV00 \
+		and (wreck_show or has_method("initialize_simulation")) and randf() < GUSTAV_COOKOFF_CHANCE
+
 ## killer 用于结算；reason 仅用于调试日志。
 func destroy(killer: Node3D, reason := "") -> void:
 	# **同步**清掉所有指向自己的锁定目标（见 `Game.forget_locks_of` 的注释）：
@@ -6409,9 +6426,18 @@ func destroy(killer: Node3D, reason := "") -> void:
 	_wreck_timer = 2.2
 	_end_saber()
 	# Missile inner ring (missile.gd sets kill_style "blast"): blown apart at once, no show.
-	var blast: bool = wreck_show and str(get_meta("kill_style", "")) == "blast"
+	var cookoff := _gustav_cookoff()
+	var blast: bool = cookoff or (wreck_show and str(get_meta("kill_style", "")) == "blast")
 	var fall: bool = not blast and (crash_fall or (wreck_show and randf() < preload("res://scripts/data/sim_tuning.gd").f("wreck.fall_chance", CRASH_FALL_CHANCE)))
-	if fall:
+	if cookoff:
+		_model_wish = false
+		if model_root: model_root.visible = false
+		var fx_parent := _wreck_fx_parent()
+		if fx_parent:
+			FX.cinematic_burst(fx_parent,global_position,"reactor",FX.MISSILE_EXPL_R["wreck"] * GUSTAV_COOKOFF_SCALE,false,"ReactorBurst",1.45)
+		Audio.play_3d("boom_l",global_position,4.0,0.68,26000.0)
+		Game.log_event("古斯塔夫反应堆殉爆")
+	elif fall:
 		_begin_crash()
 	elif wreck_show and not blast and _wreck_fx_parent() != null: # A: small bursts, then the big one; hull hides at the big one
 		_hide_left = FX.wreck_airburst(_wreck_fx_parent(), self, hull_radius())

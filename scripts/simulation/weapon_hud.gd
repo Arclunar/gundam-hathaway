@@ -38,6 +38,13 @@ func _draw() -> void:
 			var hit: bool = host.last_hit_msec >= 0 and since < 150
 			if hit: r *= 1.0 + 0.3 * (1.0 - since / 150.0)
 			AIM.put(self, "spread_hit" if hit else "spread", c, f, maxf(r, 2.0) / (AIM.SPREAD_TEX_R * f))
+	# 12-12 user: Penelope also shows where her shoulder mega cannons point (same reticle, pink; limit art at the cone edge)
+	var mega = host.get("mega_cannon")
+	if mega != null and not camera.is_position_behind(mega.aim_point):
+		var mc := camera.unproject_position(mega.aim_point).clamp(Vector2(40, 40), get_viewport_rect().size - Vector2(40, 40))
+		AIM.put(self, "muzzle_limit" if mega.limited else "muzzle", mc, f, 1.25, 0.0, 1.0, Color(1.0, 0.45, 0.85))
 	var text := "RIFLE %d/%d | %s | RAISE %d%% | %s" % [host.combat.ammo,host.combat.capacity,host.combat.State.keys()[host.combat.state],roundi(host.combat.raise_amount*100),"MANUAL" if host.command.fps_aim else ("AUTO" if host.command.automatic_fire_control else "FORWARD")]
-	if host.aim.active: text += " | AIM " + host.aim.label() + (" | BODY ASSIST" if host.aim.assisting else "")
+	if Settings.first_person and host.profile.id == SuitProfile.Id.GUSTAV00 and host.has_pedal():
+		text = "SFS | BEAM %s | MSL %d%s" % ["%.1fs" % host.deck_cd if host.deck_cd > 0 else "READY", host.deck_stock, " · %.1fs" % host.deck_reload if host.deck_reload > 0 else ""]
+	elif host.aim.active: text += " | AIM " + host.aim.label() + (" | BODY ASSIST" if host.aim.assisting else "")
 	draw_string(ThemeDB.fallback_font,Vector2(20,300),text,HORIZONTAL_ALIGNMENT_LEFT,-1,18,Color.WHITE)

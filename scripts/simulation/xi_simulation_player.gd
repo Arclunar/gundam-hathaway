@@ -77,6 +77,7 @@ func spread_dir(dir: Vector3) -> Vector3:
 ## E2: the vulcan (the only aim_point() caller) fires at the Y reticle point (semi-auto snap / ADS ray /
 ## boresight), not the hull nose; spread is added by _spread() afterwards.
 func aim_point(origin: Vector3, target: Node3D, lead: bool, projectile_speed: float, beam_model := false, assist := false) -> Vector3:
+	if is_instance_valid(defense_target) and target==defense_target: return target.global_position
 	if not simulation_ready or desired_aim_point == Vector3.ZERO: return super.aim_point(origin, target, lead, projectile_speed, beam_model, assist)
 	return desired_aim_point
 
@@ -116,14 +117,16 @@ func initialize_simulation() -> void:
 	weapon_pose.bind(self)
 	funnel_launch_sound = "xi_missile_launch"
 	funnel_count = missile_ammo_total() # Classic HUD rows read funnel_count
-	salvo_pose = MissileSalvoModifier.setup(_model_skel)
+	# Penelope has no knee/arm fold. Preserve ripple timing and live anchors.
+	salvo_pose = null if profile.id == SuitProfile.Id.PENELOPE else MissileSalvoModifier.setup(_model_skel)
 	if salvo_pose != null:
 		_model_skel.add_child(salvo_pose)
 		salvo_first_shot_s = MissileSalvoModifier.FIRST_SHOT_S
+	if salvo_pose != null or profile.id == SuitProfile.Id.PENELOPE:
 		_cache_launcher_offsets()
 	flak_pose = FlakAimModifier.setup(_model_skel) # 12-10: key 1 arm raise (after the salvo modifier)
 	if flak_pose != null: _model_skel.add_child(flak_pose)
-	FX.xi_port_decals(_model_skel) # R7-E: launcher port decals (visual only)
+	if profile.id != SuitProfile.Id.PENELOPE: FX.xi_port_decals(_model_skel) # R7-E: launcher port decals (visual only)
 	_install_lean_aliases()
 	# D3: the Classic XI 'detect' beep (xi_detect every 1.5 s, not tied to any sensor state) is the ding-ding; off in Simulation.
 	if _detect_timer != null: _detect_timer.stop()
@@ -165,7 +168,13 @@ func _input(event: InputEvent) -> void:
 	# No parent input: the production handler would independently write aim state.
 	if not simulation_ready or not controls_enabled or get_tree().paused: return
 	if event is InputEventFromWindow and event.window_id != get_window().get_window_id(): return
+	# During playback V belongs to the free camera. Recorded HUD state comes from the adapter snapshot.
+	if event is InputEventKey and event.physical_keycode == KEY_V and preload("res://scripts/testbed/replay.gd").mode == "play":
+		return
+	var was_enabled: bool = input_adapter.magnifier_enabled
 	input_adapter.feed(event)
+	if was_enabled != input_adapter.magnifier_enabled:
+		notice.emit("放大镜已开启" if input_adapter.magnifier_enabled else "放大镜已关闭", 1.2)
 
 func clear_simulation_input() -> void:
 	input_adapter.clear()
@@ -278,6 +287,7 @@ func _physics_process(delta: float) -> void:
 		if not barrel_hit.is_empty(): actual_aim_point = barrel_hit.position
 	spread_hit_bloom *= exp(-delta / SPREAD_HIT_RECOVER_S)
 	_tick_beam(delta)
+	if command.defend_held and not command.vulcan_held: _tick_defense()
 	_tick_secondary_weapons(delta)
 	# Compatibility display fields are one-way mirrors, never authorization inputs.
 	rifle_mag = combat.ammo
@@ -543,6 +553,7 @@ func _fire_mega_cannons(_target: Node3D) -> void:
 	if mega_cd_left > 0.0 or _mega_charge_left > 0.0 or slash_left > 0.0 or not is_instance_valid(projectile_container): return
 	mega_cd_left = MEGA_COOLDOWN
 	_mega_charge_left = BEAM_CHARGE # the Xi shot's 70 ms muzzle build-up, then the beam
+	if _mega_gun() != null: _mega_gun().request_fire() # 12-12: the rods swing forward first; charge starts once deployed
 	for k in 2:
 		var spr := Sprite3D.new()
 		spr.texture = XiBeam.MUZZLE_FLARE_NOSTAR
@@ -558,20 +569,36 @@ func _mega_muzzle(bone: String) -> Vector3:
 	return global_transform * (at + Vector3.UP * profile.target_height * 0.12)
 
 const MEGA_BONES := ["UpperArm.L", "UpperArm.R"]
+## 12-12 美术师: shoulder rods (penelope_mega_cannon.gd) aim inside a small forward cone; beams leave the rod tips.
+var mega_cannon = null
+func _mega_gun():
+	if mega_cannon == null and _model_skel != null and _form_weld != null and "mega_cannon" in _form_weld:
+		mega_cannon = preload("res://scripts/flight/penelope_mega_cannon.gd").create(_model_skel)
+		_form_weld.mega_cannon = mega_cannon
+	return mega_cannon
+
 func _tick_mega_cannons(delta: float) -> void:
+	var gun = _mega_gun()
+	if gun != null: gun.update(desired_aim_point if desired_aim_point != Vector3.ZERO else global_position - global_basis.z * 2000.0, delta, global_basis)
+	# The mixer ran before this frame's aim input. Re-evaluate the displayed
+	# shoulder pose using the current direction, including while not firing.
+	if gun != null and cruise_morph > 0.55 and profile.model_path == preload("res://scripts/flight/penelope_movie_motion.gd").TEST_MODEL:
+		gun.apply(cruise_morph)
 	if _mega_charge_left <= 0.0: return
+	for spr in _mega_sprites: if is_instance_valid(spr): spr.visible = gun == null or gun.ready_to_fire()
+	if gun != null and not gun.ready_to_fire(): return
 	_mega_charge_left -= delta
 	var k_glow := 1.0 - maxf(_mega_charge_left, 0.0) / BEAM_CHARGE
 	for k in _mega_sprites.size():
 		if is_instance_valid(_mega_sprites[k]):
-			_mega_sprites[k].global_position = _mega_muzzle(MEGA_BONES[k])
+			_mega_sprites[k].global_position = gun.muzzle_world(k) if gun != null else _mega_muzzle(MEGA_BONES[k])
 			_mega_sprites[k].pixel_size = XiBeam.capped_pixel_size(_mega_sprites[k], CHARGE_MAX_M * 1.6 * lerpf(0.3, 1.0, k_glow), 0.05)
 	if _mega_charge_left > 0.0: return
 	for spr in _mega_sprites: if is_instance_valid(spr): spr.queue_free()
 	_mega_sprites.clear()
-	for bone in MEGA_BONES:
-		var origin := _mega_muzzle(bone)
-		var dir := -global_basis.z # 12-11 user: the shoulder cannons fire straight ahead along the body
+	for k in MEGA_BONES.size():
+		var origin: Vector3 = gun.muzzle_world(k) if gun != null else _mega_muzzle(MEGA_BONES[k])
+		var dir: Vector3 = gun.dir_world(k) if gun != null else -global_basis.z # 12-12 user: beam follows the cannon
 		var result := XiBeam.hitscan(self, origin, dir, XiBeam.CHARGE_RANGE)
 		var victim = result["collider"]
 		var hit: bool = victim != null and victim != self and victim.has_method("take_damage") and (not victim.has_method("is_hostile_to") or victim.is_hostile_to(self))
@@ -708,7 +735,7 @@ func missile_ammo_total() -> int:
 
 ## Salvo pose (or, without the clip, the ripple) is running: rifle and vulcan hold fire.
 func salvoing() -> bool:
-	return salvo_pose.active() if salvo_pose != null else not salvo_queue.is_empty()
+	return salvo_pose.active() if salvo_pose != null else (profile.id != SuitProfile.Id.PENELOPE and not salvo_queue.is_empty())
 
 func _tick_missiles(delta: float, target: Node3D) -> void:
 	if salvo_pose != null: salvo_pose.advance(delta)
@@ -831,8 +858,9 @@ func _launch_one(slot: String, tube: int, target: Node3D, body_kind := "micro") 
 		Missile.Trail.HIGH, deploy_s, eject_spd, body_kind)
 	m.precise_guidance = true
 	m.max_speed = 700.0 * randf_range(0.93, 1.07)
-	m.turn_rate = MISSILE_TURN_RATE * randf_range(0.92, 1.08)
-	m.turn_accel = MISSILE_TURN_ACCEL # 12-10 user: smoother turns
+	var floating := body_kind == "funnel"
+	m.turn_rate = (FUNNEL_RATE if floating else MISSILE_TURN_RATE) * randf_range(0.92, 1.08)
+	m.turn_accel = FUNNEL_ACCEL if floating else MISSILE_TURN_ACCEL
 	m.turn_decay = 0.005
 	m.fuse_radius = 32.0
 	m.lifetime = 22.0
@@ -852,10 +880,23 @@ func _launch_one(slot: String, tube: int, target: Node3D, body_kind := "micro") 
 
 ## 12-10 user (4 key): one interceptor at the most urgent incoming round no interceptor has engaged yet
 ## (guided rounds aimed at us + unguided rounds whose line passes near us). Single-shot ammo / interval.
-func _next_threat() -> Node3D:
+var defense_target: Missile
+func _tick_defense() -> void:
+	if slash_left>0 or salvoing() or gun_cooldown>0 or vulcan_overheated: return
+	defense_target=_next_threat(true) as Missile
+	if not is_instance_valid(defense_target): return
+	set_meta("sim_defense_id",defense_target.get_instance_id())
+	fire_gun(true,defense_target)
+	remove_meta("sim_defense_id")
+	defense_target=null
+
+func _next_threat(defense_only:=false) -> Node3D:
 	var incoming: Array = []
 	for m in get_tree().get_nodes_in_group("missiles"):
 		if not is_instance_valid(m) or m.is_queued_for_deletion() or m.get("shooter") == self: continue
+		if defense_only:
+			if not m is Missile or not is_instance_valid(m.shooter) or not m.shooter is FlightBody or not is_hostile_to(m.shooter): continue
+			if m.speed<=0 or (-m.global_basis.z*m.speed+m.launch_vel*m.inherit_factor(m._age)-velocity).dot(global_position-m.global_position)<=0: continue
 		if m.get("target") == self or (m.get("target") == null and XiAimMarkersLib._unguided_threat(self, m)): incoming.append(m)
 	return Interceptor.pick_available(Interceptor.rank_threats(self, incoming, true), Interceptor.engaged_targets(self))
 
@@ -879,12 +920,16 @@ var FLAK_SPEED: float = Tuning.f("xi.flak_speed_mps", 1050.0)
 var CRUISE_SPEED_SCALE: float = Tuning.f("xi.cruise_speed_scale", 1.5)
 var CRUISE_ACCEL_SCALE: float = Tuning.f("xi.cruise_accel_scale", 2.0)
 var CRUISE_TURN_SCALE: float = Tuning.f("xi.cruise_turn_scale", 1.5)
-var MISSILE_TURN_RATE: float = Tuning.f("xi.missile_turn_rate_rad_s", 8.5)
-var MISSILE_TURN_ACCEL: float = Tuning.f("xi.missile_turn_accel_rad_s2", 12.0)
+var MISSILE_TURN_RATE: float = Tuning.f("xi.missile_turn_rate_rad_s", 3.0)
+var MISSILE_TURN_ACCEL: float = Tuning.f("xi.missile_turn_accel_rad_s2", 6.0)
+var FUNNEL_RATE: float = Tuning.f("xi.funnel_turn_rate_rad_s", 8.5)
+var FUNNEL_ACCEL: float = Tuning.f("xi.funnel_turn_accel_rad_s2", 0.0)
 var flak_ammo := FLAK_ROUNDS
 var _flak_cd := 0.0
 var flak_pose: FlakAimModifier
 var _flak_threat: Node3D
+var _flak_area_target: FlightBody
+var FLAK_DAMAGE: float = Tuning.f("xi.flak_damage", 300.0)
 ## While the arm is still rising the reserved threat counts as engaged (Interceptor.engaged_targets reads
 ## intercept_target of "flak_shells" members), so key 4 / key 1 never double up on it.
 var intercept_target: Node3D:
@@ -894,28 +939,42 @@ func fire_flak() -> bool:
 	if flak_ammo <= 0 or _flak_cd > 0.0 or projectile_container == null or shield_up: return false
 	if flak_pose != null and flak_pose.active(): return false
 	var threat := _next_threat()
-	if threat == null: return false
+	# Keep interception reservations separate from the selected enemy.
+	_flak_area_target = null
+	if threat == null:
+		if profile.id not in [SuitProfile.Id.XI, SuitProfile.Id.XI_FINAL]: return false
+		var selected: FlightBody = lock.target if is_instance_valid(lock) else null
+		if not is_instance_valid(selected) or not selected.alive or not is_hostile_to(selected): return false
+		_flak_area_target = selected
 	flak_ammo -= 1
 	_flak_cd = FLAK_COOLDOWN_S
 	_flak_threat = threat
-	add_to_group("flak_shells")
-	if flak_pose != null: flak_pose.play(threat.global_position)
+	if threat != null: add_to_group("flak_shells")
+	if flak_pose != null: flak_pose.play((threat if threat != null else _flak_area_target).global_position)
 	else: _launch_flak()
 	return true
 
 func _launch_flak() -> void:
 	var threat := _flak_threat
 	_flak_threat = null
-	remove_from_group("flak_shells")
-	if threat == null or not is_instance_valid(threat) or projectile_container == null: return
+	var area := _flak_area_target
+	_flak_area_target = null
+	if is_in_group("flak_shells"): remove_from_group("flak_shells")
+	if not is_instance_valid(projectile_container): return
+	if not is_instance_valid(threat) and (not is_instance_valid(area) or not area.alive): return
 	var origin: Vector3 = flak_pose.muzzle_world() if flak_pose != null else global_position - global_basis.z * 4.0
-	var tv: Vector3 = (-threat.global_basis.z) * float(threat.get("speed"))
-	var at := Ballistics.intercept_point(origin, threat.global_position, tv, FLAK_SPEED)
+	var at: Vector3
+	if is_instance_valid(area):
+		at = area.global_position
+	else:
+		var tv: Vector3 = (-threat.global_basis.z) * float(threat.get("speed"))
+		at = Ballistics.intercept_point(origin, threat.global_position, tv, FLAK_SPEED)
 	var shell := preload("res://scripts/combat/flak_shell.gd").new()
 	shell.shooter = self
 	shell.intercept_target = threat
 	shell.speed = FLAK_SPEED
 	shell.radius = FLAK_RADIUS
+	if profile.id in [SuitProfile.Id.XI, SuitProfile.Id.XI_FINAL]: shell.area_damage = FLAK_DAMAGE
 	projectile_container.add_child(shell)
 	shell.launch(origin, at)
 	FX.launch_flash(projectile_container, origin, 0.4)
@@ -981,7 +1040,7 @@ func design_dir(launcher: String) -> Vector3:
 var _launcher_local := {}
 var _launcher_normal := {}
 func _cache_launcher_offsets() -> void:
-	if _model_skel == null or salvo_pose == null or not is_instance_valid(model_pivot): return
+	if _model_skel == null or not is_instance_valid(model_pivot): return
 	var skel_scale: float = (model_pivot.global_basis.inverse() * _model_skel.global_basis).get_scale().x
 	for l in LAUNCHER_BONE:
 		var bi := _bone_index(LAUNCHER_BONE[l])
@@ -989,7 +1048,7 @@ func _cache_launcher_offsets() -> void:
 		if bi < 0 or dec.is_empty() or dec[0] != LAUNCHER_BONE[l]: continue
 		var t: Transform3D = dec[1]
 		var n := t.basis.y.normalized() # Decal projects along -Y: +Y is the port's outward normal
-		salvo_pose.watch.append(bi)
+		if salvo_pose != null: salvo_pose.watch.append(bi)
 		_launcher_normal[l] = n
 		_launcher_local[l] = t.origin + n * (MUZZLE_OUT_M / maxf(skel_scale, 0.0001))
 
@@ -1147,9 +1206,21 @@ func _update_visuals(delta: float) -> void:
 		elif dir == "d" and not anim_has("fly_d"): vertical_pitch = 10.0
 		_lean = lerpf(_lean, -LEAN_MAX_DEG * sqrt(forward_ratio) + 6.0 * clampf(-speed_ratio / 0.2, 0.0, 1.0) - (6.0 if fm.boosting else 0.0) + vertical_pitch, 1.0 - exp(-LEAN_RESPONSE * delta))
 		model_pivot.rotation_degrees = Vector3(flight_pitch_deg + _lean + intent.z * 5.0, 0.0, -intent.x * 6.0)
+		if profile.id == SuitProfile.Id.XI and profile.model_path == "res://assets/models/xi_movie/xi_movie_rigged.scn":
+			# Minovsky flight keeps the torso upright in the flight frame, including boost.
+			model_pivot.rotation.x *= 1.0 - smoothstep(0.0, 1.0, cruise_morph)
 		if profile.id == SuitProfile.Id.PENELOPE: # 12-11 美术师: acceleration pose + tail whip (penelope_accel_pose.gd)
+			# The test rig is authored level in cruise. Fade out the generic MS tilt.
+			if profile.model_path == preload("res://scripts/flight/penelope_movie_motion.gd").TEST_MODEL:
+				model_pivot.rotation.x *= 1.0 - smoothstep(0.0, 1.0, cruise_morph)
 			model_pivot.rotation_degrees += _penelope_pose.step(velocity, global_basis, delta, alive)
-			if _form_weld != null and "tail_angles" in _form_weld: _form_weld.tail_angles = _penelope_pose.tail # applied after the mixer by weld()
+			# Pose evaluation advances the same clock later in this tick.
+			var kick:=weapon_pose.pulse_motion(delta).z if alive else 0.0
+			model_pivot.position.z=0.44*kick
+			model_pivot.rotation_degrees.x+=1.45*kick
+			if _form_weld != null and "tail_angles" in _form_weld:
+				_form_weld.tail_angles = _penelope_pose.tail - Vector3.RIGHT*(0.085*kick)
+				_form_weld.step_legs(_penelope_pose.local_acceleration,delta,alive)
 	# G7: reuse the saber hit reaction for any hit on the Simulation Xi.
 	if is_instance_valid(spin_pivot): spin_pivot.rotation_degrees = melee_hit_reaction.step(delta)
 	_sync_xi_plumes()

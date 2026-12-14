@@ -82,6 +82,7 @@ static func filter_command(player: Node, cmd):
 	elif mode == "play":
 		if tick < data.commands.size():
 			var rec: Dictionary = data.commands[tick]
+			cmd.defend_held = false # absent in old recordings
 			for k in rec: cmd.set(k, rec[k])
 			for k in data.adapter[tick]: player.input_adapter.set(k, data.adapter[tick][k])
 			if data.snaps.has(tick): _restore(player, data.snaps[tick])

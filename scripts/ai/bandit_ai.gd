@@ -1062,6 +1062,10 @@ func _physics_process(delta: float) -> void:
 	fm.velocity -= out * minf(fm.velocity.dot(out), 0.0)
 	velocity = fm.velocity
 
+## Soft sea-level guard height; subclasses may lower it (12-12: the slow Simulation test Gustav).
+func _safe_altitude() -> float:
+	return SAFE_ALTITUDE
+
 func _blend_safety(desired: Vector3) -> Vector3:
 	if min_separation > 0.0 and is_instance_valid(_target):
 		var offset := global_position - _target.global_position
@@ -1071,8 +1075,9 @@ func _blend_safety(desired: Vector3) -> Vector3:
 			var urgency := clampf((soft - d) / (soft - min_separation), 0.0, 1.0)
 			desired = desired.lerp(offset / d, urgency)
 	var predicted := _predicted_altitude()
-	if predicted < SAFE_ALTITUDE:
-		var urgency := clampf((SAFE_ALTITUDE - predicted) / SAFE_ALTITUDE, 0.0, 1.0)
+	var safe := _safe_altitude()
+	if predicted < safe:
+		var urgency := clampf((safe - predicted) / safe, 0.0, 1.0)
 		desired = desired.lerp(Vector3.UP, urgency * 0.95)
 	# ---- 地形探头（批 16）----
 	# 与海平面那一档同向（都朝 UP），谁急听谁的 —— 两个 lerp 叠加自然取重者。

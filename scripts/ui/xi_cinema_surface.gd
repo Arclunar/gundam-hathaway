@@ -5,7 +5,17 @@ var draw_count := 0
 var last_drawn_state: Dictionary = {}
 
 func _draw() -> void:
-	super._draw()
+	if not draw_sides and preload("res://scripts/ui/cinema_route.gd").film(player):
+		var rect:Rect2=modules["center"]
+		var page:=Settings.effective_dash_screen()
+		_state_overlay.hide()
+		_state_image.visible=page==Settings.DASH_SCREEN_SILHOUETTE
+		if _state_image.visible:
+			_draw_supplied_state(rect,true)
+		elif page==Settings.DASH_SCREEN_CONTOUR:
+			_draw_screen_contour(rect.get_center(),minf(rect.size.x,rect.size.y)*0.52)
+	else:
+		super._draw()
 	if not is_instance_valid(player): return
 	draw_count += 1
 	last_drawn_state = {"mode": Settings.effective_dash_screen(), "rifle_mag": player.rifle_mag,

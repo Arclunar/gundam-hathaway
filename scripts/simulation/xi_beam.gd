@@ -1,6 +1,6 @@
 extends Node3D
 ## V2-10 Xi beam rifle: same-tick full-range hit test + ART-004 visuals (assets/vfx/xi_beam/).
-## Only the Simulation Xi uses this; every other suit keeps Projectile.beam.
+## Shared by Simulation suits and their support platforms.
 const SHADER := preload("res://assets/vfx/xi_beam/xi_beam.gdshader")
 const MUZZLE_FLARE := preload("res://assets/vfx/xi_beam/muzzle_flare.png")
 const MUZZLE_FLARE_NOSTAR := preload("res://assets/vfx/xi_beam/muzzle_flare_nostar.png") # spec §0: 1P, charge, 3P < 60 m
@@ -13,6 +13,8 @@ const FADE := 0.45 # spec §8 v2b
 const WIDTH := 4.4
 const FLASH_ENERGY := 1.5 # spec §8: impact/muzzle flash energy 6 -> 9, relative to the texture's own level
 const RING_COLOR := Color("#8CFFA6") # R7-F: Xi beam is green
+const PINK_RING := Color("ff82e1")
+const PINK_FLASH := Color(1.15,0.62,1.0)
 const RING_ALPHA := 0.45
 const MUZZLE_FLASH_M := 12.0
 static var _material: ShaderMaterial
@@ -88,6 +90,8 @@ var width_m := WIDTH # D7: charge shots are wider
 var fade_s := FADE
 var age := 0.0
 var _beam: MeshInstance3D
+var _pink_flash:=false
+var _streaming:=false
 var _flash: Sprite3D
 var _impact: Array[Sprite3D] = []
 var _impact_age := -1.0
@@ -105,12 +109,18 @@ static func spawn(container: Node, shooter: Node3D, from: Vector3, dir: Vector3,
 	var side := up.cross(Vector3.UP if absf(up.y) < 0.97 else Vector3.RIGHT).normalized()
 	fx.global_basis = Basis(side, up, side.cross(up)).orthonormalized()
 	fx.host_offset = from - shooter.global_position
+	fx._pink_flash = pink
 	fx._build(end, hit)
-	if pink: fx._beam.material_override = _pink_material()
+	if pink:
+		fx._beam.material_override = _pink_material()
+		if shooter is FlightBody and shooter.profile.id == SuitProfile.Id.PENELOPE:
+			fx._style_flight_beam()
+	preload("res://scripts/world/beam_bounce.gd").register(fx,PINK_RING if pink else RING_COLOR,clampf(sqrt(width_mult),0.7,1.45))
 	return fx
 
 ## 12-11 STREAM mode: one beam kept alive and re-aimed every tick; once calls stop it fades like a shot.
 func sustain(from: Vector3, dir: Vector3, end: Vector3) -> void:
+	_streaming=true
 	age = 0.0
 	length_m = maxf(from.distance_to(end), 1.0)
 	global_position = from
@@ -121,7 +131,24 @@ func sustain(from: Vector3, dir: Vector3, end: Vector3) -> void:
 	if is_instance_valid(_beam):
 		_beam.set_instance_shader_parameter("length_m", length_m)
 		_beam.set_instance_shader_parameter("age", 0.0)
+		_beam.set_instance_shader_parameter("flash_gain",0.0)
 		_beam.extra_cull_margin = length_m
+
+# Rise with the muzzle pulse. The beam afterimage lasts longer than
+# the reflected flash. A refreshed stream remains continuously lit.
+func bounce_strength() -> float:
+	var rise:=0.85 if _streaming else lerpf(0.36,1.0,smoothstep(0.0,0.058,age))
+	return rise*(1.0-smoothstep(0.095,0.182,age))
+
+static var _flight_pink: ShaderMaterial
+func _style_flight_beam() -> void:
+	if _flight_pink == null:
+		_flight_pink = _pink_material().duplicate()
+		_flight_pink.set_shader_parameter("core_frac",0.34)
+		_flight_pink.set_shader_parameter("core_energy",3.2)
+		_flight_pink.set_shader_parameter("halo_color",Color("ff25c1"))
+		_flight_pink.set_shader_parameter("glow_tight",9.5)
+	_beam.material_override = _flight_pink
 
 func _build(end: Vector3, hit: bool) -> void:
 	_beam = MeshInstance3D.new()
@@ -139,11 +166,13 @@ func _build(end: Vector3, hit: bool) -> void:
 	_beam.set_instance_shader_parameter("hold", HOLD)
 	_beam.set_instance_shader_parameter("fade", fade_s)
 	_beam.set_instance_shader_parameter("age", 0.0)
+	_beam.set_instance_shader_parameter("flash_gain",0.0 if Settings.first_person else 1.0)
 	_flash = Sprite3D.new()
 	_flash.texture = MUZZLE_FLARE
 	_flash.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	_flash.shaded = false
 	_flash.modulate = Color(FLASH_ENERGY, FLASH_ENERGY, FLASH_ENERGY)
+	if _pink_flash: _flash.modulate *= PINK_FLASH
 	_flash.pixel_size = MUZZLE_FLASH_M / float(MUZZLE_FLARE.get_width())
 	add_child(_flash)
 	if hit:
@@ -151,6 +180,7 @@ func _build(end: Vector3, hit: bool) -> void:
 		for tex in [IMPACT_FLASH, IMPACT_RING]:
 			var s := Sprite3D.new()
 			s.texture = tex
+			if _pink_flash: s.modulate = PINK_RING if tex == IMPACT_RING else PINK_FLASH
 			s.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 			s.shaded = false
 			s.no_depth_test = false
@@ -168,6 +198,7 @@ func _process(delta: float) -> void:
 	if is_instance_valid(_flash):
 		var level := muzzle_style(_flash, MUZZLE_FLASH_M) * FLASH_ENERGY
 		_flash.modulate = Color(level, level, level, 1.0 - clampf(age / HOLD, 0.0, 1.0))
+		if _pink_flash: _flash.modulate *= PINK_FLASH
 	if _impact_age >= 0.0:
 		_impact_age += delta
 		var cam := get_viewport().get_camera_3d()
@@ -183,7 +214,8 @@ func _process(delta: float) -> void:
 		_impact[1].visible = not near
 		var flash_level := FLASH_ENERGY * (0.6 if Settings.first_person else 1.0)
 		_impact[0].modulate = Color(flash_level, flash_level, flash_level, pow(1.0 - decay, 2.0))
+		if _pink_flash: _impact[0].modulate *= PINK_FLASH
 		_impact[1].pixel_size = capped_pixel_size(_impact[1], lerpf(20.0, 200.0, ease_ring) * distance_gain, 0.10)
-		_impact[1].modulate = Color(RING_COLOR, RING_ALPHA * (1.0 - k_ring))
+		_impact[1].modulate = Color(PINK_RING if _pink_flash else RING_COLOR, RING_ALPHA * (1.0 - k_ring))
 	if age > HOLD + fade_s: queue_free()
 

@@ -37,13 +37,13 @@ static func tex(name: String) -> Texture2D:
 	return _cache[name]
 
 ## Draw art `name` with its anchor at `at`; k = extra scale on top of the 4K -> screen factor.
-static func put(ci: CanvasItem, name: String, at: Vector2, f: float, k := 1.0, rot := 0.0, alpha := 1.0) -> void:
+static func put(ci: CanvasItem, name: String, at: Vector2, f: float, k := 1.0, rot := 0.0, alpha := 1.0, tint := Color.WHITE) -> void:
 	var t := tex(name)
 	if t == null: return
 	var a: Array = ART[name]
 	var anchor := Vector2(a[1], a[2]) * (t.get_width() / float(a[3]))
 	ci.draw_set_transform(at, rot, Vector2.ONE * f * k)
-	ci.draw_texture(t, -anchor, Color(1, 1, 1, alpha))
+	ci.draw_texture(t, -anchor, Color(tint, alpha))
 	ci.draw_set_transform_matrix(Transform2D.IDENTITY)
 
 static func dist_text(m: float) -> String:
@@ -89,10 +89,10 @@ static func targets(h) -> void:
 			var label: String = ("MS-%02d" if tr.identified else "UNKNOWN-%02d") % tid
 			h._text(at + Vector2(25, 50) * f, "%s  %s" % [label, dist_text(tr.get("distance", 0.0))], fs, Color(LABEL, 0.9))
 	if tgt == null: return
-	if not h._visible(tgt.global_position):
-		h._draw_off_screen_arrow(tgt.global_position)
+	var at:Vector2 = h._project(tgt.global_position) if h._visible(tgt.global_position) else Vector2.INF
+	if not Rect2(Vector2.ZERO,h.size).has_point(at):
+		_direction_cue(h,tgt.global_position,locked)
 		return
-	var at: Vector2 = h._project(tgt.global_position)
 	put(h, "locked" if locked else "selected", at, f)
 	var name := "UNKNOWN"
 	if p.get("targeting") != null:
@@ -156,7 +156,27 @@ static func incoming(h) -> void:
 		var ahead: Vector3 = m.global_position - m.global_basis.z * 20.0
 		var rot := 0.0
 		if h._visible(ahead): rot = (h._project(ahead) - mp).angle()
-		put(h, "msl", mp, f, 1.0, rot)
+		_missile_frame(h,mp,f,rot,false,1.0)
+
+# +X points toward the tip. Mirror both gaps and ticks about the local axis.
+static func _missile_frame(h:CanvasItem, at:Vector2, f:float, angle:float, tracked:bool, alpha:float) -> void:
+	var scale := maxf(f,0.32)
+	var tip := Vector2(92,0)
+	var col := Color(1.0,0.93,0.84,alpha*(0.94 if tracked else 0.76))
+	var width := maxf(1.12/scale,3.6 if tracked else 2.8)
+	h.draw_set_transform(at,angle,Vector2.ONE*scale)
+	h.draw_colored_polygon([Vector2(0,-53),tip,Vector2(0,53)],Color(0.91,0.84,0.79,0.095*alpha))
+	for pass_id in 2:
+		var ink := Color(0.16,0.12,0.16,0.34*alpha) if pass_id==0 else col
+		var stroke := width+2.0 if pass_id==0 else width
+		h.draw_line(Vector2(0,-53),Vector2(0,53),ink,stroke,true)
+		for sign_y in [-1,1]:
+			var rear := Vector2(0,53*sign_y)
+			var gap := rear.lerp(tip,0.34)
+			h.draw_line(rear,rear.lerp(tip,0.25),ink,stroke,true)
+			h.draw_line(rear.lerp(tip,0.43),tip,ink,stroke,true)
+			h.draw_line(gap+Vector2(0,3*sign_y),gap+Vector2(0,20*sign_y),ink,stroke,true)
+	h.draw_set_transform_matrix(Transform2D.IDENTITY)
 
 ## hud._draw_threat_layer() for the Simulation player: warm-white triangle along the missile's screen heading.
 static func missiles(h, threat_list: Array, sel) -> void:
@@ -180,9 +200,48 @@ static func missiles(h, threat_list: Array, sel) -> void:
 		var is_tracked: bool = m == tracked
 		var is_engaged: bool = engaged.has(m)
 		# 已有拦截弹咬着：三角框调暗 + 绿色 ICPT 标签，读作"这枚有人管了"
-		put(h, "msl_tracked" if is_tracked else "msl", mp, f, 1.0, rot, ENGAGED_ALPHA if is_engaged else 1.0)
+		_missile_frame(h,mp,f,rot,is_tracked,ENGAGED_ALPHA if is_engaged else 1.0)
 		if is_engaged:
 			h._text(mp + Vector2(-60, 70) * f, "ICPT", maxi(12, roundi(30.0 * f)), ENGAGED_COLOR)
 		if is_tracked:
 			var d: float = h.player.global_position.distance_to(m.global_position)
 			h._text(mp + Vector2(80, -60) * f, "MSL  " + dist_text(d), maxi(12, roundi(34.0 * f)), Color(INK, 0.9))
+
+
+# One wing of each stepped chevron, traced in 1080p coordinates from
+# 20261213-155752.jpg. The narrow central gap remains open at all bearings.
+const CUE_WINGS := [
+	[Vector2(0,3),Vector2(-118,64),Vector2(-118,57),Vector2(-82,38),Vector2(-82,30),Vector2(-33,3)],
+	[Vector2(-40,2),Vector2(-137,54),Vector2(-137,47),Vector2(-104,29),Vector2(-104,22),Vector2(-71,2)],
+	[Vector2(-78,2),Vector2(-170,51),Vector2(-170,44),Vector2(-135,25),Vector2(-135,18),Vector2(-103,2)]
+]
+
+static func _direction_cue(h:Control, world:Vector3, locked:bool) -> void:
+	var local:Vector3=h.camera.global_basis.inverse()*h.camera.global_position.direction_to(world)
+	var direction:=Vector2(local.x,-local.y)
+	# At the exact antipode there is no preferred turn direction.
+	if direction.length_squared()<0.000001: direction=Vector2.UP
+	direction=direction.normalized()
+	var span:=minf(h.size.x,h.size.y)
+	# Keep the tail clear of the compass terminals and the lower inscription.
+	# Change only the radial distance so the indicated turn remains exact.
+	var radius:=0.415+0.042*pow(absf(direction.x),6.0)
+	if h.first_person_view():
+		radius=lerpf(radius,0.245,smoothstep(0.76,0.96,direction.y))
+	var tip:=h.size*0.5+direction*span*radius
+	var scale_factor:=span/1080.0*0.81
+	var pulse:=0.5+0.5*cos(Time.get_ticks_msec()*TAU/1260.0)
+	h.draw_set_transform(tip,direction.angle(),Vector2.ONE*scale_factor)
+	for i in 3:
+		var alpha:float=(0.92-0.205*i)*(0.88+0.12*pulse)
+		var color:=Color(1.0,0.46 if locked else 0.39,0.39 if locked else 0.34,alpha)
+		for side:float in [-1.0,1.0]:
+			var face:=PackedVector2Array()
+			for v:Vector2 in CUE_WINGS[i]: face.append(Vector2(v.x,side*v.y))
+			var rim:=face.duplicate()
+			rim.append(face[0])
+			h.draw_polyline(rim,Color(1,0.12,0.08,0.045*alpha),9,true)
+			h.draw_polyline(rim,Color(0.15,0.015,0.03,0.72*alpha),2.7,true)
+			h.draw_colored_polygon(face,color)
+			h.draw_line(face[0],face[1],Color(1,0.73,0.61,0.58*alpha),1.22,true)
+	h.draw_set_transform_matrix(Transform2D.IDENTITY)

@@ -17,7 +17,14 @@ func visible_hostiles(player) -> Array:
 	for unit in Game.live_hostiles_of(player):
 		if camera != null and not camera.is_position_in_frustum(unit.global_position): continue
 		var query := PhysicsRayQueryParameters3D.create(player.global_position, unit.global_position)
-		query.exclude = [player.get_rid(), unit.get_rid()]
+		# Only the other members of this mounted assembly share its silhouette.
+		var excluded:Array[RID]=[player.get_rid(),unit.get_rid()]
+		var board=unit.board if unit.has_meta("sfs") else unit.get("escort_board")
+		if is_instance_valid(board) and not board.free_flight:
+			if board.hull!=unit: excluded.append(board.hull.get_rid())
+			for rider in board.riders:
+				if is_instance_valid(rider) and rider!=unit: excluded.append(rider.get_rid())
+		query.exclude=excluded
 		if not space.intersect_ray(query).is_empty(): continue # occluded
 		result.append(unit)
 	result.sort_custom(func(a, b): return a.global_position.distance_squared_to(player.global_position) < b.global_position.distance_squared_to(player.global_position))
@@ -38,9 +45,10 @@ func update(player, cycle: bool) -> void:
 		# Bearing relative to the hull nose, degrees, right positive (console list arrow).
 		var to: Vector3 = player.global_basis.inverse() * (unit.global_position - player.global_position)
 		track["bearing"] = rad_to_deg(atan2(to.x, -to.z))
-		if track["distance"] <= IDENTIFY_RANGE and not track["identified"]:
+		if (unit.has_meta("sfs") or track["distance"] <= IDENTIFY_RANGE) and not track["identified"]:
 			track["identified"] = true
 			track["kind"] = unit.display_name
+			track["category"] = "SFS" if unit.has_meta("sfs") else "MS"
 	for key in tracks.keys():
 		var unit = tracks[key]["unit"].get_ref()
 		if unit == null or not unit.alive or now - tracks[key]["last_seen"] > TRACK_TIMEOUT: tracks.erase(key)
@@ -59,7 +67,7 @@ func list() -> Array:
 	var rows := []
 	for key in tracks:
 		var t: Dictionary = tracks[key]
-		rows.append({"id": t["id"], "distance": t.get("distance", 0.0), "bearing": t.get("bearing", 0.0), "kind": t["kind"], "name": "%s-%d" % [t["kind"], t["id"]], "identified": t["identified"]})
+		rows.append({"category":t.get("category","MS"),"id": t["id"], "distance": t.get("distance", 0.0), "bearing": t.get("bearing", 0.0), "kind": t["kind"], "name": "%s-%d" % [t["kind"], t["id"]], "identified": t["identified"]})
 	rows.sort_custom(func(a, b): return a["id"] < b["id"])
 	return rows
 

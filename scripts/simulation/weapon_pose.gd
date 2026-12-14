@@ -45,6 +45,9 @@ var recoil_t := 1.0
 var recoil_peak := 0.0
 var recoil_env := 0.0 # also read by the first-person camera (not bone-mounted)
 
+var penelope := false
+var _wrist_anchor := Vector3.ZERO
+var _deployed_arm_parts: Array[int] = []
 var aim_from_tip := false # fallback rig (no Weapon.R): direction = tip -> aim point
 func bind(body) -> void:
 	host = body
@@ -55,7 +58,28 @@ func bind(body) -> void:
 	hand = sk.find_bone("Hand.R")
 	gun = sk.find_bone("Weapon.R")
 	chest = sk.find_bone("Chest") # optional: no torso layer if missing
-	head = sk.find_bone("Head") # optional
+	penelope = body.profile.id == SuitProfile.Id.PENELOPE and body.profile.form == 0
+	_deployed_arm_parts.clear()
+	_wrist_anchor = Vector3.ZERO
+	if penelope and hand >= 0:
+		# The imported Hand.R origin lies below the visible gauntlet. Rotate
+		# around the actual knuckle/cuff contact, keeping the whole hand rigid.
+		var cuff := body.model_root.find_child("tripo_part_98",true,false) as MeshInstance3D
+		if cuff != null and cuff.mesh != null:
+			var center := cuff.global_transform * cuff.mesh.get_aabb().get_center()
+			_wrist_anchor = (sk.global_transform*sk.get_bone_global_rest(hand)).affine_inverse()*center
+	if penelope and upper >= 0:
+		# Flight stowage moves the shoulder, gauntlet, shield and fingers in
+		# their own local tracks. The IK chain uses the deployed arm at every
+		# morph. Keep the rigid panels in that same frame, including the elbow.
+		for bone in sk.get_bone_count():
+			if not sk.get_bone_name(bone).begins_with("Movie_"): continue
+			var ancestor := sk.get_bone_parent(bone)
+			while ancestor >= 0 and ancestor != upper:
+				ancestor = sk.get_bone_parent(ancestor)
+			if ancestor == upper:
+				_deployed_arm_parts.append(bone)
+	head = -1 if penelope else sk.find_bone("Head")
 	spine = sk.find_bone("Spine")
 	shoulder_r = sk.find_bone("Shoulder.R")
 	var geometry: Dictionary = Geometry.weapon_geometry(body) if gun >= 0 else {}
@@ -112,6 +136,9 @@ func _rotate(bone: int, delta: Quaternion) -> void:
 	var wanted := Basis(delta)*global_pose.basis
 	var parent := sk.get_bone_parent(bone)
 	var parent_basis := _world(parent).basis if parent >= 0 else sk.global_basis
+	if penelope and bone == hand:
+		var compensation := parent_basis.inverse()*(global_pose.basis*_wrist_anchor-wanted*_wrist_anchor)
+		sk.set_bone_pose_position(hand,sk.get_bone_pose_position(hand)+compensation)
 	sk.set_bone_pose_rotation(bone,(parent_basis.inverse()*wanted).orthonormalized().get_rotation_quaternion())
 	sk.force_update_all_bone_transforms()
 
@@ -130,6 +157,19 @@ func fire_recoil() -> void:
 
 func _env(delay := 0.0) -> float:
 	return envelope(recoil_t - delay) * recoil_peak
+
+# Measured at 30 fps in the two side-on pulses. Retraction leads barrel
+# lift, with a smaller, later movement of the flight shell. No camera kick
+# is added here. Components are elbow draw, hand pitch, hull recoil.
+func pulse_motion(advance:=0.0) -> Vector3:
+	if not penelope or slashing or recoil_peak<=0.0: return Vector3.ZERO
+	var t:=recoil_t+advance
+	if t<0.0 or t>=0.39: return Vector3.ZERO
+	var elbow:=smoothstep(0.012,0.068,t)*(1.0-smoothstep(0.074,0.24,t))
+	var wrist:=smoothstep(0.023,0.122,t)*(1.0-smoothstep(0.133,0.30,t))
+	wrist-=0.055*smoothstep(0.23,0.30,t)*(1.0-smoothstep(0.30,0.39,t))
+	var hull:=smoothstep(0.037,0.10,t)*(1.0-smoothstep(0.112,0.34,t))
+	return Vector3(elbow,wrist,hull)*minf(1.10,recoil_peak)
 
 func _twist(bone: int, delta: Quaternion) -> void:
 	if bone < 0: return
@@ -157,7 +197,7 @@ func evaluate(command, raised: float, target: Vector3, dt: float):
 	recoil_env = 0.0 if slashing else _env()
 	var bx: Vector3 = host.global_basis.x
 	var by: Vector3 = host.global_basis.y
-	if chest >= 0:
+	if chest >= 0 and not penelope:
 		var local: Vector3 = host.global_basis.inverse()*(target-host.global_position)
 		var wanted := Vector2.ZERO
 		if local.length_squared() > 0.0001 and not slashing:
@@ -167,7 +207,7 @@ func evaluate(command, raised: float, target: Vector3, dt: float):
 		var kick := Vector2(-1.5, 1.0) * deg_to_rad(1.0) * (0.0 if slashing else _env(0.02))
 		var total := torso + kick
 		if total.length() > 0.0005: _twist(chest,Quaternion(by,total.x)*Quaternion(bx,total.y))
-	if not slashing:
+	if not slashing and not penelope:
 		_twist(spine, Quaternion(bx, deg_to_rad(0.6) * _env(0.03)))
 		_twist(shoulder_r, Quaternion(bx, deg_to_rad(1.5) * _env()))
 	if head >= 0:
@@ -183,6 +223,11 @@ func evaluate(command, raised: float, target: Vector3, dt: float):
 		if head_look.length() > 0.0005: _twist(head,Quaternion(by,head_look.x)*Quaternion(bx,head_look.y))
 	if slashing: return result # right-arm IK and gun grip yield to the slash clip
 	sk.force_update_all_bone_transforms()
+	if penelope:
+		# Keep the articulated flight shell out of the Xi torso and recoil layers.
+		for bone in [upper,lower,hand]: sk.reset_bone_pose(bone)
+		for bone in _deployed_arm_parts: sk.reset_bone_pose(bone)
+		sk.force_update_all_bone_transforms()
 	var shoulder := _world(upper).origin
 	var elbow := _world(lower).origin
 	var wrist := _world(hand).origin
@@ -198,20 +243,39 @@ func evaluate(command, raised: float, target: Vector3, dt: float):
 	if not reachable: desired = body_forward.slerp(desired,deg_to_rad(70.0)/maxf(angle,0.001)).normalized()
 	var low: Vector3 = (body_forward*0.25-host.global_basis.y*0.95).normalized()
 	var gun_direction := low.slerp(desired,raised).normalized()
+	var response:=pulse_motion()
 	var reach_direction: Vector3 = (gun_direction*0.85+host.global_basis.x*0.16-host.global_basis.y*0.18).normalized()
+	if penelope:
+		# The sculpted grip is well above Hand.R. Lower the wrist and fold the
+		# elbow down instead of swinging it sideways through the flight unit.
+		var blend:=smoothstep(0.0,1.0,raised)
+		var rest_axis:=(_world(hand).basis*axis_local).normalized()
+		gun_direction=rest_axis.slerp(desired,blend).normalized()
+		var rest_reach:=(wrist-shoulder).normalized()
+		# Lead with the forearm, settle into extension, then absorb the pulse at the elbow.
+		var tuck:=0.09*sin(PI*blend)-0.065*response.y
+		var high_reach:=(desired*0.94+bx*0.125-by*(0.49+tuck)).normalized()
+		reach_direction=rest_reach.slerp(high_reach,blend).normalized()
 	recoil = recoil_env
 	# MOT-004: upper arm back/up 2.5 deg before the IK solve (pulls the shoulder target back).
-	if recoil > 0.0001:
+	if recoil > 0.0001 and not penelope:
 		_rotate(upper, Quaternion(bx, deg_to_rad(2.5) * recoil))
 		shoulder = _world(upper).origin
 		elbow = _world(lower).origin
 		wrist = _world(hand).origin
 	var distance := clampf((l1+l2)*0.82-recoil*0.06,absf(l1-l2)+0.001,(l1+l2)*0.97)
 	var pole: Vector3 = host.global_basis.x
+	if penelope:
+		var blend:=smoothstep(0.0,1.0,raised)
+		distance=lerpf(shoulder.distance_to(wrist),(l1+l2)*0.92,blend)-1.05*response.x*blend
+		distance=clampf(distance,absf(l1-l2)+0.001,(l1+l2)*0.98)
+		var rest_pole:=((elbow-shoulder)-(wrist-shoulder).normalized()*((elbow-shoulder).dot((wrist-shoulder).normalized()))).normalized()
+		pole=rest_pole.slerp((bx*0.44-by).normalized(),blend)
 	pole = (pole-reach_direction*pole.dot(reach_direction)).normalized()
 	var along := (l1*l1+distance*distance-l2*l2)/(2.0*distance)
 	var wanted_elbow := shoulder+reach_direction*along+pole*sqrt(maxf(0.0,l1*l1-along*along))
 	var goal := shoulder+reach_direction*distance
+	var rest_hand:=_world(hand).basis.orthonormalized()
 	_rotate(upper,Quaternion((elbow-shoulder).normalized(),(wanted_elbow-shoulder).normalized()))
 	elbow = _world(lower).origin
 	wrist = _world(hand).origin
@@ -219,15 +283,28 @@ func evaluate(command, raised: float, target: Vector3, dt: float):
 	host._sync_gun_grip()
 	sk.force_update_all_bone_transforms()
 	var barrel := (_world(gun).basis*axis_local).normalized()
-	_rotate(hand,Quaternion(barrel,gun_direction))
-	if recoil > 0.0001: _rotate(hand, Quaternion(bx, deg_to_rad(4.0) * recoil)) # muzzle climb
+	if penelope:
+		# Preserve the authored hand roll. Use the same final axis for the visible
+		# rifle and the simulation, including the small rise during recovery.
+		var neutral:=(rest_hand*axis_local).normalized()
+		var orientation:=Basis(Quaternion(neutral,gun_direction))*rest_hand
+		_rotate(hand,(orientation*_world(hand).basis.orthonormalized().inverse()).get_rotation_quaternion())
+		if raised>=0.999 and reachable and raw.angle_to(desired)<0.04:
+			var tip:=_world(hand)*tip_local
+			if tip.distance_to(target)>10.0:
+				_rotate(hand,Quaternion(gun_direction,(target-tip).normalized()))
+	else:
+		_rotate(hand,Quaternion(barrel,gun_direction))
+	if penelope:
+		if absf(response.y)>0.0001: _rotate(hand,Quaternion(bx,deg_to_rad(5.5)*response.y))
+	elif recoil>0.0001: _rotate(hand,Quaternion(bx,deg_to_rad(4.0)*recoil))
 	host._sync_gun_grip()
 	sk.force_update_all_bone_transforms()
 	result.transform = _world(gun)
 	result.transform.origin = result.transform * tip_local
 	result.forward = (_world(gun).basis*axis_local).normalized()
-	# 12-11 Penelope: her muzzle_R helper is not on the barrel axis, so the beam leaves the tip toward the aim point
-	if aim_from_tip and (target - result.transform.origin).length_squared() > 1.0: result.forward = (target - result.transform.origin).normalized()
+	# Penelope uses the solved rigid mesh axis, including wrist recoil.
+	if aim_from_tip and not penelope and (target - result.transform.origin).length_squared() > 1.0: result.forward = (target - result.transform.origin).normalized()
 	result.alignment_error = result.forward.angle_to(raw)
 	result.valid = result.transform.origin.is_finite()
 	result.raised = raised >= 0.999

@@ -32,7 +32,8 @@ var aim_mode := 0 # AimController.Mode
 ## False freezes Cruise Heading (thrust reference) while the body turns, e.g. for aim assist.
 var heading_follows_body := true
 # D4: LMB (primary_*) is always the beam rifle; no weapon switching.
-var vulcan_held := false # key 2 held, can overlap LMB
+var vulcan_held := false # manual side button; legacy recordings
+var defend_held := false # keyboard 2
 var saber_pressed := false # key 3 edge; presses inside the combo window chain the next stage
 var cycle_target := false # Tab edge
 var missile_salvo := false # F tap edge (R6: 12-missile full salvo)

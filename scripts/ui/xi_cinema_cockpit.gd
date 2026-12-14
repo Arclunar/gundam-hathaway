@@ -1,5 +1,5 @@
 extends Control
-## CKP-001 functional cabin prototype, XI / XI_FINAL only.
+## Shared perspective cockpit and detachable center console.
 ## Dimensions in local metres are adjustable estimates, not measured film geometry.
 ## Exterior remains the gameplay camera's view; this world renders cabin solids only.
 const ATLAS_SIZE := Vector2i(1280, 720)
@@ -21,8 +21,7 @@ var screen_updates := 0
 var touch_console
 
 static func supports(id: int) -> bool:
-	# 12-11 user: the Penelope Simulation test (--penelope) uses the Xi cockpit and F9 console too
-	return id in [SuitProfile.Id.XI, SuitProfile.Id.XI_FINAL] or (id == SuitProfile.Id.PENELOPE and "--penelope" in OS.get_cmdline_user_args())
+	return id in [SuitProfile.Id.XI, SuitProfile.Id.XI_FINAL] or (id == SuitProfile.Id.PENELOPE and "--penelope" in OS.get_cmdline_user_args()) or (id == SuitProfile.Id.GUSTAV00 and "--player-gustav" in OS.get_cmdline_user_args())
 
 static func relative_eye(body_basis: Basis, world_eye: Basis) -> Basis:
 	return (body_basis.inverse() * world_eye).orthonormalized()
@@ -63,9 +62,16 @@ func sync(hud: Control, enabled: bool, delta: float) -> void:
 	# render on intervening process ticks (physics and rendering need not align).
 	# PERF 12-10：仪表图集（3840x2160，约 1700 次绘制调用）只有舱内屏（composite）和 F9 触屏会显示；
 	# 两者都不显示时不重画（实测战斗 24 → 45 fps）。再显示时下一帧立即重画。
-	if not composite.visible and not touch_console.active:
+	# F9 draws radar natively. Only its other pages sample the center atlas.
+	if not composite.visible and (not touch_console.active or Settings.effective_dash_screen() == 0):
 		_redraw_left = 0.0
 		return
+	# F9 consumes center only. Returning to the visible F11 cabin must redraw
+	# all three regions immediately, even inside the regular 30 Hz interval.
+	var sides_consumed := composite.visible
+	if surface.draw_sides != sides_consumed:
+		surface.draw_sides = sides_consumed
+		_redraw_left = 0.0
 	_redraw_left -= maxf(delta, 0.0)
 	if _redraw_left > 0: return
 	_redraw_left = 1.0 / REFRESH_HZ

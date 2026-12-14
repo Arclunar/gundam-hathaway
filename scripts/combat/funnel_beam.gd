@@ -38,6 +38,7 @@ static func remote_emitter(body: FlightBody, from: Vector3) -> Node3D:
 
 func _ready() -> void:
 	_core=_make_cylinder(core_radius,1.0,color,1.0)
+	preload("res://scripts/world/beam_bounce.gd").register(_core,color,0.78)
 	_glow=_make_cylinder(core_radius*1.6,1.0,Color(color,.12),.4)
 	# A compact glow keeps six simultaneous shots inexpensive.
 	_flare=FX.nozzle_glow(self,Vector3.ZERO,_additive_mat(color,1.2),core_radius*2.0)

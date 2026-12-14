@@ -75,6 +75,9 @@ var _mag_was_active := false
 var _mag_render_suspended := false
 const MAG_FADE_MIN := 0.05
 var _mag_intro_age := 0.36
+const CockpitLens := preload("res://scripts/ui/cockpit_magnifier.gd")
+var _zoom_target_id := 0
+var _portrait_env: Environment
 var _mag_focus := preload("res://scripts/ui/magnifier_focus.gd").new()
 var _mag_opacity := 1.0
 var _mag_ui_overlap := false
@@ -1462,6 +1465,10 @@ func _draw() -> void:
 			_draw_tutorial_block(corner_y)
 		_draw_contact_list()
 		_text_batch_end()
+		if _film_zoom_visible():
+			# Draw after batched world labels but keep the warning layer unobscured.
+			CockpitLens.draw_lock(self)
+			if not perf_off.has("aim_markers"): preload("res://scripts/ui/xi_aim_markers.gd").incoming(self)
 		_draw_warnings()
 	_draw_notices()
 	# 轮 E：电台 / 字幕 / 对白 / 播报。
@@ -1494,6 +1501,12 @@ func _draw() -> void:
 ##   ② 「光束步枪」⇒ 没枪时镜里没有意义；
 ##   ③ 「对方机体」⇒ 没有锁定对象就没有「对方」；
 ##   ④ 发射段（`cockpit_only`，那时 `player` 是 null）与结算后（残骸已释放）都不画。
+func _film_zoom_mode() -> bool:
+	return first_person_view() and preload("res://scripts/ui/cinema_route.gd").film(player)
+
+func _film_zoom_visible() -> bool:
+	return _zoom_target_id != 0 and _film_zoom_mode() and magnifier_active() and _zoom_target_id == lock.target.get_instance_id()
+
 func magnifier_active() -> bool:
 	if _mag_vp == null:
 		return false
@@ -1505,6 +1518,10 @@ func magnifier_active() -> bool:
 		return false
 	if not is_instance_valid(lock.target) or not lock.target.alive:
 		return false
+	if _sim_player() and not player.get("input_adapter").magnifier_enabled:
+		return false
+	if _film_zoom_mode():
+		return player.alive and is_instance_valid(camera) and lock.is_locked() and Game.phase == Game.Phase.FIGHT
 	if player.rifle_count <= 0:
 		return false
 	return player.aim_assist_enabled()
@@ -1568,6 +1585,7 @@ func _build_magnifier() -> void:
 		lightweight.ambient_light_color = Color(0.45, 0.52, 0.68)
 		lightweight.ambient_light_energy = maxf(lightweight.ambient_light_energy, 0.6)
 		_mag_cam.environment = lightweight
+		_portrait_env = lightweight
 
 
 ## 只绘制当前目标，以时间节流到最高30 Hz；低帧率时不补画历史帧。
@@ -1578,7 +1596,20 @@ func _build_magnifier() -> void:
 func _tick_magnifier(delta: float = 1.0 / 60.0) -> void:
 	if _mag_vp == null:
 		return
-	if not magnifier_active() or perf_off.has("magnifier"):
+	var active := magnifier_active() and not perf_off.has("magnifier")
+	var film := active and _film_zoom_mode()
+	var target_id := lock.target.get_instance_id() if film else 0
+	if target_id != _zoom_target_id:
+		_zoom_target_id = target_id
+		_mag_intro_age = 0.0
+		_mag_elapsed = 1.0 / Settings.magnifier_hz()
+		_mag_focus.clear()
+		if not film:
+			_mag_cam.environment = _portrait_env
+			_mag_cam.cull_mask = preload("res://scripts/ui/magnifier_focus.gd").LAYER
+			_mag_cam.set_perspective(MAG_CAM_FOV,1.0,60000.0)
+			_mag_vp.msaa_3d = Viewport.MSAA_DISABLED
+	if not active:
 		_mag_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
 		_mag_frame = 0
 		_mag_elapsed = 0.0
@@ -1610,7 +1641,9 @@ func _tick_magnifier(delta: float = 1.0 / 60.0) -> void:
 	_mag_elapsed = maxf(_mag_elapsed - refresh, 0.0)
 	if _mag_elapsed >= refresh:
 		_mag_elapsed = fmod(_mag_elapsed, refresh)
-	_mag_focus.sync(lock.target)
+	if film:
+		CockpitLens.capture(self)
+		return
 	_mag_vp.size = Vector2i(192,108) if Settings.magnifier_quality==0 else MAG_SIZE
 	_aim_magnifier_at(lock.target)
 	_mag_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
@@ -1718,7 +1751,8 @@ func _draw_magnifier() -> void:
 		return
 	var third_person := uses_third_person_hud()
 	if not third_person:
-		preload("res://scripts/ui/cockpit_magnifier.gd").draw(self, _mag_vp.get_texture())
+		if _film_zoom_mode(): return # Already drawn below warnings.
+		CockpitLens.draw(self, _mag_vp.get_texture())
 		return
 	var rect := ThirdPersonHUD.magnifier_rect(size) if third_person else magnifier_rect(size)
 	var tint: Color = ThirdPersonHUD.DIM if third_person else (_cockpit_readouts.DIM if _compact_cockpit() else HUD_DIM)
@@ -1838,7 +1872,7 @@ func _messer_cockpit() -> bool:
 	return _compact_cockpit() and preload("res://scripts/ui/messer_cockpit.gd").supports(player.profile.id)
 
 func _xi_cinema_cockpit() -> bool:
-	return _compact_cockpit() and preload("res://scripts/ui/xi_cinema_cockpit.gd").supports(player.profile.id)
+	return _compact_cockpit() and preload("res://scripts/ui/cinema_route.gd").cabin(player)
 
 func _draw_reticle() -> void:
 	if _messer_cockpit():
@@ -2216,7 +2250,7 @@ func _draw_target() -> void:
 	if _sim_player():  # V2-12: Simulation markers / lock frame + incoming missiles (xi_aim_markers.gd)
 		if perf_off.has("aim_markers"): return
 		preload("res://scripts/ui/xi_aim_markers.gd").targets(self)
-		preload("res://scripts/ui/xi_aim_markers.gd").incoming(self)
+		if not _film_zoom_visible(): preload("res://scripts/ui/xi_aim_markers.gd").incoming(self)
 		return
 	if _compact_cockpit():
 		_cockpit_readouts.target(self)
@@ -4500,6 +4534,7 @@ func _tick_warnings(delta: float) -> void:
 	_warn_state = warn_state(player.global_position.y, player.fm.velocity.y,
 		not player.incoming_missiles().is_empty(), player.fm.stalled,
 		player.fm.g_load, player.has_ifield())
+	if player.has_method("player_pedal_kind") and player.profile.ifield_hp<=0: _warn_state["ifield_down"]=false
 	if player.has_method("initialize_simulation"):
 		_warn_state["over_g"] = false
 	var picked := pick_voice(_warn_state, _warn_held, _warn_voice_last, _warn_voice_since)

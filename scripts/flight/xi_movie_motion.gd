@@ -3,6 +3,7 @@ extends FormWeld
 var _clip: Animation
 var _channels: Array[Dictionary] = []
 var _tail_motion: FormWeld
+var _flight_form: RefCounted
 static func supports(body) -> bool:
 	return body.profile != null and body.profile.model_path in ["res://assets/models/xi_movie/xi_movie_rigged.scn","res://assets/models/xi_final/xi_final_rigged.scn","res://assets/models/xi_final_rebuilt/xi_final_fresh_rig.scn"]
 static func bind(body) -> FormWeld:
@@ -10,6 +11,8 @@ static func bind(body) -> FormWeld:
 	result._skel = body._model_skel
 	if body.profile.id == SuitProfile.Id.XI_FINAL and result._skel.find_bone("Tail") >= 0:
 		result._tail_motion = load("res://scripts/flight/xi_final_tail_motion.gd").attach(body)
+	if body.profile.id == SuitProfile.Id.XI and body.profile.model_path == "res://assets/models/xi_movie/xi_movie_rigged.scn" and body.has_method("initialize_simulation"):
+		result._flight_form = preload("res://scripts/flight/xi_flight_form.gd").new(body)
 	result._clip = body.model_anim.player.get_animation("form_on")
 	var bones: Dictionary = {}
 	for track in result._clip.get_track_count():
@@ -45,6 +48,7 @@ func weld(morph: float, _ancestors_ok := true) -> void:
 			Animation.TYPE_POSITION_3D: _skel.set_bone_pose_position(channel["bone"],_clip.position_track_interpolate(channel["track"],time))
 			Animation.TYPE_SCALE_3D: _skel.set_bone_pose_scale(channel["bone"],_clip.scale_track_interpolate(channel["track"],time))
 
+	if _flight_form != null: _flight_form.apply(morph)
 	if _tail_motion != null: _tail_motion.weld(morph)
 
 func step_motion(delta: float) -> void:
@@ -54,6 +58,9 @@ func tail_anchor(slot: String) -> Vector3:
 	return _tail_motion.missile_anchor(slot)
 
 func detach() -> void:
+	if _flight_form != null:
+		_flight_form.detach()
+		_flight_form = null
 	if _tail_motion != null:
 		_tail_motion.detach()
 		_tail_motion = null

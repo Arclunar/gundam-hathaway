@@ -82,6 +82,12 @@ func _setup() -> void:
 	for side in ["L", "R"]: # 绕 (腿向 × X) 转：正角朝 +X，L 腿（+X 侧）取负角向中线收
 		var d := HOVER_LEG_DIR_L * (Vector3(1, 1, 1) if side == "L" else Vector3(-1, 1, 1))
 		_adduct["Thigh." + side] = Quaternion(d.cross(Vector3.RIGHT).normalized(), -signf(d.x) * deg_to_rad(HOVER_OUT_DEG - ADDUCT_TO_DEG))
+		if body.profile.id == SuitProfile.Id.XI and body.profile.model_path == "res://assets/models/xi_movie/xi_movie_rigged.scn" and body.has_method("initialize_simulation"):
+			# Flex from the knee without changing hip spacing or toe alignment.
+			var shin: int = skel.find_bone("Shin." + side)
+			if _prest.has(shin):
+				var parent_rest: Quaternion = _prest[shin]
+				_adduct["Shin." + side] = parent_rest.inverse() * Quaternion(Vector3.RIGHT,deg_to_rad(12.0)) * parent_rest
 	# 脚背 / 脚趾绷直：实测游戏里 CruiseToeModifier 的结果读不到（12-10 导出：脚背仍 50.6°），
 	# 这里在 mixer_applied 里直接按巡航权重写同一份 GLB 目标，与修正器写的是同一个值。
 	var toe_mod = CruiseToeModifier.setup(skel)

@@ -8,7 +8,8 @@ gustav.bazooka_max_range_m,2000,火箭弹最远开火距离（米）
 gustav.bazooka_fire_cone_deg,6,目标在机头前多少度内才开火
 gustav.bazooka_rounds,5,每台火箭弹数量
 gustav.bazooka_interval_s,1.2,火箭弹发射间隔（秒）
-gustav.bazooka_turn_rate_rad_s,0.5,火箭弹制导转向速度（弧度/秒；引擎最低 0.55）
+gustav.rifle_base_spread_deg,0.14,古斯塔夫AI步枪基础散布（度，另叠加共用散布）
+gustav.bazooka_turn_rate_rad_s,0.63,火箭弹制导转向速度（弧度/秒；引擎最低 0.55）
 gustav.bazooka_seeker_cone_deg,30,火箭弹导引头视场：目标偏出这个角度就永久脱锁
 gustav.bazooka_lifetime_s,20,火箭弹自爆时间（秒）
 gustav.grenade_speed_mps,200,腕部榴弹速度（米/秒）
@@ -27,16 +28,22 @@ xi.cruise_speed_scale,1.5,巡航形态极速倍率
 xi.cruise_accel_scale,2,巡航形态加速度倍率（极速不变）
 xi.cruise_turn_scale,1.5,巡航形态转向角速度倍率
 xi.vulcan_damage_mult,5,柯西火神炮伤害倍率（每发伤害 = 原值 × 此值）
+xi.flak_damage,300,柯西左手榴霰弹中心伤害
 xi.flak_rounds,6,1 键空中霰弹数量
 xi.flak_cooldown_s,1.5,霰弹冷却（秒）
 xi.flak_radius_m,60,霰弹毁伤半径（米）
 xi.flak_speed_mps,1050,霰弹飞行速度（米/秒）
-xi.missile_turn_rate_rad_s,8.5,柯西导弹最大转向角速度（弧度/秒）
-xi.missile_turn_accel_rad_s2,12,柯西导弹转向角加速度（弧度/秒²；越小越平滑，0=关闭平滑）
+xi.missile_turn_rate_rad_s,3.0,柯西普通导弹最大转向角速度（弧度/秒）
+xi.funnel_turn_rate_rad_s,8.5,浮游导弹转向速度
+xi.funnel_turn_accel_rad_s2,0,浮游导弹转向平滑（0 为折线）
+xi.missile_turn_accel_rad_s2,6,柯西普通导弹转向角加速度（弧度/秒²；越小越平滑，0=关闭平滑）
 gustav.bazooka_turn_accel_rad_s2,1,古斯塔夫火箭弹转向角加速度（弧度/秒²；越小越平滑，0=关闭平滑）
 gustav.beam_speed_m_s,1500,古斯塔夫光束步枪弹速（米/秒，匀速；原为先2880后极快）
 gustav.beam_width_mult,0.5,古斯塔夫光束粗细（柯西步枪光束的倍数）
 gustav.beam_bolt_len_m,260,古斯塔夫光束光柱长度（米）
+gustav.pull_up_altitude_m,150,古斯塔夫紧急拉升高度（米；低于此高度停止攻击先拉升，原通用值700）
+gustav.safe_altitude_m,350,古斯塔夫软性避海高度（米；低于此高度机头逐渐被往上拉，原通用值1600）
+gustav.avoid_radius_m,250,古斯塔夫防撞规避半径（米；预计离柯西小于此距离时侧向避开，原450）
 # 佩涅罗佩（测试机）,,
 penelope.mega_damage,2000,肩部米加粒子炮每门每发伤害
 penelope.mega_width_mult,2.5,米加粒子炮光束粗细（柯西步枪光束的倍数）

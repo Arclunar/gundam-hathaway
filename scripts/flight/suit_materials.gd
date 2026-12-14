@@ -15,8 +15,12 @@ static func realistic(suit_id: int) -> bool:
 static func apply(mat: StandardMaterial3D, suit_id: int, embedded := false) -> void:
 	if mat == null or mat.shading_mode == BaseMaterial3D.SHADING_MODE_UNSHADED:
 		return
+	if suit_id==SuitProfile.Id.GUSTAV00 and mat.resource_name=="Gustav_panel_trim":
+		mat.vertex_color_use_as_albedo=true
+		return
 	if not realistic(suit_id):
 		FX.toonify(mat)
+		if suit_id==SuitProfile.Id.GUSTAV00: _matte(mat,embedded)
 		return
 	var key := "xi_final" if suit_id == SuitProfile.Id.XI_FINAL else "gustav"
 	var table: Dictionary = PRESETS.DATA.get(key, {})
@@ -49,3 +53,28 @@ static func apply(mat: StandardMaterial3D, suit_id: int, embedded := false) -> v
 	mat.clearcoat_roughness = 0.55
 	mat.set_meta("cinematic_suit_material", key)
 	mat.set_meta("cinematic_surface_role", preset.get("role", "paint"))
+
+	if suit_id==SuitProfile.Id.GUSTAV00: _matte(mat,embedded)
+
+const PAINT=preload("res://scripts/flight/gustav_palette.gd").PAINT
+static func _matte(mat: StandardMaterial3D,embedded: bool) -> void:
+	if mat.emission_enabled or mat.transparency!=BaseMaterial3D.TRANSPARENCY_DISABLED or mat.metallic>0.55: return
+	var key:=("board/" if embedded else "unit/")+mat.resource_name
+	if not PAINT.has(key): return
+	var rgb:Array=PAINT[key]
+	var tone:float=rgb[2]
+	# Independent rig shoulder armor only. Embedded part IDs differ.
+	if not embedded and mat.resource_name.get_slice("_",3).to_int() in [4,13,15,58,61,62,66,67,71,94,96,97,141,142,150,159,168]:
+		tone=minf(tone,0.24)
+	mat.clearcoat_enabled=false
+	mat.rim_enabled=false
+	mat.metallic_specular=0.13
+	mat.roughness_texture=null
+	mat.roughness=0.92
+	mat.metallic=0.07
+	# Warm per-channel correction keeps the original albedo, including decals.
+	var value:=clampf(tone*0.68,0.14,0.42)
+	var b:=minf(0.82,value/float(rgb[2]))
+	var g:=clampf(value*0.81/maxf(rgb[1],0.05),b,1.42)
+	var r:=clampf(value*0.62/maxf(rgb[0],0.05),g,2.25)
+	mat.albedo_color*=Color(r,g,b,1.0)

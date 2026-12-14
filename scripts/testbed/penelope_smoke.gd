@@ -96,6 +96,12 @@ static func run(tb: Node) -> void:
 	ia.cruise = true
 	await _frames(tree, 120)
 	_check(p.cruise_morph > 0.9, "Z cruise form (morph %.2f)" % p.cruise_morph)
+	_check(p.weapon_pose.head < 0 and p.salvo_pose == null, "no Xi head tracking or salvo pose")
+	var drive = p.model_root.get_node_or_null("PenelopeDrive")
+	_check(drive != null and drive.panels.size() == 10, "paired flight-unit emissive panels")
+	var rig: Skeleton3D = p._model_skel
+	var rifle := rig.find_bone("Movie_tripo_part_11")
+	_check(rifle >= 0 and rig.get_bone_pose(rifle).is_equal_approx(rig.get_bone_rest(rifle)), "cruise keeps the rigid rifle attached to the hand")
 	ia.cruise = false
 	await _frames(tree, 120)
 	_check(p.cruise_morph < 0.1, "Z back to MS form (morph %.2f)" % p.cruise_morph)

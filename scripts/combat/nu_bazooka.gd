@@ -28,6 +28,7 @@ static func spawn(container: Node, origin: Vector3, direction: Vector3, shooter:
 		var aim := Ballistics.intercept_point(origin,target.global_position,Missile.carrier_velocity(target),Spec.BAZOOKA_SPEED)
 		ray=origin.direction_to(aim)
 	var rocket := Missile._configure(origin,ray,target,shooter,damage)
+	rocket.blast_radius_override = FX.ROCKET_EXPL_R
 	rocket.trail_level=Missile.Trail.HIGH
 	rocket.speed=Spec.BAZOOKA_SPEED;rocket.max_speed=Spec.BAZOOKA_SPEED
 	rocket.launch_vel=Vector3.ZERO

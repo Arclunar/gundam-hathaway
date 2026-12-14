@@ -16,6 +16,8 @@ var _body_v := Vector3.ZERO
 var tail := Vector3.ZERO
 var _tail_v := Vector3.ZERO
 var _acc := Vector3.ZERO      # low-passed local acceleration, normalised by A_REF
+var local_acceleration: Vector3:
+	get: return _acc*A_REF
 var _prev_vel := Vector3.ZERO
 var _prev_basis := Basis.IDENTITY
 var _yaw_rate := 0.0

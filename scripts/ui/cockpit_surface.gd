@@ -37,6 +37,9 @@ func _process(_delta: float) -> void:
 	pass
 
 var modules: Dictionary = {}
+## PERF-1212: the F9 auxiliary display samples only the center atlas region.
+## Other cockpit users retain the complete surface by default.
+var draw_sides := true
 var _state_overlay: Control
 var _state_image: TextureRect
 var _state_material: ShaderMaterial
@@ -61,7 +64,7 @@ func _draw() -> void:
 		_draw_neue_instruments()
 		return
 	var rect: Rect2 = modules["center"]
-	for key in ["center","left","right"]:
+	for key in (["center","left","right"] if draw_sides else ["center"]):
 		var r: Rect2 = modules[key]
 		draw_rect(r,Color(0.035,0.032,0.105))
 		draw_rect(r.grow(-3),FAINT,false,1.0)
@@ -83,7 +86,7 @@ func _draw() -> void:
 		draw_set_transform(target-radar_center(size)*k,0,Vector2(k,k))
 		_draw_radar()
 		draw_set_transform(Vector2.ZERO)
-	for key in ["left","right"]:
+	for key in (["left","right"] if draw_sides else []):
 		var side: Rect2 = modules[key]
 		var lay := side_regions(side,key == "right")
 		_side_ring(lay["dial_center"],float(lay["dial_radius"]),key == "right")
@@ -264,7 +267,7 @@ func _side_mechanics(r: Rect2, lay: Dictionary, mirrored: bool) -> void:
 static func state_page_layout(rect: Rect2) -> Dictionary:
 	return {"center":rect.position+rect.size*Vector2(0.5,0.53),"radius":minf(rect.size.y*0.30,rect.size.x*0.22)}
 
-func _draw_supplied_state(rect: Rect2) -> void:
+func _draw_supplied_state(rect: Rect2, content_only := false) -> void:
 	var key: int = 7 if player.profile.id == SuitProfile.Id.NEUE_ZIEL else (6 if player.profile.id == SuitProfile.Id.GP03D else silhouette_key(player.profile.id,player.profile.form))
 	if not STATE_TEXTURES.has(key):
 		# New suits without supplied artwork use the existing geometric fallback.
@@ -279,6 +282,7 @@ func _draw_supplied_state(rect: Rect2) -> void:
 	var texture: Texture2D = _state_textures[key]
 	_state_image.texture = texture
 	var area := Rect2(rect.position+rect.size*Vector2(0.22,0.08),rect.size*Vector2(0.56,0.77))
+	if content_only: area=rect.grow(-10)
 	var factor := minf(area.size.x/texture.get_width(),area.size.y/texture.get_height())
 	_state_image.size = texture.get_size()*factor
 	_state_image.position = area.get_center()-_state_image.size/2
@@ -286,6 +290,7 @@ func _draw_supplied_state(rect: Rect2) -> void:
 	var color := silhouette_color(clampf(player.hp_ratio(),0,1),player.has_ifield())
 	# Preserve damage semantics; normal artwork follows the animation's lavender ink.
 	_state_material.set_shader_parameter("ink",Color(0.64,0.60,0.83) if player.hp_ratio()>0.5 else color)
+	if content_only: return
 	# Broad, stepped funnel rail is separate from the annotation layer above the image.
 	var funnel := [Vector2(0.035,0.35),Vector2(0.14,0.43),Vector2(0.14,0.55),Vector2(0.31,0.69),Vector2(0.37,0.855),Vector2(0.63,0.855),Vector2(0.69,0.69),Vector2(0.86,0.55),Vector2(0.86,0.43),Vector2(0.965,0.35)]
 	_rail(rect,funnel,4.0)

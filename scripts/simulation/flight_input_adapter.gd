@@ -7,7 +7,7 @@ var bindings := {
 	"up": [KEY_E], "down": [KEY_Q], "roll_modifier": [KEY_SPACE],
 	"pitch_up": [KEY_UP], "pitch_down": [KEY_DOWN], "yaw_left": [KEY_LEFT], "yaw_right": [KEY_RIGHT],
 	"boost": [KEY_SHIFT], "brake": [], "hold_ctrl": [KEY_CTRL], "flare": [KEY_X], "intercept": [KEY_4], "flak": [KEY_1], # 12-10 user: X = flares (Ctrl still brakes)
-	"cruise_toggle": [KEY_Z],
+	"cruise_toggle": [KEY_Z], "toggle_magnifier": [KEY_V], "rear_view": [KEY_J],
 	"vulcan": [KEY_2], "saber": [KEY_3],
 	"missile": [KEY_F], "funnel_missile": [KEY_G], "cycle_target": [KEY_TAB],
 	"reload": [KEY_R], "toggle_fire_control": [KEY_C], "toggle_mouse_flight": [KEY_F4], "cycle_aim_mode": [KEY_F5], "toggle_spread_debug": [KEY_F3], "toggle_cockpit_body": [KEY_F2], "toggle_cockpit_console": [KEY_F11],
@@ -30,6 +30,7 @@ var side_held := false # front side button (XBUTTON2) held = vulcan (12-11 user;
 var shield_held := false # back side button (XBUTTON1) held = shield up
 var saber_edge := false
 var wheel_steps := 0 # D7 rifle mode
+var magnifier_enabled := false # V, independent of lock changes and temporary loss of focus
 var cockpit_console_visible := false # G1 F11: in-cabin console screens in the single-screen cockpit (default hidden)
 var cockpit_show_body := false # D9 F2: show the own hull in the cockpit view (default hidden)
 var spread_debug := false # D5 debug circle, F3 (default hidden)
@@ -88,6 +89,7 @@ func feed(event: InputEvent) -> void:
 			match action:
 				"cruise_toggle": cruise = not cruise
 				"saber": saber_edge = true
+				"toggle_magnifier": magnifier_enabled = not magnifier_enabled
 				"toggle_spread_debug": spread_debug = not spread_debug
 				"toggle_cockpit_body": cockpit_show_body = not cockpit_show_body
 				"toggle_cockpit_console": cockpit_console_visible = not cockpit_console_visible
@@ -149,7 +151,8 @@ func sample(tick_id: int, delta: float, _maximum_rate: float):
 	if mouse_flight and not head_look:
 		command.turn_request = Vector2(-mouse_delta.x, -mouse_delta.y) * mouse_sensitivity
 	command.cruise = cruise
-	command.vulcan_held = is_down("vulcan") or side_held
+	command.vulcan_held = side_held
+	command.defend_held = is_down("vulcan")
 	command.saber_pressed = saber_edge
 	command.rifle_mode_step = wheel_steps
 	wheel_steps = 0

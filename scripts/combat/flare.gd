@@ -8,13 +8,16 @@ var lifetime := 4.0
 var _light: OmniLight3D
 
 
-static func deploy_burst(container: Node, from: Vector3, base_velocity: Vector3, count := 6) -> void:
+static func deploy_burst(container: Node, from: Vector3, base_velocity: Vector3, count := 6) -> Array[Flare]:
+	var burst: Array[Flare] = []
 	for i in count:
 		var f := Flare.new()
 		var spread := Vector3(randf_range(-1, 1), randf_range(-0.4, 1), randf_range(-1, 1)).normalized()
 		f.velocity = base_velocity + spread * randf_range(35.0, 70.0)
 		container.add_child(f)
 		f.global_position = from + spread * 3.0
+		burst.append(f)
+	return burst
 
 
 func _ready() -> void:

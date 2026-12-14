@@ -28,7 +28,7 @@ func setup(owner_cabin, source) -> void:
 	get_tree().root.gui_embed_subwindows = false
 
 func _input(event: InputEvent) -> void:
-	if not is_instance_valid(hud.player) or not cabin.supports(hud.player.profile.id): return
+	if not preload("res://scripts/ui/cinema_route.gd").cabin(hud.player): return
 	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_F9:
 		set_enabled(not active)
 		get_viewport().set_input_as_handled()
@@ -44,10 +44,14 @@ func set_enabled(enabled: bool) -> void:
 		root.position = DisplayServer.screen_get_position(primary)
 		root.size = DisplayServer.screen_get_size(primary)
 		if not is_instance_valid(window): _build()
+		view.set_process(true)
+		view.queue_redraw()
 		window.show()
 		_place_after_dpi_change()
 	else:
 		if is_instance_valid(window): window.hide()
+		if is_instance_valid(view): view.set_process(false)
+		if is_instance_valid(view) and is_instance_valid(view.optic): view.optic.close()
 		_release_focus()
 		if not _main_geometry.is_empty():
 			get_tree().root.borderless = _main_geometry.borderless
@@ -61,16 +65,22 @@ func _place_after_dpi_change() -> void:
 	for i in 3: await get_tree().process_frame
 	if not active: return
 	var screen := lower_screen()
-	window.position = DisplayServer.screen_get_position(screen)
+	window.current_screen=screen
 	window.size = DisplayServer.screen_get_size(screen)
-	print("TOUCH_WINDOW ",window.position," ",window.size," screen=",screen)
+	window.position = DisplayServer.screen_get_position(screen)
+	for i in 3: await get_tree().process_frame
+	if not active: return
+	var root:=get_tree().root
+	print("TOUCH_BOUNDS ",_screen_layout()," primary=",DisplayServer.get_primary_screen())
+	print("TOUCH_WINDOW main ",root.position," ",root.size," screen=",root.current_screen," aux ",window.position," ",window.size," screen=",window.current_screen)
 
 func _build() -> void:
 	window = Window.new()
-	window.title = "XI / Touch console — F9 single screen"
+	window.title = hud.player.profile.display_name + " / Touch console — F9 single screen"
 	window.size = Vector2i(1920,1080)
 	window.min_size = Vector2i(960,540)
 	window.unresizable = false
+	window.borderless = true
 	window.handle_input_locally = true
 	# S0 PoC: with --touch-nofocus the touch window never takes OS focus, so the main window keeps keys.
 	window.unfocusable = "--touch-nofocus" in OS.get_cmdline_user_args()
@@ -83,8 +93,7 @@ func _build() -> void:
 	window.close_requested.connect(func(): set_enabled(false))
 	window.focus_entered.connect(_on_touch_focus_in)
 	window.focus_exited.connect(_on_touch_focus_out)
-	window.window_input.connect(func(event):
-		if event is InputEventMouseButton: print("TOUCH_NATIVE ",event.as_text()," position=",event.position))
+	window.gui_disable_input = false
 	# Separate canvas from the parent gameplay HUD's CanvasLayer. Native Window
 	# controls must be registered in their own canvas for GUI hit testing.
 	# V2-15: console v2 art (ART-003 version A) in a fixed 1920x1080 design space, scaled to the screen.
@@ -170,6 +179,7 @@ func _build() -> void:
 		else:
 			_refresh_tracks()
 			view.queue_redraw())
+	view.more_contacts.pressed.connect(_refresh_tracks)
 
 var view
 var _actions: Array[Button] = []  # [RELOAD, WEAPON]; tools/cockpit_lab.gd presses _actions[1]
@@ -186,12 +196,15 @@ var k_salvo_sel: Dictionary
 var k_salvo_clr: Dictionary
 var _salvo_mode := false
 var _track_timer := 0.0
+var _last_page := -1
+var _last_player := 0
 
 ## Fit the 1920x1080 design space into the window, keep aspect, centred.
 func _fit_view() -> void:
 	var ws := Vector2(window.size)
 	var k := minf(ws.x / 1920.0, ws.y / 1080.0)
 	view.scale = Vector2(k, k)
+	view.fit_glass()
 	view.position = (ws - Vector2(1920, 1080) * k) * 0.5
 
 func _key_command(k: Dictionary, action: String) -> void:
@@ -215,16 +228,20 @@ func _refresh_tracks() -> void:
 		if t.has("bearing"):
 			view.blips.append({"bearing": t.bearing, "dist": t.distance,
 				"state": ("locked" if locked else "selected") if t.id == target_id else "normal"})
+	view.contact_pages=maxi(1,ceili(float(tracks.size())/view.rows.size()))
+	view.contact_page=mini(view.contact_page,view.contact_pages-1) if view.film else 0
+	view.more_contacts.visible=view.page==0 and view.film and view.contact_pages>1
 	for i in view.rows.size():
 		var r: Dictionary = view.rows[i]
-		if i >= tracks.size():
+		var index:int=view.contact_page*view.rows.size()+i
+		if index >= tracks.size():
 			r.track = {}
 			r.b.visible = false
 			continue
-		var t: Dictionary = tracks[i]
+		var t: Dictionary = tracks[index]
 		var st := "normal"
 		if t.id == target_id: st = "locked" if locked else "selected"
-		r.track = {"id": t.id, "type": "MS" if t.identified else "UNKNOWN", "name": t.get("name", t.kind) if t.identified else "T%02d" % t.id,
+		r.track = {"id": t.id, "type": t.get("category","MS") if t.identified else "UNKNOWN", "name": t.get("name", t.kind) if t.identified else "T%02d" % t.id,
 			"dist": "%.1f" % (t.distance / 1000.0) if t.distance >= 1000.0 else "%d" % roundi(t.distance),
 			"unit": "km" if t.distance >= 1000.0 else "m", "state": st}
 		if t.has("bearing"): r.track["bearing"] = t.bearing
@@ -276,10 +293,6 @@ func _screen_layout() -> String:
 
 func _process(delta: float) -> void:
 	if not active or not is_instance_valid(window): return
-	_track_timer -= delta
-	if _track_timer <= 0.0:
-		_track_timer = 0.5
-		_refresh_tracks()
 	_layout_timer -= delta
 	if _layout_timer <= 0:
 		_layout_timer = 1.0
@@ -287,7 +300,7 @@ func _process(delta: float) -> void:
 		if current != _layout:
 			_layout = current
 			_place_after_dpi_change()
-	if not is_instance_valid(hud.player) or not cabin.supports(hud.player.profile.id):
+	if not preload("res://scripts/ui/cinema_route.gd").cabin(hud.player):
 		set_enabled(false)
 		return
 	if _focused and hud.player != _focus_player:
@@ -306,15 +319,38 @@ func _process(delta: float) -> void:
 	k_weapon.disabled = not in_fight or p.has_method("initialize_simulation")  # Simulation V0.2: rifle only
 	k_target.disabled = not in_fight or not is_instance_valid(hud.lock)
 	k_flare.disabled = not in_fight
-	k_form.disabled = not in_fight
+	k_form.disabled = not in_fight or p.profile.id == SuitProfile.Id.GUSTAV00
 	k_bright.active = brightness < 1.0
 	k_bright.sub = "%d%%" % roundi(brightness * 100.0)
 	k_text.active = view.text_scale > 1.0
 	k_text.sub = "L" if view.text_scale > 1.0 else "S"
+	view.film = preload("res://scripts/ui/cinema_route.gd").film(p)
 	view.page = Settings.effective_dash_screen()
 	for i in 3: view.keys[i].active = view.page == i
+	_track_timer -= delta
+	if _track_timer <= 0.0 or _last_page != view.page or _last_player != p.get_instance_id():
+		_track_timer = 0.25
+		_last_page = view.page
+		_last_player = p.get_instance_id()
+		_refresh_tracks()
+	var store = p.get("targeting")
+	if not view.film or not p.alive or store == null or Game.phase != Game.Phase.FIGHT:
+		if is_instance_valid(view.optic): view.optic.close()
+	elif live:
+		if not is_instance_valid(view.optic) and not store.visible.is_empty():
+			view.optic = preload("res://scripts/ui/xi_contact_optic.gd").new()
+			view.optic.multi_window = true
+			view.optic.world_3d = p.get_world_3d()
+			add_child(view.optic)
+		if is_instance_valid(view.optic):
+			var previous: int = view.optic.track_id
+			view.optic.update_feed(p, store, delta)
+			if previous != view.optic.track_id: _refresh_tracks()
+	elif is_instance_valid(view.optic):
+		view.optic.pause_feeds()
 	# Live page: full centre area for SUIT/TERRAIN; on RADAR the left part, contact list on the right.
-	var area: Rect2 = view.CENTER_AREA
+	var area: Rect2 = Rect2(711,357,498,436) if view.film else view.CENTER_AREA
+	display.show_behind_parent = view.film # Above the glass, below discovery windows.
 	display.visible = view.page != 0   # RADAR is drawn natively by the view (mockup A)
 	display.position = area.position
 	display.size = area.size
@@ -322,6 +358,13 @@ func _process(delta: float) -> void:
 	view.lamps_left = [["AP", str(roundi(p.hp)), "normal"], ["I-F", str(roundi(p.ifield_hp)), "normal"],
 		["RFL", "%d/%d" % [mag, cap], "normal"], ["MSL", str(p.funnel_count), "normal"],
 		["LOCK", "ON" if locked else "--", "active" if locked else "normal"], ["PAUSED" if not live else "LIVE", "", "normal"]]
+	if p.profile.id == SuitProfile.Id.GUSTAV00:
+		var mounted:bool = p.has_pedal()
+		if mounted:
+			view.lamps_left[2] = ["BEAM", "%.1fs" % p.deck_cd if p.deck_cd > 0 else "RDY", "normal"]
+			k_reload.disabled = true
+		view.lamps_left[1] = ["SFS", "ON" if mounted else "OFF", "active" if mounted else "normal"]
+		view.lamps_left[3] = ["MSL", str(p.deck_stock), "normal"] if mounted else ["BST", "%.1fs" % p.thrust_left, "normal"]
 	# no model behind PWR/SNS/DMG: never faked. Slot 4 = ALARM key, slot 6 = EXIT key (drawn separately).
 	view.lamps_right = [["PWR", "N/A", "disabled"], ["SNS", "N/A", "disabled"], ["DMG", "N/A", "disabled"]]  # slot 4 = ALARM, 5 = ENG VOL, 6 = EXIT
 	k_engvol.sub = "OFF" if Settings.ext_engine_volume <= 0.0 else "%d%%" % roundi(Settings.ext_engine_volume * 100.0)
@@ -336,5 +379,28 @@ func _process(delta: float) -> void:
 	k_flare.sub = str(flares) if flares != null else ""
 	view.spd_alt = "SPD %04d   ALT %05d" % [roundi(spd * 3.6), roundi(p.global_position.y)]
 
+	if view.film:
+		view.film_altitude=p.global_position.y*FlightHUD.ALT_DISPLAY_SCALE
+		_sync_transmission()
+		view.spd_alt = "SPD %04d   ALT %05d" % [int(p.airspeed_kmh()*FlightHUD.SPEED_DISPLAY_SCALE),int(p.global_position.y*FlightHUD.ALT_DISPLAY_SCALE)]
+
 func _exit_tree() -> void:
 	_release_focus()
+
+# The auxiliary display observes the same message queue. It never advances it.
+func _sync_transmission() -> void:
+	view.signal_level=0.0
+	if hud.comms!=null:
+		var radio:Array=hud.comms.live_of(FlightHUD.CommsData.STYLE_RADIO)
+		if not radio.is_empty():
+			var e:Dictionary=radio.back()
+			var line:Dictionary=e.line
+			view.channel=FlightHUD.MS.plain(str(line.get("speaker","")))
+			view.transmission=FlightHUD.MS.plain(FlightHUD.CommsDirectorScript.shown_text(e.t,line))
+			view.signal_level=FlightHUD.CommsDirectorScript.alpha_of(e.t,line)
+			return
+	if hud.notify==null or hud.notify.cards.is_empty(): return
+	var card=hud.notify.cards.back()
+	view.channel=card.title
+	view.transmission=card.detail
+	view.signal_level=clampf(card.age/0.2,0,1) if card.out_age<0 else clampf(1-card.out_age/0.22,0,1)

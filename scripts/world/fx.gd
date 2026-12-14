@@ -110,7 +110,24 @@ static func _billboard(color: Color, energy := 2.0) -> StandardMaterial3D:
 
 
 ## 一发爆炸：粒子 + 闪光 + 冲击环。scale=1 约对应一架 MS 的体积。
+const CinemaBurst = preload("res://scripts/world/exp01_burst.gd")
+
+static func cinematic_burst(parent: Node, at: Vector3, kind: String, radius: float, surface := false, label := "Explosion", gain := 1.0) -> Node3D:
+	var burst := CinemaBurst.new()
+	burst.name = label
+	burst.start(parent, at, kind, radius, surface, gain)
+	if burst.detailed:
+		# Quantize sizes to bound the existing debris material cache.
+		var size := clampf(roundf(radius/4.0)*4.0,4.0,100.0)
+		_burning_debris(burst, size, 13 if kind == "wreck" else (5 if kind == "hit" else 8), 1.0)
+	return burst
+
+
 static func explosion(parent: Node, at: Vector3, scale := 1.0, color := Color(1.0, 0.62, 0.18)) -> Node3D:
+	return cinematic_burst(parent, at, "air", 12.0 * scale, false, "Explosion", color.r)
+
+
+static func legacy_explosion(parent: Node, at: Vector3, scale := 1.0, color := Color(1.0, 0.62, 0.18)) -> Node3D:
 	var root := Node3D.new()
 	root.name = "Explosion"
 	root.top_level = true
@@ -246,11 +263,9 @@ static func explosion(parent: Node, at: Vector3, scale := 1.0, color := Color(1.
 	return root
 
 
-## R7-K 导弹命中爆炸（参考 docs/references/missiles.md「爆炸」节）：白热球（0.23 s 长到 85%、0.4 s 满、
-## 0.5 s 后缩小淡出）→ 0.35 s 起花椰菜火球（橙红团块 + 黄白裂纹，2.2 s 内冷却成暗褐）→ 长时间烟。
-## 参考片里没有火星、碎片、冲击环，所以这里都不做。只给导弹命中用；FX.explosion 不变。
-## 半径按弹种（Approximation）：micro 4 m / std 5 m / funnel 6 m。离相机 >150 m 简化。
-const MISSILE_EXPL_R := {"micro": 40.0, "std": 50.0, "funnel": 60.0, "wreck": 80.0}
+## Shared missile FX and damage radii in world metres. V2 materials below are retained for lab comparisons.
+const MISSILE_EXPL_R := {"micro": 80.0, "std": 100.0, "funnel": 120.0, "wreck": 80.0}
+const ROCKET_EXPL_R := 50.0
 static var _mexpl_cache: Dictionary = {}
 
 static func _mexpl_mat(tex: String, add: bool, particles: bool) -> StandardMaterial3D:
@@ -309,7 +324,11 @@ static func _mexpl_process(r: float) -> ParticleProcessMaterial:
 	_mexpl_cache[key] = pm
 	return pm
 
-static func missile_explosion(parent: Node, at: Vector3, kind := "std") -> Node3D:
+static func missile_explosion(parent: Node, at: Vector3, kind := "std", surface := false, radius := 0.0) -> Node3D:
+	return cinematic_burst(parent, at, kind, radius if radius > 0 else MISSILE_EXPL_R.get(kind, MISSILE_EXPL_R["std"]), surface, "MissileExplosion")
+
+
+static func legacy_missile_explosion(parent: Node, at: Vector3, kind := "std") -> Node3D:
 	var is_wreck := kind == "wreck"
 	var fire_life := 1.0 # 用户 12-09：机体/导弹爆炸 1 s 内完全变黑烟
 	var smoke_life := 14.0 if is_wreck else 9.0
@@ -320,7 +339,7 @@ static func missile_explosion(parent: Node, at: Vector3, kind := "std") -> Node3
 	parent.add_child(root)
 	if not preload("res://scripts/world/transient_fx_budget.gd").track(root, root_life, true): return root
 	root.global_position = at
-	var r: float = MISSILE_EXPL_R.get(kind, 50.0)
+	var r: float = MISSILE_EXPL_R.get(kind, MISSILE_EXPL_R["std"])
 	var cam := parent.get_viewport().get_camera_3d() if parent.is_inside_tree() else null
 	var far := cam != null and cam.global_position.distance_to(at) > maxf(150.0, 50.0 * r)
 	var q := Settings.effects_quality
@@ -522,6 +541,10 @@ static func _burning_debris(root: Node3D, r: float, count: int, life: float) -> 
 
 ## 小爆炸（v2）：光束打穿装甲时的一小团火光 + 火星 + 几块带火尾的碎片 + 一点烟。scale 1 ≈ 半径 12 m。
 static func hit_burst(parent: Node, at: Vector3, scale := 1.0) -> Node3D:
+	return cinematic_burst(parent, at, "hit", 12.0 * scale, false, "HitBurst")
+
+
+static func legacy_hit_burst(parent: Node, at: Vector3, scale := 1.0) -> Node3D:
 	var root := Node3D.new()
 	root.name = "HitBurst"
 	root.top_level = true
@@ -779,6 +802,20 @@ static func flak_burst(parent: Node, at: Vector3, r := 60.0) -> Node3D:
 	gt.set_parallel(true)
 	gt.tween_property(glow, "scale", Vector3.ONE * 0.3 * r, 0.3)
 	gt.tween_property(glow, "transparency", 1.0, 0.3)
+	# A second offset flash, followed by cooling embers.
+	var eye := root.get_viewport().get_camera_3d()
+	var axis := eye.global_basis.x if eye != null else Vector3.RIGHT
+	glow.position = -axis * r * 0.16
+	var echo := MeshInstance3D.new()
+	echo.mesh = glow.mesh
+	echo.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	echo.position = axis * r * 0.16
+	echo.scale = Vector3.ONE * 0.01
+	root.add_child(echo)
+	var pulse := echo.create_tween()
+	pulse.tween_interval(0.065)
+	pulse.tween_property(echo, "scale", Vector3.ONE * 0.37 * r, 0.06)
+	pulse.tween_property(echo, "transparency", 1.0, 0.29)
 	var key := "flak%.0f" % r
 	if not _mexpl_cache.has(key):
 		var fire := ParticleProcessMaterial.new() # 炸心小火球：几团橙色火焰贴着中心翻
@@ -832,10 +869,22 @@ static func flak_burst(parent: Node, at: Vector3, r := 60.0) -> Node3D:
 		kg.set_color(kg.get_point_count() - 1, Color(0.12, 0.11, 0.1, 0.0))
 		smoke.color_ramp = _ramp(kg)
 		_puff_variety(smoke)
-		_mexpl_cache[key] = [fire, rays, ray_mesh, smoke]
+		var embers := rays.duplicate() as ParticleProcessMaterial
+		embers.initial_velocity_min = 0.35 * r
+		embers.initial_velocity_max = 1.15 * r
+		embers.damping_min = 0.28 * r
+		embers.damping_max = 0.64 * r
+		embers.gravity = Vector3.DOWN * r * 0.86
+		embers.lifetime_randomness = 0.45
+		embers.scale_curve = _curve([Vector2(0,0.25),Vector2(0.2,1),Vector2(1,0.12)])
+		var ember_mesh := ray_mesh.duplicate() as CylinderMesh
+		ember_mesh.height = 0.065 * r
+		ember_mesh.material = _additive(Color(1.0,0.39,0.09),3.0)
+		_mexpl_cache[key] = [fire, rays, ray_mesh, smoke, embers, ember_mesh]
 	var a: Array = _mexpl_cache[key]
 	for spec in [[a[0], 8, 0.5, _mexpl_quad(_mexpl_mat("expl_puff", false, true))],
 			[a[1], 90, 0.45, a[2]],
+			[a[4], 155, 1.55, a[5]],
 			[a[3], 6, 2.0, _smoke_puff_quad()]]:
 		var p := GPUParticles3D.new()
 		p.process_material = spec[0]
@@ -847,6 +896,8 @@ static func flak_burst(parent: Node, at: Vector3, r := 60.0) -> Node3D:
 		p.draw_pass_1 = spec[3]
 		p.visibility_aabb = AABB(Vector3.ONE * -2.0 * r, Vector3.ONE * 4.0 * r)
 		root.add_child(p)
+		if spec[0] == a[0]: p.position = glow.position
+		if spec[0] == a[4]: p.position = echo.position
 		p.emitting = true
 	var t := root.create_tween()
 	t.tween_interval(2.5)
@@ -1213,6 +1264,7 @@ static func _add_blade_half(root: Node3D, length: float, tint: Color, dir: float
 	blade.rotation_degrees = Vector3(-90.0 * dir, 0, 0)
 	blade.position = Vector3(0, 0, dir * (length * 0.5 + 1.5))
 	root.add_child(blade)
+	preload("res://scripts/world/beam_bounce.gd").register(blade,saber_tint_of(tint),0.46)
 	# 内层芯：近白的细芯 —— 「高温」惯例，让刃有体积感而不是一条纸片。
 	# 指定了主色时它由主色推（lerp 到白 0.72），不会串出粉边。
 	var core := MeshInstance3D.new()

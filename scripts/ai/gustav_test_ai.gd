@@ -72,6 +72,13 @@ func _tick_aim_error(delta: float) -> void:
 	observed_velocity = observed_velocity.lerp(_target.fm.velocity, weight)
 	_noise_phase += delta * (0.8 + 0.5 * skill)
 
+## 12-12 user: the testbed drops Gustavs in on a flight pedal; they jump off once the target is in fighting range.
+## (BanditAI only dismounts in SQUAD matches.)
+const PEDAL_DISMOUNT_DIST := 2500.0
+func _maybe_dismount_for_combat() -> void:
+	if not has_pedal() or is_carried() or not is_instance_valid(_target): return
+	if global_position.distance_to(_target.global_position) <= PEDAL_DISMOUNT_DIST: release_pedal()
+
 func _is_locked_by_player() -> bool:
 	var player := Game.live_player()
 	if is_instance_valid(player) and player.has_method("fc_locked"):
@@ -113,22 +120,26 @@ func _decide_desired_direction() -> Vector3:
 		State.ATTACK:
 			if lock_pressure and _state_time > AGGRESSION / maxf(skill, 0.2): set_state(State.EVADE)
 			elif dist > engage_dist() * 1.35: set_state(State.SEEK)
+			# 12-12: inside its turn circle with the nose way off -> it just orbits (250-790 m, no shot).
+			# Extend away, then come back nose-on.
+			elif dist < OVERSHOOT_DIST_M and _state_time > 2.0 and Ballistics.angle_off_boresight(forward(), _aim_pos() - global_position) > OVERSHOOT_DEG: set_state(State.EXTEND)
 		State.EVADE:
 			if _state_time >= evade_seconds() and not danger:
 				set_state(State.ATTACK if dist < engage_dist() else State.SEEK)
 		State.EXTEND:
-			if _state_time > extend_seconds(): set_state(State.SEEK)
+			if _state_time > extend_seconds() or dist > EXTEND_OUT_M: set_state(State.SEEK)
+	if state == State.EXTEND: return ((global_position - _aim_pos()).normalized() + Vector3.UP * 0.12).normalized()
 	return escape_direction if state == State.EVADE else _intercept_dir_beam()
 
 func _intercept_dir(projectile_speed: float) -> Vector3:
 	return global_position.direction_to(Ballistics.intercept_point(global_position, _aim_pos(), observed_velocity, projectile_speed))
 
 func _intercept_dir_beam() -> Vector3:
-	return global_position.direction_to(_lead_point(global_position, _aim_pos(), observed_velocity, 0.0, true))
+	return global_position.direction_to(_aim_pos())
 
-func rifle_aim_point(origin: Vector3, target: Node3D, lead: bool) -> Vector3:
+func rifle_aim_point(origin: Vector3, target: Node3D, _lead: bool) -> Vector3:
 	if target != observed_target or not is_instance_valid(observed_target): return origin + forward() * beam_range
-	return _lead_point(origin, _aim_pos(), observed_velocity, 0.0, true) if lead else _aim_pos()
+	return _aim_pos()
 
 ## The vulcan's FlightBody emission calls aim_point(... lead=false).
 ## Keep its boresight model, but range comes from the same observation, not live truth.
@@ -190,18 +201,10 @@ func fire_gun(trigger: bool, target: Node3D = null) -> bool:
 				UpgradeFX.attach_vulcan_tracer(proj, -proj.global_basis.z)
 	return fired
 
-func _fire_beam_upgraded(trigger: bool, target: Node3D = null, lead := false) -> bool:
-	var before_count := projectile_container.get_child_count() if projectile_container != null else 0
-	var fired := super.fire_beam(trigger, target, lead)
-	if fired and projectile_container != null:
-		var muzzle := global_transform * _rifle_muzzle_local(0)
-		UpgradeFX.rifle_flash(projectile_container, muzzle)
-		if projectile_container.get_child_count() > before_count:
-			var proj := projectile_container.get_child(projectile_container.get_child_count() - 1) as Node3D
-			if proj != null:
-				# 12-11 user: Xi-style beam, pink, thinner, slower (speed = profile.rifle_steady_speed, set at spawn)
-				preload("res://scripts/simulation/xi_beam_bolt.gd").follow(projectile_container, proj, self, muzzle, Tuning.f("gustav.beam_width_mult", 0.5), Tuning.f("gustav.beam_bolt_len_m", 260.0))
-	return fired
+func _emit_rifle_shot(origin: Vector3, dir: Vector3, _span: float) -> Projectile:
+	const Pulse=preload("res://scripts/simulation/xi_beam_bolt.gd")
+	Pulse.flash(projectile_container,self,origin,dir,profile.rifle_damage*damage_mult*RIFLE_DAMAGE_MULT,RIFLE_BASE_SPREAD_DEG + Pulse.EXTRA_SPREAD_DEG)
+	return null
 
 func deploy_flares() -> bool:
 	var before_count := projectile_container.get_child_count() if projectile_container != null else 0
@@ -214,6 +217,17 @@ func deploy_flares() -> bool:
 	return deployed
 
 const Tuning := preload("res://scripts/data/sim_tuning.gd")
+
+## 12-12: BanditAI's 700 m emergency pull-up (CRITICAL_ALTITUDE) made a Gustav chasing a low-flying Xi stop fighting
+## (pull-up every frame, no fire, can't climb at 0.13x speed). The test Gustav's floor is much lower.
+var LOW_FLOOR_M: float = Tuning.f("gustav.pull_up_altitude_m", 150.0)
+func _needs_pull_up() -> bool:
+	return global_position.y < LOW_FLOOR_M or _predicted_altitude() < LOW_FLOOR_M
+
+## Same reason for the soft guard: at 1600 m it kept the nose up and the Gustav could not point down at a low Xi.
+var SAFE_ALT_M: float = Tuning.f("gustav.safe_altitude_m", 350.0)
+func _safe_altitude() -> float:
+	return SAFE_ALT_M
 const MISSILE_SHIELD_RANGE := 1500.0
 const VULCAN_INTERCEPT_RANGE := 1200.0
 const VULCAN_INTERCEPT_CONE_DEG := 35.0
@@ -340,7 +354,7 @@ func _blend_safety(desired: Vector3) -> Vector3:
 		var t := clampf(-offset.dot(relative) / maxf(relative.length_squared(), 1.0), 0.0, horizon)
 		var closest := (offset + relative * t).length()
 		var closing := -offset.normalized().dot(relative)
-		avoidance_active = offset.length() < 450.0 or (closing > 0.0 and closest < 450.0 and t < horizon)
+		avoidance_active = offset.length() < AVOID_RADIUS_M or (closing > 0.0 and closest < AVOID_RADIUS_M and t < horizon)
 		if avoidance_active:
 			var side := offset.normalized().cross(Vector3.UP)
 			if side.length_squared() < 0.01: side = right()
@@ -355,6 +369,19 @@ func _drive_throttle(dist: float) -> void:
 	elif avoidance_active:
 		fm.boosting = false
 		fm.throttle = 0.15
+	elif state == State.ATTACK and dist < CIRCLE_BRAKE_DIST_M and Ballistics.angle_off_boresight(forward(), _aim_pos() - global_position) > CIRCLE_BRAKE_DEG:
+		# 12-12: close and nose far off the target -> slow down so the turn tightens (it used to orbit at ~1 km, 54 s no shot)
+		fm.boosting = false
+		fm.throttle = 0.2
+
+## 12-12: was 450 m; a rifle-only Gustav orbiting a slow / static Xi at 450-630 m kept triggering avoidance
+## (steer sideways and away), so its nose never reached the firing cone.
+var AVOID_RADIUS_M: float = Tuning.f("gustav.avoid_radius_m", 250.0)
+const CIRCLE_BRAKE_DIST_M := 1600.0
+const CIRCLE_BRAKE_DEG := 30.0
+const OVERSHOOT_DIST_M := 900.0
+const OVERSHOOT_DEG := 60.0
+const EXTEND_OUT_M := 1500.0
 
 ## GUS-W1 (user 12-09, Simulation testbed only): random loadout - rifle only / bazooka only / both.
 ## Bazooka: 5 straight unguided rounds. Wrist grenade pod (left forearm): GRENADE_ROUNDS straight rounds;
@@ -374,7 +401,8 @@ var BAZOOKA_INTERVAL: float = Tuning.f("gustav.bazooka_interval_s", 1.2)
 var GRENADE_INTERVAL: float = Tuning.f("gustav.grenade_interval_s", 0.6)
 var BAZOOKA_RANGE := Vector2(Tuning.f("gustav.bazooka_min_range_m", 600.0), Tuning.f("gustav.bazooka_max_range_m", 2000.0))
 var BAZOOKA_CONE_DEG: float = Tuning.f("gustav.bazooka_fire_cone_deg", 6.0)
-var BAZOOKA_TURN_RATE: float = Tuning.f("gustav.bazooka_turn_rate_rad_s", 0.5) # Missile.TURN_FLOOR 0.55 still applies
+var RIFLE_BASE_SPREAD_DEG: float = Tuning.f("gustav.rifle_base_spread_deg", 0.14)
+var BAZOOKA_TURN_RATE: float = Tuning.f("gustav.bazooka_turn_rate_rad_s", 0.63) # Missile.TURN_FLOOR 0.55 still applies
 var BAZOOKA_TURN_ACCEL: float = Tuning.f("gustav.bazooka_turn_accel_rad_s2", 1.0)
 var BAZOOKA_SEEKER_CONE_DEG: float = Tuning.f("gustav.bazooka_seeker_cone_deg", 30.0)
 var BAZOOKA_LIFETIME_S: float = Tuning.f("gustav.bazooka_lifetime_s", 20.0)
@@ -430,7 +458,7 @@ func grenade_ready() -> bool:
 
 func fire_beam(trigger: bool, target: Node3D = null, lead := false) -> bool:
 	if trigger and not has_rifle(): return false
-	return _fire_beam_upgraded(trigger, target, lead)
+	return super.fire_beam(trigger, target, lead)
 
 func drop_bazooka() -> bool:
 	if loadout != Loadout.BOTH or bazooka_dropped or not is_instance_valid(bazooka_node): return false
@@ -444,6 +472,7 @@ func drop_bazooka() -> bool:
 func _straight_round(origin: Vector3, speed: float, damage: float, seek := false) -> Missile:
 	var aim := Ballistics.intercept_point(origin, _aim_pos(), observed_velocity, speed)
 	var r := Missile._configure(origin, origin.direction_to(aim), observed_target if seek else null, self, damage)
+	r.blast_radius_override = FX.ROCKET_EXPL_R
 	r.no_reacquire = not seek
 	r.lifetime = BAZOOKA_LIFETIME_S if seek else WRIST_GRENADE_LIFETIME_S
 	if seek:

@@ -19,10 +19,17 @@ static func run() -> void:
 	# 12-10 user "新一波敌人出现的时候会卡住几秒": once a wave's wrecks are freed nothing references the Gustav
 	# model, so the next wave's first Gustav reloaded and re-parsed it (~1.7 s). Keep it cached.
 	const LowTex := preload("res://scripts/flight/low_texture_models.gd")
-	for path in ["res://assets/models/gustav_upgrade/gustav_upgrade.glb", SuitProfile.by_id(SuitProfile.Id.GUSTAV00).model_path]:
+	for path in [preload("res://scripts/testbed/gustav_model.gd").selected(), SuitProfile.by_id(SuitProfile.Id.GUSTAV00).model_path]:
 		if path != "" and ResourceLoader.exists(path):
 			var model = load(LowTex.resolve_model(path))
 			if model != null: _held.append(model)
+	# PERF-1212: dismount clears all riders before rebuilding the EMPTY visual.
+	# GUSTAV_SINGLE and KILCE share this asset; keep it cached before gameplay
+	# instead of loading/parsing it synchronously on the first combat dismount.
+	var empty_pedal_path := FlightPedal.model_path_of(FlightPedal.Kind.GUSTAV_SINGLE, FlightPedal.Vis.EMPTY)
+	if ResourceLoader.exists(empty_pedal_path):
+		var empty_pedal := load(empty_pedal_path)
+		if empty_pedal != null: _held.append(empty_pedal)
 	print("COMBAT_WARMUP %d resources + %d sounds in %d ms" % [_held.size(), SoundBank.SFX.size(), Time.get_ticks_msec() - t])
 
 ## First-call costs of the combat FX (material/particle setup), paid once at start far below the map.

@@ -420,6 +420,7 @@ signal damaged(amount: float)
 
 ## 这块板挂在哪台机身上（领机）。**板上所有骑手的伤害都打进他的这份耐久。**
 var owner_rider: FlightBody = null
+var _wreck_source: Node
 ## 当前骑手（`[0]` 是领机，后面是被载机）。长度 ≤ 2。
 var riders: Array[FlightBody] = []
 var max_hp := 100.0
@@ -479,6 +480,8 @@ static func kind_for_profile(p: SuitProfile) -> int:
 	return Kind.ODYSSEUS if is_odysseus(p) else kind_for_suit(p.id if p != null else -1)
 
 static func kind_for_rider(rider: FlightBody) -> int:
+	if rider.is_player and rider.has_method("player_pedal_kind"):
+		return rider.player_pedal_kind() # explicit testbed capability; no synthetic mission
 	if rider.is_player and rider.profile != null and rider.profile.id == SuitProfile.Id.GUSTAV00 \
 			and Game.match_mode == Game.MatchMode.CHALLENGE and Game.active_mission != null \
 			and Game.active_mission.centered_player_pedal:
@@ -727,6 +730,8 @@ func has_rider(r: FlightBody) -> bool:
 ## `k` 留 −1 表示按骑手的机体自动挑板。
 func setup(for_rider: FlightBody, k := -1) -> void:
 	owner_rider = for_rider
+	if for_rider.profile != null and for_rider.profile.id == SuitProfile.Id.GUSTAV00 and (for_rider.wreck_show or for_rider.has_method("initialize_simulation")):
+		_wreck_source = for_rider.projectile_container
 	kind = k if k >= 0 else kind_for_rider(for_rider)
 	# ⚠️ **领机也必须登记进 `riders`**：`break_off()` 是靠遍历这个数组
 	# 把板上的每一位放下来的。第一版只在 `add_rider()` 里登记，
@@ -916,6 +921,8 @@ func _build_visual() -> void:
 		return
 	_model.scale = Vector3.ONE * state_scale_of(kind, vis)
 	_model.position = Vector3.ZERO
+	if vis!=Vis.EMPTY and kind in [Kind.KILCE,Kind.GUSTAV_SINGLE] and (has_method("rendezvous") or (is_instance_valid(owner_rider) and owner_rider.has_method("player_pedal_kind"))):
+		preload("res://scripts/testbed/gustav_mounted_pose.gd").apply(_model,riders)
 	_apply_model_materials()
 	if not Settings.changed.is_connected(_on_material_style_changed):
 		Settings.changed.connect(_on_material_style_changed)
@@ -1374,6 +1381,12 @@ func break_off(by_break := true) -> Array:
 	# ⚠️ 放在这里而不是 `begin_cast_off()` 里：**被打爆**那条路也要变空板
 	#（板会当场隐藏，但状态要一致，免得同一块板两次使用之间留下错误的模型）。
 	refresh_state_visual()
+	if by_break and is_instance_valid(_wreck_source) and is_instance_valid(_model):
+		# Transfer only the empty exterior. The live board and targeting hull retire normally.
+		var drift := wreck_velocity()
+		var wreck := preload("res://scripts/world/pedal_wreck.gd").new()
+		wreck.start(FlightBody.wreck_container(_wreck_source),global_transform,_model,drift)
+		_model = null
 	broken.emit(self, owner_rider)
 	for r: FlightBody in who:
 		if r == null or not is_instance_valid(r):
@@ -1402,3 +1415,6 @@ func sync_cockpit_visibility(hidden: bool) -> void:
 	if is_instance_valid(_model): _model.visible = not _cockpit_hidden
 	var thrust := get_node_or_null("PedalPropulsion") as Node3D
 	if is_instance_valid(thrust): thrust.visible = not _cockpit_hidden
+
+func wreck_velocity() -> Vector3:
+	return owner_rider.fm.velocity if is_instance_valid(owner_rider) else Vector3.ZERO

@@ -185,6 +185,9 @@ func _tick_ribbon(delta: float) -> void:
 var shooter: Node3D = null
 var target: Node3D = null
 var decoy: Node3D = null
+const SIM_FLARE_CHANCE := 0.80
+var _simulation_flares := false
+var _rolled_bursts := {}
 ## **可以拦截**（1.2 用户澄清）：辅助驾驶下打出的导弹是"能对撞"的。
 ## 判定放在导弹自己的 `_physics_process` 里：可拦截的导弹只要在飞行途中
 ## 与**迎面而来的导弹**擦到 `INTERCEPT_RADIUS` 之内，两发一起炸（对撞），
@@ -362,6 +365,8 @@ static func _model(file: String) -> PackedScene:
 
 ## R6: body kind "micro" | "funnel" | "std"; empty = derived from the shooter in _ready (FX.missile_glow reads it too).
 var kind := ""
+# Rockets and grenades reuse this node but have their own blast size.
+var blast_radius_override := 0.0
 const KIND_MODEL := {"micro": "xi_micro_missile", "funnel": "xi_funnel_missile", "std": "std_missile"}
 
 func _default_kind() -> String:
@@ -395,6 +400,7 @@ var direction_seed := Vector3.FORWARD
 
 
 func _ready() -> void:
+	_simulation_flares = get_parent().has_meta(&"simulation_flare_roll")
 	# 加速度由"爬升时间"反推：速度上限改了，加速度自动跟上
 	accel = maxf(max_speed - speed, 1.0) / maxf(accel_time, 0.1)
 	add_to_group("missiles")
@@ -490,7 +496,7 @@ func _physics_process(delta: float) -> void:
 	if not hit.is_empty():
 		global_position = hit.get("position", global_position + step_vec)
 		preload("res://scripts/combat/missile_spatial_index.gd").moved(self)
-		_detonate(true)
+		_detonate(true, null, true, true)
 		return
 
 	global_position += step_vec
@@ -639,6 +645,9 @@ func _velocity_of(n: Node3D) -> Vector3:
 ## 所有"冲它来的"弹一律改咬**最近的干扰源**，不看锥角、不看距离、不看概率。
 ## 下面的概率分支只留给"烟雾烧完之后还想再骗一下"的补刀。
 func _maybe_break_lock() -> void:
+	if _simulation_flares:
+		_roll_flare_burst(target as FlightBody)
+		return
 	var tv = target
 	if tv != null and is_instance_valid(tv) \
 			and tv.has_method("flares_active") and tv.flares_active():
@@ -663,6 +672,27 @@ func _maybe_break_lock() -> void:
 		if randf() < decoy_chance * get_physics_process_delta_time():
 			decoy = fn
 			return
+
+
+# One draw per incoming game object per release. A failed draw must never
+# fall through to the Classic per-frame checks or another suit's particles.
+func _roll_flare_burst(unit: FlightBody) -> void:
+	if not is_instance_valid(unit) or not unit.flares_active():
+		return
+	var id := unit.get_instance_id()
+	if _rolled_bursts.get(id, -1) == unit.flare_burst_id:
+		return
+	_rolled_bursts[id] = unit.flare_burst_id
+	if randf() >= SIM_FLARE_CHANCE:
+		return
+	var best := INF
+	for f in unit.flare_burst:
+		if not is_instance_valid(f) or f.is_queued_for_deletion():
+			continue
+		var distance := global_position.distance_squared_to(f.global_position)
+		if distance < best:
+			best = distance
+			decoy = f
 
 
 ## 场上**最近的**干扰源。故意不筛锥角、不筛距离、不看概率 —— 见 `_maybe_break_lock()`。
@@ -789,7 +819,7 @@ func _check_intercept() -> void:
 ## GUS-W1: hit accounting for straight rounds (victim = the unit struck, null = fuse / timeout).
 signal detonated(victim: Node3D)
 
-func _detonate(explosive: bool, victim: Node3D = null, hurt := true) -> void:
+func _detonate(explosive: bool, victim: Node3D = null, hurt := true, fx_surface := false) -> void:
 	detonated.emit(victim)
 	# 弹没了 —— 烟带**留下来自己淡出**（`MissileRibbon.release()`）。
 	# ⚠️ 放在**所有出口之前**：本函数有三条 return（`not hurt` / 末尾），漏一条就是
@@ -797,8 +827,11 @@ func _detonate(explosive: bool, victim: Node3D = null, hurt := true) -> void:
 	if _ribbon != null and is_instance_valid(_ribbon):
 		_ribbon.release()
 	var parent := get_parent()
+	var blast_radius := blast_radius_override
+	if blast_radius <= 0.0:
+		blast_radius = FX.MISSILE_EXPL_R.get(kind, FX.MISSILE_EXPL_R["std"])
 	if explosive and parent != null:
-		FX.missile_explosion(parent, global_position, kind) # R7-K: artist's per-kind explosion (visual only)
+		FX.missile_explosion(parent, global_position, kind, fx_surface, blast_radius)
 		# 「冲进烟里炸掉」这件事本身应该把烟**搅大一圈**（DESIGN §4.4「另加两处小东西」②）。
 		# 判据刻意用 `decoy`：它正好是"被干扰弹骗走的弹"这个语义的唯一标志。
 		# ⚠️ 不要改成"所有爆炸都叠烟" —— 那会让正常近炸也冒一团烟，
@@ -810,7 +843,7 @@ func _detonate(explosive: bool, victim: Node3D = null, hurt := true) -> void:
 	if not hurt:
 		queue_free()
 		return
-	var blast_radius: float = float(FX.MISSILE_EXPL_R.get(kind, 50.0))
+
 	var src: Node3D = shooter if (shooter != null and is_instance_valid(shooter)) else null
 	var hit_any := false
 	for u in Game.units:

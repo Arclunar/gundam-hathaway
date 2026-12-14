@@ -31,15 +31,58 @@ const C_WHITE := Color("#F7F7F8")
 const C_KEY_DARK := Color("#454873")
 
 var keys: Array = []        # {b, pos, label, sub, active, disabled, rejected_ms, armed_ms, font}
+var contact_page:=0
+var contact_pages:=1
+var more_contacts:Button
 var rows: Array = []        # {b, pos, track}
 var lamps_left: Array = []  # [label, value, state]
 var lamps_right: Array = []
 var alarm: Dictionary = {}
 var exit_key: Dictionary = {}
+var film := false:
+	set(enabled):
+		if enabled == film: return
+		film = enabled
+		if enabled and not is_instance_valid(housing):
+			housing = preload("res://scripts/ui/xi_console_housing.gd").build(self)
+			# Keep the static vector commands in a separate CanvasItem. The
+			# renderer still draws them at native scale under live telemetry.
+			_glass_back = Control.new()
+			_glass_back.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			_glass_back.show_behind_parent = true
+			_glass_back.draw.connect(_draw_glass_back)
+			add_child(_glass_back)
+			move_child(_glass_back,0)
+			resized.connect(_glass_back.queue_redraw)
+			_keycaps = Control.new()
+			_keycaps.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			_keycaps.draw.connect(_draw_keycaps)
+			add_child(_keycaps)
+		if is_instance_valid(_keycaps): _keycaps.visible = film
+		if is_instance_valid(_glass_back): _glass_back.visible = film
+		_place_controls()
+		queue_redraw()
+var housing: SubViewport
+var _glass_back: Control
+var _keycaps: Control
+var _key_snapshot: Array = []
+
+func fit_glass() -> void:
+	if not film or not is_instance_valid(housing): return
+	var pixels:=Vector2i((size*scale).round())
+	if pixels.x>0 and pixels.y>0 and housing.size!=pixels:
+		housing.size=pixels
+		housing.render_target_update_mode=SubViewport.UPDATE_ONCE
+		_glass_back.queue_redraw()
+
 var page := 0
 var thrust01 := 0.0
 var roll_deg := 0.0
 var spd_alt := ""
+var film_altitude := 0.0
+var channel := ""
+var transmission := ""
+var signal_level := 0.0
 var notice := ""
 var notice_ms := -100000
 var text_scale := 1.0
@@ -118,6 +161,8 @@ func add_rows(callback: Callable) -> void:
 		r["b"] = hit_button(Rect2(pos, ROW_SIZE), func():
 			if not r.track.is_empty(): callback.call(r))
 		rows.append(r)
+	more_contacts=hit_button(Rect2(1174,774,128,64),func(): contact_page=(contact_page+1)%contact_pages)
+	more_contacts.visible=false
 
 
 func reject(k: Dictionary, reason: String) -> void:
@@ -142,11 +187,28 @@ func key_state(k: Dictionary) -> String:
 
 
 func _process(_dt: float) -> void:
+	if film:
+		# The keys only depend on their visual state. Include timed flashes,
+		# physical pixel scale and the current font, not just button events.
+		var snapshot := [scale, text_scale, _font, alarm_muted]
+		for k in keys + [alarm,exit_key]:
+			if not k.is_empty(): snapshot.append([k.pos,k.label,k.sub,key_state(k)])
+		if snapshot != _key_snapshot:
+			_key_snapshot = snapshot
+			_keycaps.queue_redraw()
 	queue_redraw()
+
+func _draw_keycaps() -> void:
+	for k in keys + [alarm,exit_key]:
+		if not k.is_empty(): _glass_key(k)
 
 
 func _draw() -> void:
-	draw_texture_rect(tex("console_static@2x.png"), Rect2(Vector2.ZERO, size), false)
+	if film:
+		_film_panel()
+		return
+	else:
+		draw_texture_rect(tex("console_static@2x.png"), Rect2(Vector2.ZERO, size), false)
 	_draw_dial(DIAL_L, (clampf(thrust01, 0.0, 1.0) * 2.0 - 1.0) * 135.0, "%03d" % roundi(thrust01 * 100.0), "THRUST")  # angle = hud.gd dash_dial_angle()
 	_draw_dial(DIAL_R, clampf(roll_deg, -135.0, 135.0), "%+.1f" % roll_deg, "ROLL")
 	for k in TOP_KEYS.size():  # page indicator mirrors the selected page (non-interactive)
@@ -162,7 +224,9 @@ func _draw() -> void:
 		for r in rows: _draw_row(r)
 	for k in keys: _draw_key(k)
 	for i in lamps_left.size(): _draw_lamp(Vector2(SIDE_X[0], side_y(i)), lamps_left[i])
-	for i in lamps_right.size(): _draw_lamp(Vector2(SIDE_X[1], side_y(i)), lamps_right[i])
+	for i in lamps_right.size():
+		var lamp_at:=Vector2(SIDE_X[1], side_y(i))
+		_draw_lamp(lamp_at, lamps_right[i])
 	if not alarm.is_empty():
 		var st := "pressed" if alarm.b.get_draw_mode() == BaseButton.DRAW_PRESSED else ("muted" if alarm_muted else "sound")
 		draw_texture_rect(tex("keys/mute_key_%s@2x.png" % st), Rect2(alarm.pos - KEY_TEX / 2, KEY_TEX), false)
@@ -173,10 +237,20 @@ func _draw() -> void:
 
 
 func _text(at: Vector2, s: String, px: float, col: Color, align := HORIZONTAL_ALIGNMENT_CENTER, _weight := 600) -> void:
-	var fs := int(round(px * text_scale))
+	_paint_text(self, at, s, px, col, align)
+
+func _paint_text(canvas:Control, at:Vector2, s:String, px:float, col:Color, align:=HORIZONTAL_ALIGNMENT_CENTER) -> void:
+	# Request glyphs at device resolution rather than stretching small bitmaps.
+	var factor:=scale.x if film and scale.x>0 else 1.0
+	var fs := int(round(px * text_scale * factor))
 	var w := _font.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
-	var x := at.x - (w * 0.5 if align == HORIZONTAL_ALIGNMENT_CENTER else (w if align == HORIZONTAL_ALIGNMENT_RIGHT else 0.0))
-	draw_string(_font, Vector2(x, at.y), s, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
+	var x := at.x*factor - (w * 0.5 if align == HORIZONTAL_ALIGNMENT_CENTER else (w if align == HORIZONTAL_ALIGNMENT_RIGHT else 0.0))
+	if film:
+		canvas.draw_set_transform(Vector2.ZERO,0,Vector2.ONE/factor)
+		canvas.draw_string(_font,Vector2(roundf(x),roundf(at.y*factor)),s,HORIZONTAL_ALIGNMENT_LEFT,-1,fs,col)
+		canvas.draw_set_transform(Vector2.ZERO)
+	else:
+		canvas.draw_string(_font, Vector2(x, at.y), s, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
 
 
 func _draw_key(k: Dictionary) -> void:
@@ -206,6 +280,9 @@ func _draw_row(r: Dictionary) -> void:
 	var t: Dictionary = r.track
 	var st: String = t.get("state", "normal")
 	if r.b.get_draw_mode() == BaseButton.DRAW_PRESSED: st = "pressed"
+	if film:
+		_film_row(r,st)
+		return
 	draw_texture_rect(tex("list/contact_row_%s_blank@2x.png" % st), Rect2(r.pos - Vector2(10, 10), ROW_SIZE + Vector2(20, 20)), false)
 	var txt: Color = {"pressed": C_WHITE, "selected": C_LINE, "locked": C_LINE, "lost": C_OFF}.get(st, C_MID)
 	_text(r.pos + Vector2(58, 30), t.get("type", ""), 14, Color(C_LABEL, 0.9), HORIZONTAL_ALIGNMENT_LEFT, 500)
@@ -220,27 +297,27 @@ func _draw_row(r: Dictionary) -> void:
 		var a := deg_to_rad(float(t.bearing) - 90.0)
 		var c: Vector2 = r.pos + Vector2(ROW_SIZE.x - 26, 58)
 		draw_polyline(PackedVector2Array([c + Vector2(cos(a + 2.5), sin(a + 2.5)) * 7.0, c + Vector2(cos(a), sin(a)) * 9.0,
-			c + Vector2(cos(a - 2.5), sin(a - 2.5)) * 7.0]), txt, 1.8)
+			c + Vector2(cos(a - 2.5), sin(a - 2.5)) * 7.0]), txt, 1.8,true)
 
 
 ## RADAR page (mockup A): range arcs, own ship, contacts by relative bearing (up = nose) and distance.
 func _draw_radar() -> void:
-	var c := CENTER_AREA.position + Vector2(150, CENTER_AREA.size.y * 0.5)
+	var c := RADAR_CENTER-Vector2(0,32) if film else CENTER_AREA.position + Vector2(150, CENTER_AREA.size.y * 0.5)
 	for fr in [0.33, 0.66]:
 		for q in 4:
 			var a0: float = q * PI * 0.5 + 0.22
-			draw_arc(c, RADAR_R * fr, a0, a0 + 0.55, 9, C_DIM, 1.2)
-	draw_polyline(PackedVector2Array([c + Vector2(0, -10), c + Vector2(8, 8), c + Vector2(-8, 8), c + Vector2(0, -10)]), C_LINE, 1.6)
+			draw_arc(c, (169.0 if film else RADAR_R) * fr, a0, a0 + 0.55, 27, C_DIM, 1.2,true)
+	draw_polyline(PackedVector2Array([c + Vector2(0, -10), c + Vector2(8, 8), c + Vector2(-8, 8), c + Vector2(0, -10) ]), C_LINE, 1.6,true)
 	for bl in blips:
 		# full range just outside the outer arc, clear of the list; 24 px floor keeps close contacts off the own-ship mark
-		var d: float = lerpf(24.0, RADAR_R * 0.72, clampf(float(bl.dist) / RADAR_RANGE_M, 0.0, 1.0))
+		var d: float = lerpf(24.0, 120.0 if film else RADAR_R * 0.72, clampf(float(bl.dist) / RADAR_RANGE_M, 0.0, 1.0))
 		var a := deg_to_rad(float(bl.bearing) - 90.0)
 		var q := c + Vector2(cos(a), sin(a)) * d
 		var col: Color = C_AMBER if bl.state == "locked" else (C_LINE if bl.state == "selected" else C_MID)
 		var tri := PackedVector2Array([q + Vector2(-12, -8), q + Vector2(12, -8), q + Vector2(0, 12), q + Vector2(-12, -8)])
 		if bl.state == "locked": draw_colored_polygon(tri.slice(0, 3), Color(C_AMBER, 0.35))
-		draw_polyline(tri, col, 1.6)
-	_text(Vector2(c.x, CENTER_AREA.end.y - 14), "RADAR %.1f km" % (RADAR_RANGE_M / 1000.0), 15, C_MID)
+		draw_polyline(tri, col, 1.6,true)
+	_text(Vector2(c.x, 714 if film else CENTER_AREA.end.y - 14), "RADAR %.1f km" % (RADAR_RANGE_M / 1000.0), 15, C_MID)
 
 
 func _draw_dial(c: Vector2, deg: float, digits: String, label: String) -> void:
@@ -255,3 +332,317 @@ func _draw_dial(c: Vector2, deg: float, digits: String, label: String) -> void:
 	_text(c + Vector2(0, 50), digits, 30, C_AMBER, HORIZONTAL_ALIGNMENT_CENTER, 500)
 	_text(c + Vector2(0, 84), label, 12, C_MID)
 
+
+# F9 glass is authored at its film aspect. Keep hit boxes and ink in the
+# same design coordinates. Restore the original layout on a mode change.
+func _place_controls() -> void:
+	for i in rows.size():
+		var row:Dictionary=rows[i]
+		row.pos=Vector2(CONTACT_CENTER.x-FILM_ROW.x*0.5,390+i*FILM_ROW.y) if film else CENTER_AREA.position+Vector2(300,22+i*80)
+		row.b.size=FILM_ROW if film else ROW_SIZE
+		row.b.position=row.pos
+	for k:Dictionary in keys+[alarm,exit_key]:
+		if k.is_empty(): continue
+		if not k.has("home"): k.home=k.pos
+		var p:Vector2=k.home
+		var hit:=KEY_HIT
+		if film:
+			if p.y==BOTTOM_Y:
+				var i:=keys.find(k)
+				p=Vector2(159+141*i+(51 if i>=6 else 0),976)
+				hit=Vector2(138,91)
+			else:
+				p=Vector2(1769,130+(p.y-side_y(1))*79.0/112.0)
+				hit=Vector2(136,76)
+		k.pos=p
+		k.b.size=hit
+		k.b.position=p-hit*0.5
+
+func _glass_key(k:Dictionary) -> void:
+	var pos:Vector2=k.pos
+	var state:=key_state(k)
+	var hue:Color={"active":Color("b3c6ff"),"armed":Color("ffbd83"),"pressed":Color.WHITE,
+		"disabled":Color("65628a"),"rejected":Color("ff745e")}.get(state,Color("b3b7df"))
+	if pos.y>930:
+		_keycaps.draw_colored_polygon([pos+Vector2(-74,-26),pos+Vector2(74,-26),pos+Vector2(74,26),pos+Vector2(-74,26)],Color("191932"))
+	var rim:=Glass.tapered_hexagon(pos,Vector2(65,31),Glass.KEY_CUT)
+	rim.append(rim[0])
+	_keycaps.draw_colored_polygon(rim.slice(0,6),Color("424574e0") if state in ["pressed","active"] else Color("10132cc0"))
+	for side in [-1,1]:
+		var d:=Vector2(side,0)
+		_keycaps.draw_polyline([pos+d*49+Vector2(0,-26),pos+d*59+Vector2(0,-10),pos+d*40+Vector2(0,26)],Color(hue,0.38),1.4,true)
+	_keycaps.draw_colored_polygon(Glass.tapered_hexagon(pos,Vector2(55,14),Vector3(0.89,0.80,0.34)),Color(hue,0.085))
+	_keycaps.draw_line(pos+Vector2(-27,-26),pos+Vector2(27,-26),Color(hue,0.34),1.2,true)
+	_keycaps.draw_polyline(rim,Color(hue,0.8 if state!="normal" else 0.34),1.6,true)
+	for side in [-1,1]:
+		var heel:=pos+Vector2(54*side,-10)
+		_keycaps.draw_line(heel-Vector2(2*side,6),heel+Vector2(2*side,0),Color(hue,0.67),2.2,true)
+		_keycaps.draw_line(heel+Vector2(2*side,0),heel+Vector2(-2*side,6),Color(hue,0.67),2.2,true)
+	_keycaps.draw_line(pos+Vector2(-29,25),pos+Vector2(29,25),Color(hue,0.32),1.35,true)
+	var title:String="CONFIRM" if state=="armed" else k.label
+	var hint:String=k.sub
+	if k==alarm: hint="MUTE" if alarm_muted else "ON"
+	var px:=19
+	while px>10 and _font.get_string_size(title,HORIZONTAL_ALIGNMENT_LEFT,-1,roundi(px*text_scale*scale.x)).x>94*scale.x:
+		px-=1
+	_paint_text(_keycaps,pos+Vector2(0,5 if hint=="" else -1),title,px,hue)
+	if hint!="": _paint_text(_keycaps,pos+Vector2(0,17),hint,13,Color(hue,0.96))
+
+func _instrument(at:Vector2,ratio:float,legend:String,reading:String) -> void:
+	# Live needles sit inside the etched concentric rings.
+	draw_circle(at,52,Color("090b1c"),true,-1.0,true)
+	draw_arc(at,49,0,TAU,112,Color("34334e"),0.85,true)
+	# Keep the live scale and pointer inside the three fixed caps.
+	draw_arc(at,54,0,TAU,128,Color("605172"),1.7,true)
+	var theta:=lerpf(-3.85,0.71,clampf(ratio,0,1))
+	draw_arc(at,57,-3.85,theta,56,Color("bd839b"),2.65,true)
+	for i in 31:
+		var d:=Vector2.from_angle(-3.85+i*4.56/30)
+		draw_line(at+d*60,at+d*(65 if i%5==0 else 62),Color("9783a7"),1.2,true)
+	var d:=Vector2.from_angle(theta)
+	var p:=at+d*55
+	var tangent:=d.orthogonal()*3.45
+	draw_colored_polygon([p-d*5,p+tangent+d*5,p+d*10,p-tangent+d*5],Color("ffbd86"))
+	draw_line(p-d*4,p+d*8,Color("ffedc8"),1.25,true)
+	_text(at+Vector2(0,-14),legend,12,Color("a49dc9"))
+	_text(at+Vector2(0,15),reading,22,Color("edb18e"))
+
+# X-mirrored only. Each cut is (top width, bottom width, height of
+# the widest point), expressed as fractions of the frame's bounding box.
+const Glass := preload("res://scripts/ui/xi_console_glass.gd")
+const CARD_CUT := Vector3(0.61,0.435,0.25)
+const WELL_CUT := Vector3(0.67,0.54,0.25)
+const ALERT_CUT := CARD_CUT
+const STRIP_CUT := Vector3(0.78,0.64,0.30)
+const RADAR_CENTER := Vector2(682,568)
+const CONTACT_CENTER := Vector2(1238,568)
+const LOWER_HALF := Vector2(252,212)
+const UPPER_HALF := Vector2(234,92)
+const POPUP_CENTER := Vector2(960,332)
+const POPUP_HALF := Vector2(178,96)
+const FILM_ROW := Vector2(236,64)
+const ContactOptic := preload("res://scripts/ui/xi_contact_optic.gd")
+var optic: ContactOptic
+
+func _facet(center:Vector2, half:Vector2, cut:Vector3, tint:Color, opacity:=1.0, feed:Texture2D=null) -> void:
+	var rim:=Glass.tapered_hexagon(center,half,cut)
+	var inset:=Glass.tapered_hexagon(center,half-Vector2(7,6),cut)
+	draw_colored_polygon(rim,tint)
+	if feed!=null:
+		var uv:=PackedVector2Array()
+		for pt in inset: uv.append(Vector2(0.5,0.5)+(pt-center)/(half-Vector2(7,6))*0.5)
+		draw_colored_polygon(inset,Color(1,1,1,opacity),uv,feed)
+	rim.append(rim[0])
+	inset.append(inset[0])
+	draw_polyline(rim,Color(0.43,0.46,0.68,opacity*0.78),1.7,true)
+	draw_polyline(inset,Color(0.27,0.30,0.5,opacity*0.95),1.4,true)
+	# Highlight both upper facets, keeping the tapered silhouette.
+	for i in [0,3]:
+		var b:=inset[1 if i==0 else 2]
+		var glint:=[inset[i].lerp(b,0.16),b,b+Vector2((1 if i==0 else -1)*half.x*0.23,0)]
+		draw_polyline(glint,Color(0.36,0.32,0.62,opacity*0.38),9,true)
+		draw_polyline(glint,Color(0.54,0.52,0.85,opacity*0.74),3,true)
+
+# Space is reserved independently of page, list order, messages and slot count.
+# Double both axes in design pixels. Cover the radar and upper readouts
+# temporarily, leaving the touch list, paging, side and bottom keys exposed.
+const OPTIC_CENTERS := [Vector2(742,572),Vector2(489,217),Vector2(1431,217)]
+const OPTIC_HALF := [POPUP_HALF*2.0,Vector2(264,144),Vector2(264,144)]
+func _draw_acquisition(feed:ContactOptic,slot:int) -> void:
+	var a:=minf(smoothstep(0.0,0.14,feed.age),smoothstep(0.0,0.22,feed.duration-feed.age))
+	var center:Vector2 = OPTIC_CENTERS[slot]
+	var half:Vector2 = OPTIC_HALF[slot]
+	_facet(center,half,ALERT_CUT,Color(0.03,0.04,0.10,0.98*a),a,feed.get_texture())
+	# A pair of tinted title seals leaves the center of the camera unobstructed.
+	var ink:=Color(0.80,0.87,1.0,a)
+	var rose:=Color(1.0,0.54,0.56,a)
+	var range_text:="%.2f km"%(feed.distance/1000.0) if feed.distance>=1000 else "%d m"%roundi(feed.distance)
+	for side in [-1,1]:
+		var origin:=center+Vector2(0,side*(half.y-31))
+		var band:=Glass.tapered_hexagon(origin,Vector2(half.x*0.55,19),Vector3(0.88,0.76,0.30))
+		draw_colored_polygon(band,Color(0.025,0.033,0.088,0.90*a))
+		var label:="%s   /   T%02d"%["HOLD" if feed.held else "NEW",feed.track_id] if side<0 else feed.caption+"   "+range_text
+		var px:=19
+		while px>12 and _font.get_string_size(label,HORIZONTAL_ALIGNMENT_LEFT,-1,roundi(px*text_scale*scale.x)).x>half.x*scale.x:
+			px-=1
+		_text(origin+Vector2(0,7),label,px,rose if side<0 else ink)
+		var x:float=side*lerpf(half.x*0.48,half.x*feed.bracket,smoothstep(0,0.34,feed.age))
+		for sy in [-1,1]:
+			var corner:=center+Vector2(x,sy*absf(x)*0.76)
+			var marks:=[corner-Vector2(side*22,0),corner,corner-Vector2(0,sy*16)]
+			draw_polyline(marks,Color(0.03,0.04,0.12,0.75*a),3.8,true)
+			draw_polyline(marks,ink,1.5,true)
+		for i in range(-2,3):
+			var v:=center+Vector2(side*half.x*0.72,i*9)
+			draw_line(v,v+Vector2(side*(17 if i==0 else 8),0),ink,1.4,true)
+
+func _film_row(r:Dictionary, st:String) -> void:
+	var t:Dictionary=r.track
+	var c:Vector2=r.pos+FILM_ROW*0.5
+	var live:bool=is_instance_valid(optic) and optic.shows(t.id)
+	var lit:=st in ["locked","selected","pressed"]
+	var rim:=Glass.tapered_hexagon(c,Vector2(117,29),Vector3(0.87,0.75,0.31))
+	draw_colored_polygon(rim,Color("343861") if lit else Color("181c37"))
+	rim.append(rim[0])
+	draw_polyline(rim,Color("ed929d") if live else (Color("c6ab92") if lit else Color("4a5076")),1.6,true)
+	var badge:=c-Vector2(87,0)
+	var tag:="S%d"%int(t.salvo_n) if t.has("salvo_n") else "%02d"%int(t.id)
+	var col:=C_AMBER if t.has("salvo_n") else Color("adb8e0")
+	draw_arc(badge,15,0,TAU,8,col,1.35,true)
+	_text(badge+Vector2(0,5),tag,12,col)
+	_text(c+Vector2(-62,-6),t.type,11,Color("ddab85"),HORIZONTAL_ALIGNMENT_LEFT)
+	var name_text:String=t.name
+	var font_px:=15
+	while font_px>10 and _font.get_string_size(name_text,HORIZONTAL_ALIGNMENT_LEFT,-1,roundi(font_px*text_scale)).x>140:
+		font_px-=1
+	_text(c+Vector2(-62,15),name_text,font_px,C_LINE if lit else Color("acb8dc"),HORIZONTAL_ALIGNMENT_LEFT)
+	_text(c+Vector2(94,-3),t.dist+" "+t.unit,13,C_AMBER,HORIZONTAL_ALIGNMENT_RIGHT)
+	if t.has("bearing"):
+		var dir:=Vector2.from_angle(deg_to_rad(t.bearing-90))
+		var at:=c+Vector2(89,10)
+		draw_polyline([at-dir*5+dir.orthogonal()*4,at+dir*7,at-dir*5-dir.orthogonal()*4],C_LINE,1.8,true)
+
+func _draw_glass_back() -> void:
+	_glass_back.draw_rect(Rect2(Vector2.ZERO,size),Color("040510"))
+	Glass.paint(_glass_back)
+	_glass_back.draw_texture_rect(housing.get_texture(),Rect2(Vector2.ZERO,size),false)
+
+func _film_panel() -> void:
+	_text(Vector2(960,146),"PANORAMIC MONITOR",10,Color("919dcc"))
+	# Upper two data wells, keyed to the calibrated frame.
+
+	var feeds: Array = optic.feeds() if is_instance_valid(optic) else []
+	var ids := PackedStringArray()
+	for feed in feeds:
+		if feed.track_id>0: ids.append("T%02d"%feed.track_id)
+	var acquiring := not ids.is_empty()
+	var data:=spd_alt.split("   ")
+	for i in mini(2,data.size()):
+		var p:=Vector2(489+942*i,246)
+		_facet(p,UPPER_HALF,WELL_CUT,Color("0c102af5"))
+		for side in [-1,1]:
+			for k in 3:
+				var start:=p+Vector2(side*148,-9+9*k)
+				draw_line(start,start+Vector2(side*(32 if k==1 else 21),0),Color("494f79"),1.75,true)
+			draw_line(p+Vector2(side*103,60),p+Vector2(side*36,60),Color("485078"),1.4,true)
+		var bits:=data[i].split(" ",false)
+		_text(p+Vector2(0,-45),bits[0],16,Color("a5abda"))
+		var reading:String=bits[-1] if i==0 else "%.1f"%film_altitude
+		_segment_display(p+Vector2(0,5),reading)
+		_text(p+Vector2(0,65),"KM/H" if i==0 else "M",14,Color("839ed2"))
+	for i in 3:
+		draw_circle(Vector2(882+i*78,234 if i==1 else 202),3.4,Color("bbcafa") if page==i else Color("393859"),true,-1,true)
+	_instrument(Vector2(398,665),thrust01,"THRUST","%03d"%roundi(thrust01*100))
+	_instrument(Vector2(1522,665),0.5+roll_deg/270.0,"ROLL","%+.1f"%roll_deg)
+	for i in lamps_left.size():
+		var at:=Vector2(151,125+79*i)
+		var l:Array=lamps_left[i]
+		_text(at,l[0],13,C_MID)
+		_text(at+Vector2(0,20),l[1],15,Color("d3b399"))
+	_text(Vector2(1769,520),"OPTIC",13,C_MID)
+	_text(Vector2(1769,540)," ".join(ids) if acquiring else "IDLE",12 if ids.size()>1 else 15,Color("f995a3") if acquiring else C_DIM)
+	if page==0:
+		var c:=RADAR_CENTER-Vector2(0,32)
+		_facet(RADAR_CENTER,LOWER_HALF,CARD_CUT,Color("090c20d0"))
+		_facet(CONTACT_CENTER,LOWER_HALF,CARD_CUT,Color("090c20d0"))
+		for side in [-1,1]:
+			for j in 24:
+				var start:=Vector2(960+side*508,366+j*7)
+				draw_line(start,start+Vector2(side*(12 if j%4==0 else 6),0),Color("65719c88"),1,true)
+		for j in 12:
+			var dir:=Vector2.from_angle(j*TAU/12)
+			draw_line(c+dir*22,c+dir*116,Color("6676aa47"),1,true)
+			if j%3==0:
+				for k in 8:
+					var tick:=c+dir*(22+k*12)
+					draw_line(tick-dir.orthogonal()*3,tick+dir.orthogonal()*3,Color("8288b7"),1,true)
+		for q in 4:
+			draw_arc(c,133,q*PI/2+0.14,q*PI/2+1.43,36,Color("383e64"),1.2,true)
+		for i in 72:
+			var dir:=Vector2.from_angle(i*TAU/72)
+			draw_line(c+dir*121,c+dir*(130 if i%6==0 else 124),Color("73719b"),1.5,true)
+		_draw_radar()
+		_text(CONTACT_CENTER-Vector2(0,187),"CONTACTS   %02d"%blips.size(),13,Color("98a3d2"))
+		for i in rows.size():
+			var r:Dictionary=rows[i]
+			if r.track.is_empty():
+				var at:Vector2=r.pos+FILM_ROW*0.5
+				for side in [-1,1]:
+					draw_line(at+Vector2(side*18,0),at+Vector2(side*94,0),Color("252b47"),1.0,true)
+				draw_circle(at,2,Color("4e5073"))
+			else: _draw_row(r)
+		if contact_pages>1:
+			var tab:=Glass.tapered_hexagon(Vector2(1238,806),Vector2(64,26),STRIP_CUT)
+			draw_colored_polygon(tab,Color("181d3b"))
+			tab.append(tab[0])
+			draw_polyline(tab,Color("646f9e"),1.6,true)
+			_text(Vector2(1238,812),"%d / %d  >"%[contact_page+1,contact_pages],16,C_LINE)
+	if acquiring:
+		for i in feeds.size():
+			if feeds[i].track_id>0: _draw_acquisition(feeds[i],i)
+	elif page==0 and signal_level<=0.01 and (rows.is_empty() or rows[0].track.is_empty()):
+		_facet(POPUP_CENTER,POPUP_HALF,ALERT_CUT,Color("0c1023f2"))
+		_text(POPUP_CENTER+Vector2(0,6),"NO CONTACT",18,Color("949dc1"))
+	if signal_level>0.01: _transmission()
+	if notice=="" or Time.get_ticks_msec()-notice_ms>=3000:
+		for i in 3:
+			_text(Vector2(805+155*i,895),lamps_right[i][0]+"   N/A",12,Color("777696"))
+	for i in 6:
+		draw_rect(Rect2(812-i,1041-i,296+2*i,8+i*2),Color(1.0,0.025,0.06,0.62 if i==0 else 0.07))
+	var age:=Time.get_ticks_msec()-notice_ms
+	if notice!="" and age<3000:
+		var note_at:=Vector2(960,886)
+		_facet(note_at,Vector2(370,24),Vector3(0.95,0.89,0.34),Color("090a1afa"))
+		_text(note_at+Vector2(0,6),notice,16,Color("ff9484"))
+
+
+# Seven separate emitters per digit, slanted like the moving instrument.
+const SEGMENTS := [63,6,91,79,102,109,125,7,127,111]
+func _segment_display(center:Vector2, reading:String) -> void:
+	var pitch:=minf(47*text_scale,215.0/(reading.length()-0.6*reading.count(".")))
+	var at:=center-Vector2((reading.length()-1-0.6*reading.count("."))*pitch*0.5,0)
+	var nodes:=[Vector2(-0.24,-0.7),Vector2(0.42,-0.7),Vector2(0.33,0),
+		Vector2(0.24,0.7),Vector2(-0.42,0.7),Vector2(-0.33,0)]
+	for ch in reading:
+		if ch==".":
+			at.x-=pitch*0.3
+			draw_circle(at+Vector2(0,pitch*0.64),3.5,Color("a5b7ef"))
+			at.x-=pitch*0.3
+		else:
+			var mask:int=64 if ch=="-" else SEGMENTS[int(ch)]
+			for j in 7:
+				var a:Vector2=at+nodes[2 if j==6 else j]*pitch
+				var b:Vector2=at+nodes[5 if j==6 else (j+1)%6]*pitch
+				var axis:=a.direction_to(b)
+				var normal:=axis.orthogonal()*2.55
+				var trim:=axis*4.0
+				var segment:=[a+axis,a+trim+normal,b-trim+normal,b-axis,b-trim-normal,a+trim-normal]
+				var lit:=bool(mask&(1<<j))
+				draw_colored_polygon(segment,Color("86a5d8") if lit else Color("202442"))
+				if lit:
+					draw_line(a+trim,b-trim,Color("e0edff"),0.86,true)
+		at.x+=pitch
+
+func _transmission() -> void:
+	var a:=signal_level
+	var center:=Vector2(960,818)
+	var half:=Vector2(172,40)
+	_facet(center,half,STRIP_CUT,Color(0.034,0.048,0.13,0.96*a),a)
+	var y:=int((1-a)*6)
+	var line_height:=15
+	for i in 2:
+		var s:=channel if i==0 else transmission
+		var width:=242
+		var px:=int(line_height*text_scale)
+		s=s.left(48)+"…" if s.length()>48 else s
+		if _font.get_string_size(s,HORIZONTAL_ALIGNMENT_LEFT,-1,px).x>width:
+			var lo:=0
+			var hi:=s.length()
+			while hi-lo>1:
+				var mid:=floori((lo+hi)*0.5)
+				if _font.get_string_size(s.left(mid)+"…",HORIZONTAL_ALIGNMENT_LEFT,-1,px).x>width: hi=mid
+				else: lo=mid
+			s=s.left(lo)+"…"
+		var offset:=0 if transmission.strip_edges().is_empty() else (2*i-1)*12
+		_text(center+Vector2(0,offset+5+y),s,line_height,Color(0.69,0.77,1,a))
+	draw_line(center+Vector2(-75*a,half.y-13),center+Vector2(75*a,half.y-13),Color(0.68,0.72,0.94,a),2)

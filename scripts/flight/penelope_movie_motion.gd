@@ -2,25 +2,63 @@ extends FormWeld
 ## Authored rigid-panel curves share the frame-end form-weld interface.
 var _owner: WeakRef
 var _tail := -1
+const TailSegments := preload("res://scripts/flight/penelope_segmented_tail.gd")
+var _segments:TailSegments
+var _leg_bones: Array[int] = []
+var _leg_base := {}
+var _leg_written := {}
+var _leg_origin := {}
+var _leg_position_written := {}
+# The movie knee is on the rear-facing thigh fairing in flight. The source
+# locomotion knee is lower and farther forward. Offset in rig space, in
+# skeleton units, from the stock Shin pivot to the flight joint.
+const KNEE_OFFSET := Vector3(0.0,0.0373,0.1873)
+# Imported ankle bones lie well above the deployed feet. Pivot the entire
+# boot (toe, instep and heel) about the visible cuff in shin rest space.
+const ANKLE_OFFSET := Vector3(0.0,0.1554,0.3646)
+var _leg_pitch := 0.0
+var _leg_speed := 0.0
+var _leg_accel := Vector3.ZERO
+const LEG_FILTER_S := 0.16
+const LEG_SWEEP_RATE := 6.0
+const LEG_RETURN_RATE := 4.8
+const LEG_MAX_RATE := 1.65 # fraction of the full 86 degree sweep per second
+var _fixed_head: Array[int] = []
 var _tail_rest := Quaternion.IDENTITY
 var _previous_basis := Basis.IDENTITY
 var _previous_velocity := Vector3.ZERO
 var _sampled := false
 var _previous_hull_pitch := 0.0
 var tail_angles := Vector3.ZERO
+var mega_cannon = null # PenelopeMegaCannon, set by the Simulation player
 var _tail_speed := Vector3.ZERO
 var _tail_target := Vector3.ZERO
 var _morph := 0.0
+var _recess_model := false
 var _vertical_pitch := 0.0
 var _vertical_pitch_speed := 0.0
 var _clip: Animation
 var _channels: Array[Dictionary] = []
+var _rotation_indices := PackedInt32Array()
+var _position_indices := PackedInt32Array()
+var _scale_bones := PackedInt32Array()
+var _normal_scale: Array[Vector3] = []
+var _cruise_scale: Array[Vector3] = []
+const TEST_MODEL := "res://assets/models/penelope_movie/penelope_recess_test.scn"
 static func supports(body) -> bool:
-	return body.profile != null and body.profile.model_path == "res://assets/models/penelope_movie/penelope_movie_rigged.scn"
+	return body.profile != null and body.profile.model_path in ["res://assets/models/penelope_movie/penelope_movie_rigged.scn", TEST_MODEL]
 static func bind(body) -> FormWeld:
 	var result = load("res://scripts/flight/penelope_movie_motion.gd").new()
 	result._skel = body._model_skel
+	if not body.model_root.has_node("PenelopeDrive"):
+		preload("res://scripts/flight/penelope_drive.gd").new().install(body)
 	result._owner = weakref(body)
+	result._recess_model = body.profile.model_path == TEST_MODEL
+	for joint in ["Neck","Head"]:
+		var idx:int = result._skel.find_bone(joint)
+		if idx >= 0: result._fixed_head.append(idx)
+	for joint in ["Thigh.L","Thigh.R","Shin.L","Shin.R","Foot.L","Foot.R"]:
+		result._leg_bones.append(result._skel.find_bone(joint))
 	result._tail = result._skel.find_bone("TailStab")
 	if result._tail >= 0:
 		result._tail_rest = result._skel.get_bone_rest(result._tail).basis.orthonormalized().get_rotation_quaternion()
@@ -44,23 +82,44 @@ static func bind(body) -> FormWeld:
 	for channel: Dictionary in result._channels:
 		var index: int = result._idx.find(channel["bone"])
 		if channel["type"] == Animation.TYPE_ROTATION_3D:
+			result._rotation_indices.append(index)
 			result._normal[index] = result._clip.rotation_track_interpolate(channel["track"],0.0).normalized()
 			result._cruise[index] = result._clip.rotation_track_interpolate(channel["track"],result._clip.length).normalized()
 		elif channel["type"] == Animation.TYPE_POSITION_3D:
+			result._position_indices.append(index)
 			result._normal_pos[index] = result._clip.position_track_interpolate(channel["track"],0.0)
 			result._cruise_pos[index] = result._clip.position_track_interpolate(channel["track"],result._clip.length)
+		elif channel["type"] == Animation.TYPE_SCALE_3D:
+			result._scale_bones.append(channel["bone"])
+			result._normal_scale.append(result._clip.scale_track_interpolate(channel["track"],0.0))
+			result._cruise_scale.append(result._clip.scale_track_interpolate(channel["track"],result._clip.length))
+	result._segments=TailSegments.new()
+	result._segments.bind(body.model_root,result._skel,result._tail,result._clip)
 	return result
 func weld(morph: float, _ancestors_ok := true) -> void:
 	if not _skel_alive(): return
 	_morph = clampf(morph,0.0,1.0)
-	var time := _morph*_clip.length
-	for channel: Dictionary in _channels:
-		match channel["type"]:
-			Animation.TYPE_ROTATION_3D: _skel.set_bone_pose_rotation(channel["bone"],_clip.rotation_track_interpolate(channel["track"],time).normalized())
-			Animation.TYPE_POSITION_3D: _skel.set_bone_pose_position(channel["bone"],_clip.position_track_interpolate(channel["track"],time))
-			Animation.TYPE_SCALE_3D: _skel.set_bone_pose_scale(channel["bone"],_clip.scale_track_interpolate(channel["track"],time))
+	# After the mixer, always reapply authored channels. Only the two exact
+	# endpoints can reuse the samples from bind(). Unkeyed axes stay untouched.
+	if _morph == 0.0 or _morph == 1.0:
+		var rotations := _cruise if _morph == 1.0 else _normal
+		var positions := _cruise_pos if _morph == 1.0 else _normal_pos
+		var scales := _cruise_scale if _morph == 1.0 else _normal_scale
+		for i in _rotation_indices: _skel.set_bone_pose_rotation(_idx[i],rotations[i])
+		for i in _position_indices: _skel.set_bone_pose_position(_idx[i],positions[i])
+		for i in _scale_bones.size(): _skel.set_bone_pose_scale(_scale_bones[i],scales[i])
+	else:
+		var time := _morph*_clip.length
+		for channel: Dictionary in _channels:
+			match channel["type"]:
+				Animation.TYPE_ROTATION_3D: _skel.set_bone_pose_rotation(channel["bone"],_clip.rotation_track_interpolate(channel["track"],time).normalized())
+				Animation.TYPE_POSITION_3D: _skel.set_bone_pose_position(channel["bone"],_clip.position_track_interpolate(channel["track"],time))
+				Animation.TYPE_SCALE_3D: _skel.set_bone_pose_scale(channel["bone"],_clip.scale_track_interpolate(channel["track"],time))
 
+	for joint in _fixed_head: _skel.reset_bone_pose(joint)
 	_apply_tail()
+	_apply_legs()
+	if mega_cannon != null: mega_cannon.apply(_morph if _recess_model else 0.0) # 12-12 美术师: shoulder cannons aim after the mixer, like the tail
 
 ## Sample actual movement, rather than input: works for players, AI and cruise.
 func step_motion(delta: float) -> void:
@@ -82,6 +141,7 @@ func step_motion(delta: float) -> void:
 	_previous_basis = basis
 	_previous_velocity = velocity
 	_sampled = true
+	step_legs(acceleration,dt,body.alive)
 	_tail_target = motion_target(body, angular, acceleration, basis.inverse()*velocity, hull_rate, _morph)
 	if not body.alive: _tail_target = Vector3.ZERO
 	var remaining := dt
@@ -93,13 +153,92 @@ func step_motion(delta: float) -> void:
 	# Write after the mechanical form curves; repeated welds cannot accumulate.
 	_apply_tail()
 
+# Simulation provides filtered local acceleration; Classic samples it here.
+func step_legs(acceleration:Vector3, delta:float, alive:bool) -> void:
+	if _leg_bones.is_empty(): return
+	if _segments: _segments.step(delta,tail_angles.x if alive else 0.0)
+	# Filter signed force before mapping it to a pose. Alternating thrust
+	# and braking should cancel instead of ratcheting the legs backwards.
+	var force := acceleration.limit_length(215.0) if alive else Vector3.ZERO
+	var dt := clampf(delta,0.0,0.05)
+	while dt > 0.0:
+		var h := minf(dt,1.0/120.0)
+		_leg_accel = _leg_accel.lerp(force,1.0-exp(-h/LEG_FILTER_S))
+		var goal := smoothstep(20.0,175.0,-_leg_accel.z)
+		goal -= 0.03*smoothstep(25.0,165.0,_leg_accel.z)
+		goal += 0.035*clampf(-_leg_accel.y/200.0,-1.0,1.0)
+		goal = clampf(goal,-0.1,1.0)
+		# Critically damped with a slower settling stroke. Carry velocity
+		# across direction changes and cap the angular speed of the shin.
+		var rate := LEG_SWEEP_RATE if goal > _leg_pitch else LEG_RETURN_RATE
+		_leg_speed += ((goal-_leg_pitch)*rate*rate-2.0*rate*_leg_speed)*h
+		_leg_speed = clampf(_leg_speed,-LEG_MAX_RATE,LEG_MAX_RATE)
+		_leg_pitch += _leg_speed*h
+		dt -= h
+
+func _apply_legs() -> void:
+	var weight := smoothstep(0.60,1.0,_morph)
+	for i in _leg_bones.size():
+		var bone := _leg_bones[i]
+		if bone < 0: continue
+		var current := _skel.get_bone_pose_rotation(bone)
+		if not _leg_written.has(bone) or not current.is_equal_approx(_leg_written[bone]):
+			_leg_base[bone] = current
+		var base:Quaternion = _leg_base[bone]
+		if i >= 2:
+			var pos := _skel.get_bone_pose_position(bone)
+			if not _leg_position_written.has(bone) or not pos.is_equal_approx(_leg_position_written[bone]):
+				_leg_origin[bone] = pos
+		if weight <= 0.0:
+			if _leg_written.has(bone): _skel.set_bone_pose_rotation(bone,base)
+			if _leg_position_written.has(bone):
+				_skel.set_bone_pose_position(bone,_leg_origin[bone])
+				_leg_position_written.erase(bone)
+			_leg_written.erase(bone)
+			continue
+		# The authored cruise mesh already has its shins folded aft in
+		# bind space. Drive absolute orientations so the locomotion clip
+		# cannot keep folding them as speed builds. Keep the ankle welded.
+		var target := _skel.get_bone_rest(bone).basis.orthonormalized()
+		if i < 4:
+			var swing := clampf(_leg_pitch,-0.1,1.0)
+			# The movie thigh is already swept aft at rest. Tuck the shin
+			# independently toward the nose, folding less under acceleration.
+			var pitch := lerpf(-4.5,6.0,swing) if i<2 else lerpf(100.0,14.0,swing)
+			var side := -1.0 if i%2==0 else 1.0
+			var turn := Basis(Vector3.BACK,deg_to_rad(5.0*side))*Basis(Vector3.UP,deg_to_rad(10.0*side))
+			var goal := turn*Basis(Vector3.RIGHT,deg_to_rad(pitch))*_skel.get_bone_global_rest(bone).basis.orthonormalized()
+			var parent := _skel.get_bone_parent(bone)
+			target = _skel.get_bone_global_pose(parent).basis.orthonormalized().inverse()*goal
+		else:
+			var ankle:=_skel.get_bone_global_rest(bone).basis.orthonormalized()
+			var axis:=ankle.inverse()*Vector3.RIGHT
+			var extension:=deg_to_rad(lerpf(-26.0,0.0,clampf(_leg_pitch,0.0,1.0)))
+			target=target*Basis(axis,extension)
+		var pose := base.slerp(target.get_rotation_quaternion(),weight).normalized()
+		if i>=2:
+			# Rotate around the visible hinge without stretching either shell.
+			# Compensate the actual interpolated angle, including transitions.
+			var rest := _skel.get_bone_rest(bone).basis.orthonormalized()
+			var offset := _skel.get_bone_global_rest(bone).basis.orthonormalized().inverse()*(KNEE_OFFSET if i<4 else ANKLE_OFFSET)
+			var origin:Vector3 = _leg_origin[bone]
+			var corrected := origin + rest.slerp(Basis(base),1.0-weight)*offset - Basis(pose)*offset
+			_skel.set_bone_pose_position(bone,corrected)
+			_leg_position_written[bone]=corrected
+		_skel.set_bone_pose_rotation(bone,pose)
+		_leg_written[bone]=pose
+
 func _apply_tail() -> void:
 	if _tail < 0 or not _skel_alive(): return
 	var parent := _skel.get_bone_parent(_tail)
 	var parent_q := Quaternion.IDENTITY
 	if parent >= 0:
 		parent_q = _skel.get_bone_global_pose(parent).basis.orthonormalized().get_rotation_quaternion()
-	var deflection := Quaternion.from_euler(tail_angles)
+	# Root follows pitch only. Two distal joints lag separately.
+	var cruise := smoothstep(0.55,1.0,_morph)
+	if _segments: _segments.apply(cruise)
+	var limit := lerpf(0.07,0.15,cruise)
+	var deflection := Quaternion(Vector3.RIGHT,clampf(tail_angles.x*lerpf(0.28,0.62,cruise),-limit,limit))
 	_skel.set_bone_pose_rotation(_tail, (parent_q.inverse()*deflection*parent_q*_tail_rest).normalized())
 
 ## Critically damped hull pitch keeps angular velocity continuous at boost end.

@@ -5,22 +5,35 @@ static func options() -> Dictionary:
 	return JSON.parse_string(FileAccess.get_file_as_string(OPTIONS_PATH))
 
 static func parse(args: PackedStringArray) -> Dictionary:
-	var result := {"ok":true,"error":"","count":2,"suit":SuitProfile.Id.GUSTAV00,"map":MapDef.Id.PACIFIC,"custom":false}
+	var result := {"ok":true,"error":"","count":2,"suit":SuitProfile.Id.GUSTAV00,"map":MapDef.Id.PACIFIC,"custom":false,"enemy_pedal":"PAIR","player_pedal":true,"gustav_team":false}
 	var catalog := options()
 	# Dedicated paired/visual probes retain their existing two-Gustav Pacific fixture.
 	for flag in args:
 		if flag == "--smoke" or flag.ends_with("-smoke") or flag in ["--beam-shape","--demo","--r10-probe"]:
 			return result
+	result.gustav_team="--simulation" in args
+	if "--player-gustav" in args and "--simulation" in args:
+		result.count=0 if "--flight-only" in args else 1
+		result.suit=SuitProfile.Id.MESSER_M01
+		result.map=MapDef.Id.DAVAO
 	var seen := {}
 	for i in args.size():
 		var flag := args[i]
-		if flag not in ["--enemy-count","--enemy-type","--map"]: continue
+		if flag not in ["--enemy-count","--enemy-type","--map","--enemy-pedal","--player-pedal","--gustav-team"]: continue
 		if seen.has(flag) or i+1 >= args.size():
 			result.ok=false; result.error="启动参数重复或缺少值："+flag; return result
 		seen[flag]=true
 		var value := args[i+1]
 		result.custom=true
-		if flag == "--enemy-count":
+		if flag in ["--enemy-pedal","--player-pedal","--gustav-team"]:
+			value=value.to_upper()
+			var choices:=["PAIR","SOLO","OFF"] if flag=="--enemy-pedal" else ["ON","OFF"]
+			if value not in choices:
+				result.ok=false; result.error="无效踏板选项 "+value; return result
+			if flag=="--enemy-pedal": result.enemy_pedal=value
+			elif flag=="--gustav-team": result.gustav_team=value=="ON"
+			else: result.player_pedal=value=="ON"
+		elif flag == "--enemy-count":
 			if not value.is_valid_int() or int(value)<0 or int(value)>int(catalog.max_enemies):
 				result.ok=false; result.error="敌机数量必须为0–%d" % int(catalog.max_enemies); return result
 			result.count=int(value)

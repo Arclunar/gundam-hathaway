@@ -145,6 +145,7 @@ static func _midpoint(pts: Array[Vector3]) -> Vector3:
 func _ready() -> void:
 	# ---- 内核 + 外晕：两条同轴的圆柱，用 alpha 分层（不用粗细分层）----
 	_core = _make_cylinder(CORE_RADIUS * visual_scale, 1.0, color, 1.0)
+	preload("res://scripts/world/beam_bounce.gd").register(_core,color,1.20)
 	_glow = _make_cylinder(GLOW_RADIUS * visual_scale, 1.0, Color(color.r, color.g, color.b, 0.08 if source_form >= 0 else 0.22), 0.25 if source_form >= 0 else 0.55)
 	# ---- 炮口光晕：一个加色小球，跟着柱一起走 ----
 	_flare = FX.nozzle_glow(self, Vector3.ZERO, _additive_mat(color, 1.6), CORE_RADIUS * 2.4 * visual_scale)
