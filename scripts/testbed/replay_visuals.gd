@@ -4,6 +4,7 @@ extends RefCounted
 const Contact = preload("res://scripts/world/beam_contact.gd")
 const Burst = preload("res://scripts/world/exp01_burst.gd")
 const Beam = preload("res://scripts/simulation/xi_beam.gd")
+var streaming_rifle := false
 var _live := {}
 var _fading := {}
 # Instances do not retain their PackedScene. Hold it for the entire viewing
@@ -96,6 +97,7 @@ func clear() -> void:
 	_fading.clear()
 
 func present(container: Node, samples: Dictionary, exterior: bool, dt := 1.0/60.0) -> void:
+	streaming_rifle = false
 	for id in _live.keys():
 		if samples.has(id): _fading.erase(id)
 		if not is_instance_valid(_live[id]):
@@ -138,6 +140,7 @@ func present(container: Node, samples: Dictionary, exterior: bool, dt := 1.0/60.
 				n.rebuild()
 			"board": n.visible = not s[4] or exterior
 			"beam":
+				if s[8] and s[5] < 0.08: streaming_rifle = true
 				n.length_m = s[2]
 				n.age = s[5]
 				n._impact_age = s[10]

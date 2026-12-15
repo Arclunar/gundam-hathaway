@@ -334,12 +334,8 @@ var _stream_hum_left := 0.0 # beam must be refreshed within this time or the hum
 func _stream_hum_on() -> void:
 	_stream_hum_left = 0.08
 	if _stream_hum == null:
-		var src := Audio.get_stream_for("xi_beam_rifle") as AudioStreamWAV
-		if src == null: return
-		var s := src.duplicate() as AudioStreamWAV
-		s.loop_mode = AudioStreamWAV.LOOP_PINGPONG
-		s.loop_begin = int(0.42 * s.mix_rate)
-		s.loop_end = int(0.72 * s.mix_rate)
+		var s := Audio.rifle_hum_stream()
+		if s == null: return
 		_stream_hum = AudioStreamPlayer.new()
 		_stream_hum.stream = s
 		_stream_hum.volume_db = -6.0 + SoundBank.gain_db("xi_beam_rifle")

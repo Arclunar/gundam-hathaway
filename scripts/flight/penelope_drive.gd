@@ -25,10 +25,7 @@ func set_observer(enabled: bool) -> void:
 	if not body.is_player or enabled == _observer: return
 	_observer = enabled
 	for voice in [loop_voice,pass_voice]:
-		voice.panning_strength = 1.0 if enabled else 0.0
-		voice.unit_size = 85.0 if enabled else 480.0
-		voice.max_distance = 3200.0 if enabled else 0.0
-		voice.attenuation_model = AudioStreamPlayer3D.ATTENUATION_INVERSE_DISTANCE if enabled else AudioStreamPlayer3D.ATTENUATION_DISABLED
+		Audio.set_player_observer(voice, enabled)
 
 func movie_state() -> Vector3:
 	return Vector3(intensity,phase,_surge_id)

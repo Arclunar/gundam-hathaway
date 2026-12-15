@@ -12,6 +12,40 @@ var _frames := []
 var _loaded := -1
 var _sounds := []
 var _voices: Node3D
+var _mount: Node3D
+var _observer := false
+var _hum: AudioStreamPlayer3D
+
+# play_self events have no coordinates. Only physical sounds belong on the hull.
+func _on_hull(key: String) -> bool:
+	return key in ["vulcan", "beam_rifle", "xi_beam_rifle", "beam_saber", "arizeus_transform"] \
+		or key in SoundBank.MISSILE_LAUNCH_NAMES or key in SoundBank.MISSILE_THUNDER
+
+func set_observer(enabled: bool) -> void:
+	if enabled == _observer: return
+	_observer = enabled
+	if is_instance_valid(_mount):
+		for voice in _mount.get_children():
+			Audio.set_player_observer(voice, enabled)
+
+func _attach(voice: AudioStreamPlayer3D) -> void:
+	Audio.set_player_observer(voice, _observer)
+	voice.max_db = voice.volume_db
+	_mount.add_child(voice)
+
+func _sync_hum(active: bool) -> void:
+	if not active:
+		if is_instance_valid(_hum) and _hum.playing: _hum.stop()
+		return
+	if not is_instance_valid(_hum):
+		var stream := Audio.rifle_hum_stream()
+		if stream == null: return
+		_hum = AudioStreamPlayer3D.new()
+		_hum.stream = stream
+		_hum.bus = Audio._bus_for("xi_beam_rifle")
+		_hum.volume_db = -6.0 + SoundBank.gain_db("xi_beam_rifle")
+		_attach(_hum)
+	if not _hum.playing: _hum.play()
 
 func _drive(unit):
 	if not is_instance_valid(unit.model_root) or unit.profile.id != SuitProfile.Id.PENELOPE: return null
@@ -24,7 +58,10 @@ func _sound(event: Array) -> void:
 	var stream := Audio.get_stream_for(event[0])
 	if stream == null: return
 	var voice
-	if event[1] == null:
+	var mounted := event[1] == null and _on_hull(event[0])
+	if mounted:
+		voice = AudioStreamPlayer3D.new()
+	elif event[1] == null:
 		voice = AudioStreamPlayer.new()
 	else:
 		voice = AudioStreamPlayer3D.new()
@@ -35,8 +72,12 @@ func _sound(event: Array) -> void:
 	voice.stream = stream
 	voice.volume_db = event[2]
 	voice.pitch_scale = event[3]
-	_voices.add_child(voice)
-	if event[1] != null: voice.global_position = event[1]
+	if mounted:
+		_attach(voice)
+		Audio._claim_voice("missile_self" if event[0] in SoundBank.MISSILE_THUNDER else event[0], voice)
+	else:
+		_voices.add_child(voice)
+		if event[1] != null: voice.global_position = event[1]
 	Audio._release_when_done(voice, stream)
 	voice.play()
 
@@ -98,7 +139,7 @@ func capture(tb, clip: Dictionary) -> void:
 		if actor != null and actor.has("gear"):
 			fx[actor.gear[0]] = ["gear",actor.gear[1]]
 			actor.erase("gear")
-	_frames.append({"audio":_sounds,"cockpit":tb.chase.global_transform if tb.chase.first_person else null,
+	_frames.append({"audio":_sounds,"hum":is_instance_valid(p._stream_hum) and p._stream_hum.playing,"cockpit":tb.chase.global_transform if tb.chase.first_person else null,
 		"fov":tb.chase.fov,"prop":tb.gustav_prop,"actors":actors,"stats":stats,"hud":hud,"fx":fx})
 	_sounds = []
 	clip.frame_count += 1
@@ -137,7 +178,10 @@ func prepare_boards(clip: Dictionary) -> void:
 func rewind() -> void:
 	_effects.clear()
 	_wrecks.clear()
-	for n in _voices.get_children(): n.free()
+	for n in _voices.get_children():
+		if n != _mount: n.free()
+	for voice in _mount.get_children(): voice.free()
+	_hum = null
 
 func _show_wreck(slot: int, unit, sample, dt: float) -> void:
 	var radius := 0.0
@@ -165,6 +209,9 @@ func freeze(tb) -> void:
 	_voices = Node3D.new()
 	_voices.process_mode = Node.PROCESS_MODE_PAUSABLE
 	tb.add_child(_voices)
+	_mount = Node3D.new()
+	_mount.name = "PlayerAudio"
+	_voices.add_child(_mount)
 	tb.units.process_mode = Node.PROCESS_MODE_DISABLED
 	tb.projectiles.process_mode = Node.PROCESS_MODE_DISABLED
 	tb.lock.process_mode = Node.PROCESS_MODE_DISABLED
@@ -261,6 +308,9 @@ func show_frame(tb, clip: Dictionary, index: int) -> bool:
 	if tb.gustav_prop != frame.prop and p.has_method("show_prop"):
 		tb.gustav_prop = frame.prop
 		p.show_prop(frame.prop)
+	_mount.global_position = p.global_position
+	if index == 0: _mount.reset_physics_interpolation()
+	set_observer(tb.replay_free)
 	for event in frame.audio: _sound(event)
 	var stats: Array = frame.stats
 	tb.wave_number = stats[0]
@@ -271,6 +321,8 @@ func show_frame(tb, clip: Dictionary, index: int) -> bool:
 	tb._session_elapsed = stats[5]
 	tb._sync_player_visibility()
 	_effects.present(tb.projectiles,frame.fx,tb.replay_free or not Settings.first_person or h[5],1.0 / maxi(1,clip.get("hz",60)))
+	# Older recordings only carry the sustained beam visual.
+	_sync_hum(p.alive and frame.get("hum", _effects.streaming_rifle))
 	if index == 0: tb.chase.set_target(p)
 	tb.chase.externally_stepped = frame.cockpit != null and tb.chase.first_person
 	if tb.chase.externally_stepped:

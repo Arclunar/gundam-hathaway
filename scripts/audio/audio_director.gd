@@ -797,6 +797,22 @@ func get_stream_for(name: String) -> AudioStream:
 
 
 ## 界面音 / 玩家自己的声音。非定位。
+# The free movie camera hears the moving hull with the same falloff as the flight drive.
+func set_player_observer(voice: AudioStreamPlayer3D, enabled: bool) -> void:
+	voice.panning_strength = 1.0 if enabled else 0.0
+	voice.unit_size = 85.0 if enabled else 480.0
+	voice.max_distance = 3200.0 if enabled else 0.0
+	voice.attenuation_model = AudioStreamPlayer3D.ATTENUATION_INVERSE_DISTANCE if enabled else AudioStreamPlayer3D.ATTENUATION_DISABLED
+
+func rifle_hum_stream() -> AudioStreamWAV:
+	var src := get_stream_for("xi_beam_rifle") as AudioStreamWAV
+	if src == null: return null
+	var s := src.duplicate() as AudioStreamWAV
+	s.loop_mode = AudioStreamWAV.LOOP_PINGPONG
+	s.loop_begin = int(0.42 * s.mix_rate)
+	s.loop_end = int(0.72 * s.mix_rate)
+	return s
+
 signal movie_sound(key: String, at, volume: float, pitch: float, distance: float)
 
 func play_self(name: String, vol_db := 0.0, pitch := 1.0) -> void:

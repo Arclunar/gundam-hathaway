@@ -220,6 +220,7 @@ func _switch_camera() -> void:
 	if tb.replay_free:
 		tb.chase.make_current()
 		tb.set_replay_free(false)
+		_movie.set_observer(false)
 		return
 	var player: Node3D = tb.player
 	var height: float = tb.player.profile.target_height
@@ -233,6 +234,7 @@ func _switch_camera() -> void:
 		free_cam.look_at(player.global_position, frame.y)
 	free_cam.make_current()
 	tb.set_replay_free(true)
+	_movie.set_observer(true)
 
 func _input(event: InputEvent) -> void:
 	if mode != "play" or tb.pause_menu_open() or tb.scoreboard_open: return
