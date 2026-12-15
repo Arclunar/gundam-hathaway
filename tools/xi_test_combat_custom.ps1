@@ -4,11 +4,21 @@ param(
     [string]$EnemyType = 'GUSTAV00',
     [string]$Map = 'PACIFIC',
     [switch]$Penelope,
+    [switch]$GustavPlayer,
     [switch]$Record,
     [switch]$NonInteractive,
+    [ValidateSet('PAIR','SOLO','OFF')][string]$EnemyPedal='PAIR',
+    [ValidateSet('ON','OFF')][string]$PlayerPedal='ON',
+    [ValidateSet('ON','OFF')][string]$GustavTeam='ON',
     [switch]$DryRun
 )
 $ErrorActionPreference = 'Stop'
+if ($GustavPlayer -and $Penelope) { throw '不能同时指定两种玩家机体。' }
+if ($GustavPlayer) {
+    if (-not $PSBoundParameters.ContainsKey('EnemyCount')) { $EnemyCount='1' }
+    if (-not $PSBoundParameters.ContainsKey('EnemyType')) { $EnemyType='MESSER_M01' }
+    if (-not $PSBoundParameters.ContainsKey('Map')) { $Map='DAVAO' }
+}
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $catalog = Get-Content -LiteralPath (Join-Path $projectRoot 'scripts\testbed\combat_launch_options.json') -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -39,7 +49,8 @@ if (-not (Valid-Count $EnemyCount) -or $EnemyType -notin $catalog.suits.code -or
 }
 if (-not $NonInteractive) {
     Write-Host '自定义战斗测试：同一工程、同一版本、同一 xi_testbed 场景。'
-    Write-Host '使用地图自带昼夜/天气；战斗测试中柯西仍无敌。'
+    if ($GustavPlayer) { Write-Host '古斯塔夫玩家驾驶：正常受伤、有限弹药；N 操作飞行平台。' }
+    else { Write-Host '使用地图自带昼夜/天气；战斗测试中柯西仍无敌。' }
     while ($true) {
         $answer=Read-Host "敌机数量 0–$($catalog.max_enemies) [$EnemyCount]（Q 取消）"
         if ($null -eq $answer -or $answer.Trim() -ieq 'Q') { exit 0 }
@@ -50,13 +61,24 @@ if (-not $NonInteractive) {
     $EnemyType=Read-Selection '敌机机体（同场统一类型）' $catalog.suits $EnemyType
     Write-Host $catalog.unsupported
     $Map=Read-Selection '地图（使用现有地图预设）' $catalog.maps $Map
-    if (-not $Record) { $Record = ((Read-Host '录制本局以便回放？(y/N)').Trim() -ieq 'y') }
+    if ($EnemyType -eq 'GUSTAV00' -and [int]$EnemyCount -gt 0) {
+        if ([int]$EnemyCount -ge 2) {
+            $GustavTeam=Read-Selection '古斯塔夫小队协作' @(@{name='开启';code='ON'},@{name='关闭对比';code='OFF'}) $GustavTeam
+        }
+        $EnemyPedal=Read-Selection '古斯塔夫敌机踏板' @(@{name='双机共板，余机单板';code='PAIR'},@{name='每台单板';code='SOLO'},@{name='关闭';code='OFF'}) $EnemyPedal
+    }
+    if ($GustavPlayer) {
+        $PlayerPedal=Read-Selection '玩家踏板（仅大气环境）' @(@{name='开启';code='ON'},@{name='关闭';code='OFF'}) $PlayerPedal
+    }
+    Write-Host '游戏中按 O 开始或停止录制，每段独立保存。'
 }
 if ([int]$EnemyCount -gt 4) { Write-Host '提示：多于4台会增加模型、AI和特效开销，8台为本入口上限。' }
 $launchArgs=@('--','--simulation','--enemies','--enemy-count',$EnemyCount,'--enemy-type',$EnemyType,'--map',$Map)
+if ($EnemyType -eq 'GUSTAV00') { $launchArgs+=@('--enemy-pedal',$EnemyPedal,'--gustav-team',$GustavTeam) }
+if ($GustavPlayer) { $launchArgs+=@('--player-gustav','--player-pedal',$PlayerPedal) }
 if ($Penelope) { $launchArgs+='--penelope' } # 12-11: Penelope as the player suit
 if ($Record) { $launchArgs+='--record' } # 12-11: record for replay (xi_replay.cmd)
-Write-Host "启动：$(if ($Penelope) {'佩涅罗佩'} else {'柯西'}) vs $EnemyCount 台 $EnemyType / $Map"
+Write-Host "启动：$(if ($GustavPlayer) {'古斯塔夫00'} elseif ($Penelope) {'佩涅罗佩'} else {'柯西'}) vs $EnemyCount 台 $EnemyType / $Map"
 if ($DryRun) { @{entry=(Join-Path $projectRoot 'xi_test.cmd');arguments=$launchArgs;project=$projectRoot} | ConvertTo-Json -Compress; exit 0 }
 & (Join-Path $projectRoot 'xi_test.cmd') @launchArgs
 exit $LASTEXITCODE

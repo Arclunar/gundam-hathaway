@@ -969,6 +969,7 @@ var _notices: Array = []
 var notify = preload("res://scripts/ui/notify_stack.gd").new()
 ## PERF 12-10：性能分拆用开关（perf_probe.gd 写入），键在就跳过那一块。默认空 = 无影响。
 var perf_off := {}
+var marker_layout := preload("res://scripts/ui/xi_aim_markers.gd").LabelLayout.new()
 var _guard_result_seen := ""
 var _time := 0.0
 var _flash := 0.0
@@ -1336,6 +1337,7 @@ func _draw_third_person() -> void:
 
 
 func _draw() -> void:
+	marker_layout.begin()
 	var wb := get_node_or_null("WBlockSprite")
 	if wb != null: wb.visible = false # PERF 12-11：弹仓块缓存贴图，本帧 weapons() 画到它时才重新显示
 	if perf_off.has("hud_draw"): return

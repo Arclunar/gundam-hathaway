@@ -79,6 +79,32 @@ func passenger(unit:FlightBody) -> void:
 func wreck_velocity() -> Vector3:
 	return hull.fm.velocity if free_flight else super.wreck_velocity()
 
+# Both KILCE crew exports already contain the empty deck under these four
+# roots. Keep its mesh instances, material overrides and nozzle bindings when
+# launching the crew together. Other layouts still use the full rebuild.
+const DECK_ROOTS := [&"ParentNode", &"ParentNode_001", &"ParentNode_002", &"ParentNode_003"]
+
+func refresh_state_visual() -> void:
+	if kind == Kind.KILCE and _visual_ready and is_instance_valid(_model) and _built_vis != Vis.EMPTY and vis_state() == Vis.EMPTY:
+		if _model.has_node("ParentNode_004") or _model.has_node("ParentNode_005"):
+			for path in DECK_ROOTS:
+				if not _model.has_node(NodePath(path)):
+					super.refresh_state_visual()
+					return
+			for part in _model.get_children():
+				if part is Node3D and part.name not in DECK_ROOTS:
+					part.visible = false
+					# The next boarding rebuilds the model. Stop propagating deck
+					# transforms through hundreds of unused crew mesh instances.
+					# Only detach the crew containers. Root meshes must retain
+					# local-space coordinates for the model bounds.
+					if part.name in [&"ParentNode_004", &"ParentNode_005"]:
+						part.top_level = true
+			_built_vis = Vis.EMPTY
+			if is_instance_valid(owner_rider): _align_to_rider(owner_rider)
+			return
+	super.refresh_state_visual()
+
 func break_off(by_break:=true) -> Array:
 	if not alive: return []
 	if by_break:

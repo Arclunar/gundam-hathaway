@@ -86,6 +86,7 @@ static func _shared_material() -> ShaderMaterial:
 var host: Node3D # D1: the whole beam rides the shooter's translation; direction stays as fired
 var host_offset := Vector3.ZERO
 var length_m := RANGE
+var visual_width_scale := Projectile.RIFLE_VISUAL_WIDTH
 var width_m := WIDTH # D7: charge shots are wider
 var fade_s := FADE
 var age := 0.0
@@ -96,10 +97,11 @@ var _flash: Sprite3D
 var _impact: Array[Sprite3D] = []
 var _impact_age := -1.0
 
-static func spawn(container: Node, shooter: Node3D, from: Vector3, dir: Vector3, end: Vector3, hit: bool, width_mult := 1.0, pink := false) -> Node3D:
+static func spawn(container: Node, shooter: Node3D, from: Vector3, dir: Vector3, end: Vector3, hit: bool, width_mult := 1.0, pink := false, rifle := true) -> Node3D:
 	var fx: Node3D = preload("res://scripts/simulation/xi_beam.gd").new()
 	fx.host = shooter
 	fx.width_m = WIDTH * width_mult
+	if not rifle: fx.visual_width_scale = 1.0
 	fx.fade_s = FADE * (1.0 + 0.5 * (width_mult - 1.0)) # E11: charge afterglow lasts longer (x1.75 at full)
 	fx.length_m = maxf(from.distance_to(end), 1.0)
 	container.add_child(fx)
@@ -110,7 +112,10 @@ static func spawn(container: Node, shooter: Node3D, from: Vector3, dir: Vector3,
 	fx.global_basis = Basis(side, up, side.cross(up)).orthonormalized()
 	fx.host_offset = from - shooter.global_position
 	fx._pink_flash = pink
+	if shooter is FlightBody: shooter.suit_flash(from, PINK_RING if pink else RING_COLOR, clampf(sqrt(width_mult), 0.7, 1.45))
 	fx._build(end, hit)
+	container.get_tree().call_group(&"beam_smoke",&"push_beam_smoke",from,end,pink)
+	if hit: fx.contact(end)
 	if pink:
 		fx._beam.material_override = _pink_material()
 		if shooter is FlightBody and shooter.profile.id == SuitProfile.Id.PENELOPE:
@@ -119,7 +124,18 @@ static func spawn(container: Node, shooter: Node3D, from: Vector3, dir: Vector3,
 	return fx
 
 ## 12-11 STREAM mode: one beam kept alive and re-aimed every tick; once calls stop it fades like a shot.
+var _arc_wait := 0.0
+var _smoke_wait := 0.0
+
+func contact(at: Vector3) -> void:
+	if _arc_wait > 0.0: return
+	preload("res://scripts/world/beam_contact.gd").spawn(get_parent(),at,global_basis.y,_pink_flash)
+	_arc_wait = 0.15
+
 func sustain(from: Vector3, dir: Vector3, end: Vector3) -> void:
+	if _smoke_wait <= 0.0:
+		get_tree().call_group(&"beam_smoke",&"push_beam_smoke",from,end,_pink_flash)
+		_smoke_wait = 0.033
 	_streaming=true
 	age = 0.0
 	length_m = maxf(from.distance_to(end), 1.0)
@@ -127,7 +143,9 @@ func sustain(from: Vector3, dir: Vector3, end: Vector3) -> void:
 	var up := dir.normalized()
 	var side := up.cross(Vector3.UP if absf(up.y) < 0.97 else Vector3.RIGHT).normalized()
 	global_basis = Basis(side, up, side.cross(up)).orthonormalized()
-	if is_instance_valid(host): host_offset = from - host.global_position
+	if is_instance_valid(host):
+		host_offset = from - host.global_position
+		if host is FlightBody: host.suit_flash(from, PINK_RING if _pink_flash else RING_COLOR)
 	if is_instance_valid(_beam):
 		_beam.set_instance_shader_parameter("length_m", length_m)
 		_beam.set_instance_shader_parameter("age", 0.0)
@@ -150,19 +168,23 @@ func _style_flight_beam() -> void:
 		_flight_pink.set_shader_parameter("glow_tight",9.5)
 	_beam.material_override = _flight_pink
 
+static var _shared_quad: QuadMesh
+
 func _build(end: Vector3, hit: bool) -> void:
 	_beam = MeshInstance3D.new()
-	var quad := QuadMesh.new()
-	quad.size = Vector2(1, 1)
-	quad.center_offset = Vector3(0, 0.5, 0)
-	quad.subdivide_depth = 63 # E4: 64 segments along the beam (spaced cubically in the shader)
-	_beam.mesh = quad
+	if _shared_quad == null:
+		_shared_quad = QuadMesh.new()
+		_shared_quad.size = Vector2(1, 1)
+		_shared_quad.center_offset = Vector3(0, 0.5, 0)
+		_shared_quad.subdivide_depth = 63
+	_beam.mesh = _shared_quad
 	_beam.material_override = _shared_material()
 	_beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_beam.extra_cull_margin = length_m # vertex shader moves geometry far from the quad bounds
 	add_child(_beam)
 	_beam.set_instance_shader_parameter("length_m", length_m)
 	_beam.set_instance_shader_parameter("width_m", width_m)
+	_beam.set_instance_shader_parameter("visual_width_scale", visual_width_scale)
 	_beam.set_instance_shader_parameter("hold", HOLD)
 	_beam.set_instance_shader_parameter("fade", fade_s)
 	_beam.set_instance_shader_parameter("age", 0.0)
@@ -190,6 +212,8 @@ func _build(end: Vector3, hit: bool) -> void:
 			_impact.append(s)
 
 func _process(delta: float) -> void:
+	_arc_wait -= delta
+	_smoke_wait -= delta
 	age += delta
 	# D1: hold and afterglow both stay in the shooter's moving frame (translation only).
 	if is_instance_valid(host): global_position = host.global_position + host_offset

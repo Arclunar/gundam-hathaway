@@ -9,5 +9,9 @@ if not exist "%XI_GODOT%" (
   pause
   exit /b 1
 )
-"%XI_GODOT%" --path "%XI_ROOT%" res://scenes/xi_testbed.tscn %*
+if "%~1"=="" (
+  "%XI_GODOT%" --path "%XI_ROOT%" res://scenes/xi_testbed.tscn -- --sortie
+) else (
+  "%XI_GODOT%" --path "%XI_ROOT%" res://scenes/xi_testbed.tscn %*
+)
 exit /b %errorlevel%

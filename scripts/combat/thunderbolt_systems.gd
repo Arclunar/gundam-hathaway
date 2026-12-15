@@ -57,7 +57,7 @@ func primary()->bool:
 	else:
 		for side in [-1,1]:
 			var from:Vector3=origin+body.right()*side*.4
-			Projectile.beam(body.projectile_container,from,ray,body,body.profile.rifle_damage*body.damage_mult,Color(1,.35,.65),10000,1.0,14000)
+			Projectile.rifle_beam(body.projectile_container,from,ray,body,body.profile.rifle_damage*body.damage_mult,Color(1,.35,.65),10000,1.0,14000)
 			report("rifle",from,ray)
 		primary_cd=.45
 	primary_ammo-=1;shot_pose=BEAM_SECONDS if psycho() else .4;body.play_model_action("shoot",true)
@@ -185,7 +185,7 @@ func remote_fire(kind:String,origin:Vector3,ray:Vector3)->void:
 	match kind:
 		"tb_beam":beam(origin,0.0)
 		"tb_rifle":
-			var shot=Projectile.beam(body.projectile_container,origin,ray,body,0,Color(1,.35,.65),10000,1.0,14000);shot.visual_only=true
+			var shot=Projectile.rifle_beam(body.projectile_container,origin,ray,body,0,Color(1,.35,.65),10000,1.0,14000);shot.visual_only=true
 		"tb_sting","tb_rocket":Missile.spawn(body.projectile_container,origin,ray,Game.player,body,0.0,Missile.Trail.HIGH)
 	Audio.play_3d("funnel_fire" if kind in ["tb_sting","tb_rocket"] else "beam_rifle",origin,-4)
 

@@ -32,6 +32,7 @@ instance uniform float width_m = 4.4;    // halo diameter during the flash
 
 // Only the initial pulse widens, never the persistent stream or cockpit view.
 instance uniform float flash_gain = 0.0;
+instance uniform float visual_width_scale = 1.0;
 varying float v_pulse;
 varying float v_along;
 varying float v_fade;
@@ -74,6 +75,8 @@ void vertex() {
 	float core_m = max(width_m * core_frac, min_core_px * charge_k * m_per_px) * pow(1.0 - k, 2.0);
 	v_core = clamp(core_m / width, 0.02, 0.4);                   // core collapses first
 	v_core = mix(v_core, 0.40, v_pulse);
+	// Scale the full profile after screen-space limits and the initial pulse.
+	width *= visual_width_scale;
 	v_off = VERTEX.x * width;
 	v_w = width;
 	vec3 world = p_axis + side * VERTEX.x * width;

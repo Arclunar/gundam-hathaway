@@ -1,6 +1,8 @@
 extends RefCounted
 ## One physics-tick intent. Body axes: +X right, +Y up, -Z forward.
 var tick_id := 0
+var pilot_track := 0 # observed track ID, also recorded for replays
+var pilot_deck := false
 var translation := Vector3.ZERO # body-local: x right, z back; y unused
 ## World-vertical intent (+1 up), independent of body attitude.
 var vertical := 0.0

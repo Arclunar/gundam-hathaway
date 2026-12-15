@@ -25,6 +25,8 @@ static func _attach(ref:WeakRef, tint:Color, gain:float) -> void:
 	if pool==null:
 		pool=new()
 		pool.name=POOL_NAME
+		pool.add_to_group(&"dynamic_effect_lights")
+		pool.visible=Settings.dynamic_effect_lights
 		pool.process_priority=100
 		pool.process_mode=Node.PROCESS_MODE_PAUSABLE
 		vp.add_child(pool)
@@ -34,6 +36,13 @@ static func _attach(ref:WeakRef, tint:Color, gain:float) -> void:
 	pool.set_process(true)
 
 func _process(_delta:float) -> void:
+	if not visible:
+		# Keep registrations for persistent beams without projecting the segments.
+		for id in _sources.keys():
+			var source: Node3D = _sources[id][0].get_ref()
+			if not is_instance_valid(source) or not source.is_inside_tree(): _sources.erase(id)
+		if _sources.is_empty(): set_process(false)
+		return
 	_receivers.clear()
 	_best.clear()
 	var world:=get_world_3d()

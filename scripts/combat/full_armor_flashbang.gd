@@ -140,7 +140,7 @@ static func burst(parent: Node3D,at: Vector3) -> void:
 	mat.emission_energy_multiplier = 8
 	mesh.material_override = mat
 	root.add_child(mesh)
-	var light := OmniLight3D.new()
+	var light := Settings.effect_light()
 	light.omni_range = 1200
 	light.light_energy = 12
 	light.shadow_enabled = false

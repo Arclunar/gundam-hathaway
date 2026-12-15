@@ -26,7 +26,50 @@ func run_at(hz: int):
 	for i in hz * 3: state.advance(command, 1.0 / hz)
 	return state
 
+func check_environment() -> void:
+	var flight := Dynamics.new()
+	var input := Command.new()
+	flight.advance(input, 2.0)
+	check(flight.linear_velocity.is_zero_approx(), "lift compensates gravity in hover")
+	var speeds := PackedFloat32Array()
+	for axis in [Vector3.UP, Vector3.FORWARD, Vector3.DOWN]:
+		flight.reset(Vector3.ZERO)
+		input.translation = Vector3(axis.x, 0.0, axis.z)
+		input.vertical = axis.y
+		flight.advance(input, 50.0)
+		speeds.append(flight.linear_velocity.length())
+	check(speeds[0] < speeds[1] and speeds[1] < speeds[2], "climb slower than level, dive above level terminal speed")
+	input.vertical = 0.0
+	flight.reset(Vector3.ZERO)
+	flight.linear_velocity = Vector3.DOWN * 40.0
+	flight.advance(input, 1.0)
+	check(flight.linear_velocity.length() < 40.0, "unpowered descent recovers toward hover")
+	flight.reset(Vector3.ZERO)
+	flight.environment_mode = Dynamics.EnvironmentMode.BALLISTIC
+	flight.advance(input, 0.01)
+	check(absf(flight.linear_velocity.y + 0.0981) < 0.001, "dismounted gravity applied once")
+	flight.reset(Vector3.ZERO)
+	flight.environment_mode = Dynamics.EnvironmentMode.SPACE
+	var drift := Vector3(200.0, -80.0, -150.0)
+	flight.linear_velocity = drift
+	flight.advance(input, 4.0)
+	check(flight.linear_velocity.is_equal_approx(drift), "no gravity or drag in space")
+	input.brake = true
+	flight.advance(input, 0.5)
+	check(flight.linear_velocity.length() < drift.length(), "active space braking still works")
+	var turning := Dynamics.new()
+	var baseline := Dynamics.new()
+	baseline.config.turn_drag = 0.0
+	input.brake = false
+	input.translation = Vector3.RIGHT
+	input.boost = true
+	for model in [turning, baseline]:
+		model.linear_velocity = Vector3.FORWARD * 450.0
+		model.advance(input, 1.0)
+	check(turning.linear_velocity.length() < baseline.linear_velocity.length(), "high lateral load costs speed")
+
 func _initialize() -> void:
+	check_environment()
 	var state = Dynamics.new()
 	var top: float = state.config.top_speed
 	var command = Command.new()

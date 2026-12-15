@@ -27,6 +27,7 @@ const CHARGE_MAX_M := 5.0 # spec §8 v2b charge glow diameter
 const CHARGE_FORWARD := 0.0 # spec §10: centred on the muzzle (was 1.5 m in §8)
 var charge_left := 0.0
 var _charge_sprite: Sprite3D
+static var _charge_material: StandardMaterial3D
 var last_beam := {} # {tick, origin, point, collider, charge, mode} for tests/HUD
 var last_hit_msec := -1 # HUD: Time.get_ticks_msec() of the last rifle beam that damaged a hostile (-1 never)
 var last_hit_tick := -1 # same, physics tick id
@@ -104,7 +105,11 @@ var _slash_hit_done := true
 var _shield_was_held := false
 var missiles_launched := 0 # Simulation count (micro + funnel), for tests
 
+func map_has_atmosphere() -> bool:
+	return Game.active_map == null or Game.active_map.time_of_day.preset != TimeOfDay.Preset.SPACE
+
 func initialize_simulation() -> void:
+	dynamics.environment_mode = Dynamics.EnvironmentMode.LIFT if map_has_atmosphere() else Dynamics.EnvironmentMode.SPACE
 	dynamics.config.top_speed = profile.player_top_speed()
 	profile.vulcan_damage *= Tuning.f("xi.vulcan_damage_mult", 5.0) # 12-11 user: stronger vulcan
 	dynamics.reset(global_position, global_basis)
@@ -142,11 +147,17 @@ const Y_RETICLE_TEX := preload("res://assets/ui/simulation/hud/aim/reticle_y_3d_
 const Y_RETICLE_SCREEN_FRAC := 0.06 # sprite height as a fraction of screen height
 var y_reticle_3d_enabled := true
 var y_reticle_3d: Sprite3D
+var _replay_observer := false
+
+func set_replay_observer(enabled: bool) -> void:
+	_replay_observer = enabled
+	if enabled and is_instance_valid(y_reticle_3d): y_reticle_3d.hide()
+	if is_instance_valid(cockpit_shield): _sync_cockpit_shield()
 
 func _process(_delta: float) -> void:
 	if not simulation_ready: return
 	var cam := get_viewport().get_camera_3d()
-	var show: bool = y_reticle_3d_enabled and alive and not Settings.first_person and cam != null and desired_aim_point != Vector3.ZERO
+	var show: bool = not _replay_observer and y_reticle_3d_enabled and alive and not Settings.first_person and cam != null and desired_aim_point != Vector3.ZERO
 	if y_reticle_3d == null:
 		y_reticle_3d = Sprite3D.new()
 		y_reticle_3d.name = "YReticle3D"
@@ -171,6 +182,7 @@ func _input(event: InputEvent) -> void:
 	# During playback V belongs to the free camera. Recorded HUD state comes from the adapter snapshot.
 	if event is InputEventKey and event.physical_keycode == KEY_V and preload("res://scripts/testbed/replay.gd").mode == "play":
 		return
+	if auto_pilot != null and not (event is InputEventKey and event.physical_keycode in [KEY_V, KEY_J, KEY_F2, KEY_F3, KEY_F11]): return
 	var was_enabled: bool = input_adapter.magnifier_enabled
 	input_adapter.feed(event)
 	if was_enabled != input_adapter.magnifier_enabled:
@@ -192,13 +204,24 @@ func _physics_process(delta: float) -> void:
 		input_adapter.clear()
 		combat.cancel_requests()
 	_input_allowed = allowed
-	command = preload("res://scripts/testbed/replay.gd").filter_command(self, input_adapter.sample(Engine.get_physics_frames(), delta, dynamics.config.max_angular_rate)) # 12-11 record / replay
+	var intent
+	if auto_pilot != null and allowed:
+		intent = auto_pilot.sample(self, delta)
+		if profile.id == SuitProfile.Id.GUSTAV00:
+			intent.pilot_deck = has_pedal()
+			input_adapter.constrain(intent, delta)
+	else:
+		intent = input_adapter.sample(Engine.get_physics_frames(), delta, dynamics.config.max_angular_rate)
+	command = intent
+	var view_direction := -global_basis.z
 	if is_instance_valid(camera):
-		command.aim_ray_origin = camera.global_position
+		var view := camera.global_transform
+		command.aim_ray_origin = view.origin
 		command.aim_ray_direction = -global_basis.z
+		view_direction = -view.basis.z
 	# Independent ADS view/aim: world-frame aim; body assist only writes turn_request.
 	if command.fps_aim and not aim.active:
-		aim.begin(-camera.global_basis.z if is_instance_valid(camera) else -global_basis.z)
+		aim.begin(view_direction)
 		dynamics.target_attitude = dynamics.attitude # drop stale flight goal on entry
 	elif not command.fps_aim and aim.active:
 		aim.end()
@@ -222,6 +245,7 @@ func _physics_process(delta: float) -> void:
 	if flak_pose != null and flak_pose.advance(delta): _launch_flak()
 	melee_guard.tick(self, delta) # R7-H: FlightBody ticks it in the _physics_process this one replaces (guard card froze at 2.0 s)
 	targeting.update(self, command.cycle_target)
+	if command.pilot_track > 0: targeting.select(self, command.pilot_track)
 	# R3: Simulation skips PlayerController._think, so refresh the incoming-missile table here (intercept, HUD).
 	_refresh_threats()
 	_tick_threats(delta)
@@ -357,6 +381,7 @@ func _tick_stream(delta: float) -> void:
 	else: victim = null
 	if is_instance_valid(_stream_beam) and _stream_beam.age < XiBeam.HOLD: _stream_beam.sustain(origin, dir, result["point"])
 	else: _stream_beam = XiBeam.spawn(projectile_container, self, origin, dir, result["point"], false, 0.8, profile.id == SuitProfile.Id.PENELOPE)
+	if victim != null: _stream_beam.contact(result["point"])
 	_stream_hum_on()
 	last_beam = {"tick": command.tick_id, "origin": origin, "point": result["point"], "collider": victim, "charge": 0.0, "mode": combat.mode, "kill": false}
 	combat.stream_tick(delta)
@@ -388,16 +413,18 @@ func _tick_beam(delta: float) -> void:
 		_charge_sprite.shaded = false
 		_charge_sprite.no_depth_test = true # only lives for the 70 ms charge; keeps it in front of the own forearm
 		_charge_sprite.render_priority = 1
-		var add := StandardMaterial3D.new() # additive + unclamped modulate (vertex colour carries it)
-		add.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-		add.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		add.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		add.no_depth_test = true
-		add.render_priority = 1
-		add.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-		add.vertex_color_use_as_albedo = true
-		add.albedo_texture = XiBeam.MUZZLE_FLARE_NOSTAR
-		_charge_sprite.material_override = add
+		if _charge_material == null:
+			var add := StandardMaterial3D.new() # additive + unclamped modulate (vertex colour carries it)
+			add.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+			add.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			add.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			add.no_depth_test = true
+			add.render_priority = 1
+			add.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+			add.vertex_color_use_as_albedo = true
+			add.albedo_texture = XiBeam.MUZZLE_FLARE_NOSTAR
+			_charge_material = add
+		_charge_sprite.material_override = _charge_material
 		projectile_container.add_child(_charge_sprite)
 		_charge_sprite.global_position = muzzle_snapshot.transform.origin + muzzle_snapshot.forward * CHARGE_FORWARD
 		_charge_sprite.pixel_size = CHARGE_MAX_M * 0.3 / float(XiBeam.MUZZLE_FLARE_NOSTAR.get_width())
@@ -605,7 +632,7 @@ func _tick_mega_cannons(delta: float) -> void:
 		if hit:
 			victim.take_damage(MEGA_DAMAGE * damage_mult, self, Damage.Type.BEAM)
 			last_hit_msec = Time.get_ticks_msec()
-		XiBeam.spawn(projectile_container, self, origin, dir, result["point"], hit, MEGA_WIDTH, true)
+		XiBeam.spawn(projectile_container, self, origin, dir, result["point"], hit, MEGA_WIDTH, true, false)
 	Audio.play_self("xi_beam_rifle", 0.0, 0.8)
 
 ## D2 / mot006 §6: in cruise form the shield plays the *_cruise clips so the wings stay deployed.
@@ -1157,7 +1184,7 @@ var cockpit_shield: Node3D
 var _cockpit_shield_src := {} # duplicate -> source part (transform follows the lean every frame)
 
 func _sync_cockpit_shield() -> void:
-	var want: bool = alive and Settings.first_person and not input_adapter.cockpit_show_body \
+	var want: bool = not _replay_observer and alive and Settings.first_person and not input_adapter.cockpit_show_body \
 		and (shield_up or (model_fsm != null and model_fsm.current_action().begins_with("shield")))
 	if want and cockpit_shield == null and model_root != null and _model_skel != null:
 		cockpit_shield = Node3D.new()
@@ -1183,9 +1210,9 @@ func _sync_cockpit_shield() -> void:
 
 var _penelope_pose := preload("res://scripts/flight/penelope_accel_pose.gd").new()
 func _update_visuals(delta: float) -> void:
-	_sync_cockpit_shield()
-	# R7-H: own nav lights off (they sit on placeholder-rig anchors and float beside the movie model); enemies keep theirs.
-	for item in _nav_lights: if is_instance_valid(item["node"]): item["node"].visible = false
+	# The shield copy is display-only. Resolve it once from the final pose.
+	if not get_tree().process_frame.is_connected(_sync_cockpit_shield):
+		get_tree().process_frame.connect(_sync_cockpit_shield, CONNECT_ONE_SHOT)
 	# Reuse existing animation assets without InputPose's direct Input reads or
 	# the old effect pipeline's weapon/repair state. These never write physics.
 	boost_intensity = move_toward(boost_intensity, 1.0 if fm.boosting else 0.0, delta * 3.0)
@@ -1205,23 +1232,26 @@ func _update_visuals(delta: float) -> void:
 		if dir == "u" and not anim_has("fly_u"): vertical_pitch = -8.0
 		elif dir == "d" and not anim_has("fly_d"): vertical_pitch = 10.0
 		_lean = lerpf(_lean, -LEAN_MAX_DEG * sqrt(forward_ratio) + 6.0 * clampf(-speed_ratio / 0.2, 0.0, 1.0) - (6.0 if fm.boosting else 0.0) + vertical_pitch, 1.0 - exp(-LEAN_RESPONSE * delta))
-		model_pivot.rotation_degrees = Vector3(flight_pitch_deg + _lean + intent.z * 5.0, 0.0, -intent.x * 6.0)
+		var tilt := Vector3(flight_pitch_deg + _lean + intent.z * 5.0, 0.0, -intent.x * 6.0)
 		if profile.id == SuitProfile.Id.XI and profile.model_path == "res://assets/models/xi_movie/xi_movie_rigged.scn":
 			# Minovsky flight keeps the torso upright in the flight frame, including boost.
-			model_pivot.rotation.x *= 1.0 - smoothstep(0.0, 1.0, cruise_morph)
+			tilt.x *= 1.0 - smoothstep(0.0, 1.0, cruise_morph)
 		if profile.id == SuitProfile.Id.PENELOPE: # 12-11 美术师: acceleration pose + tail whip (penelope_accel_pose.gd)
 			# The test rig is authored level in cruise. Fade out the generic MS tilt.
 			if profile.model_path == preload("res://scripts/flight/penelope_movie_motion.gd").TEST_MODEL:
-				model_pivot.rotation.x *= 1.0 - smoothstep(0.0, 1.0, cruise_morph)
-			model_pivot.rotation_degrees += _penelope_pose.step(velocity, global_basis, delta, alive)
+				tilt.x *= 1.0 - smoothstep(0.0, 1.0, cruise_morph)
+			tilt += _penelope_pose.step(velocity, global_basis, delta, alive)
 			# Pose evaluation advances the same clock later in this tick.
 			var kick:=weapon_pose.pulse_motion(delta).z if alive else 0.0
-			model_pivot.position.z=0.44*kick
-			model_pivot.rotation_degrees.x+=1.45*kick
+			if model_pivot.position.z != 0.44*kick: model_pivot.position.z=0.44*kick
+			tilt.x+=1.45*kick
 			if _form_weld != null and "tail_angles" in _form_weld:
 				_form_weld.tail_angles = _penelope_pose.tail - Vector3.RIGHT*(0.085*kick)
 				_form_weld.step_legs(_penelope_pose.local_acceleration,delta,alive)
+		if not model_pivot.rotation_degrees.is_equal_approx(tilt): model_pivot.rotation_degrees = tilt
 	# G7: reuse the saber hit reaction for any hit on the Simulation Xi.
-	if is_instance_valid(spin_pivot): spin_pivot.rotation_degrees = melee_hit_reaction.step(delta)
+	if is_instance_valid(spin_pivot):
+		var reaction: Vector3 = melee_hit_reaction.step(delta)
+		if not spin_pivot.rotation_degrees.is_equal_approx(reaction): spin_pivot.rotation_degrees = reaction
 	_sync_xi_plumes()
 	_update_engine_audio(delta)

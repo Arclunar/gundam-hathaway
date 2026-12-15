@@ -155,8 +155,30 @@ func _decide_desired_direction() -> Vector3:
 				set_state(State.ATTACK if dist < engage_dist() else State.SEEK)
 		State.EXTEND:
 			if _state_time > extend_seconds() or dist > EXTEND_OUT_M: set_state(State.SEEK)
-	if state == State.EXTEND: return ((global_position - _aim_pos()).normalized() + Vector3.UP * 0.12).normalized()
-	return escape_direction if state == State.EVADE else _intercept_dir_beam()
+	# Give each pilot a stable lane and a different cadence. The formation,
+	# board and terrain controllers still own the final flight input.
+	if state == State.EVADE: return escape_direction
+	var course := _intercept_dir_beam()
+	var lane := -1.0 if policy_seed % 2 else 1.0
+	var tier := float(policy_seed % 3)-1.0
+	var lateral := course.cross(Vector3.UP).normalized()
+	var settle := smoothstep(0.0,0.65,_state_time)
+	if state == State.EXTEND:
+		var arc := sin(PI*clampf(_state_time/maxf(extend_seconds(),0.1),0.0,1.0))
+		var away := (global_position-_aim_pos()).normalized()
+		return (away+lateral*lane*arc*0.46+Vector3.UP*(0.12+0.10*tier)).normalized()
+	if has_pedal() or is_carried() or avoidance_active: return course
+	var offset := lateral*lane+Vector3.UP*tier*0.58
+	if state == State.SEEK:
+		var spread := smoothstep(engage_dist(),engage_dist()*1.7,dist)
+		return (course+offset*spread*settle*0.26).normalized()
+	if state == State.ATTACK and suppressed_left <= 0.0:
+		var cycle := 3.8+0.29*(policy_seed%5)
+		var beat := fmod(_state_time+float(policy_seed%7)*0.41,cycle)/cycle
+		var drift := smoothstep(0.42,0.66,beat)*(1.0-smoothstep(0.66,0.98,beat))
+		var room := smoothstep(OVERSHOOT_DIST_M,1.65*OVERSHOOT_DIST_M,dist)
+		return (course+offset*drift*settle*room*0.14).normalized()
+	return course
 
 func _intercept_dir(projectile_speed: float) -> Vector3:
 	return global_position.direction_to(Ballistics.intercept_point(global_position, _aim_pos(), observed_velocity, projectile_speed))
@@ -191,6 +213,10 @@ func gun_window() -> bool:
 	var center := (aim_point(origin, observed_target, false, SuitProfile.vulcan_speed()) - origin).normalized()
 	return vulcan_path_clear(origin, center)
 
+# Scratch objects live on the actor. Each sweep still queries current world state.
+var _sweep_shape := SphereShape3D.new()
+var _sweep_query := PhysicsShapeQueryParameters3D.new()
+
 func vulcan_path_clear(origin: Vector3, center: Vector3) -> bool:
 	# FlightBody adds a world-space cube spread of +/-0.006, then normalizes.
 	# |e| <= sqrt(3)*0.006; transverse/forward <= |e|/(1-|e|).
@@ -198,17 +224,18 @@ func vulcan_path_clear(origin: Vector3, center: Vector3) -> bool:
 	# through the unchanged projectile lifetime, including blockers beyond the target.
 	var error := sqrt(3.0) * 0.006
 	var slope := error / (1.0 - error)
-	var shape := SphereShape3D.new()
-	var query := PhysicsShapeQueryParameters3D.new()
-	query.shape = shape
-	query.collision_mask = WORLD_LAYER | UNIT_LAYER
+	var shape := _sweep_shape
+	var query := _sweep_query
+	if query.shape == null:
+		query.shape = shape
+		query.collision_mask = WORLD_LAYER | UNIT_LAYER
 	query.exclude = [get_rid(), observed_target.get_rid()]
 	var space := get_world_3d().direct_space_state
 	var length := vulcan_check_range / 8.0
+	query.motion = center * length
 	for step in 8:
 		shape.radius = vulcan_hit_radius + float(step + 1) * length * slope
 		query.transform = Transform3D(Basis.IDENTITY, origin + center * float(step) * length)
-		query.motion = center * length
 		# cast_motion alone ignores starting overlaps; check both explicitly.
 		if not space.intersect_shape(query, 1).is_empty(): return false
 		if space.cast_motion(query)[0] < 1.0: return false
@@ -217,6 +244,9 @@ func vulcan_path_clear(origin: Vector3, center: Vector3) -> bool:
 func fire_gun(trigger: bool, target: Node3D = null) -> bool:
 	# Also protect direct callers before base cooldown/heat/ammo or emission is committed.
 	if trigger and not gun_window(): return false
+	return _fire_checked(trigger, target)
+
+func _fire_checked(trigger: bool, target: Node3D) -> bool:
 	var before_count := projectile_container.get_child_count() if projectile_container != null else 0
 	var fired := super.fire_gun(trigger, target)
 	if fired and projectile_container != null:
@@ -284,8 +314,9 @@ func _tick_suppression_reaction(delta: float) -> void:
 				if b_from != b_to and Ballistics.segment_distance(b_from, b_to, path_start, path_end) <= SUPPRESS_BEAM_RADIUS:
 					suppress_brake_left = SUPPRESS_BRAKE_DURATION
 		if projectile_container != null:
-			for child in projectile_container.get_children():
-				if child is Projectile and child.shooter == player:
+			# Only live rounds, excluding smoke, debris and other effects.
+			for child in get_tree().get_nodes_in_group(&"active_projectiles"):
+				if child is Projectile and child.get_parent() == projectile_container and child.shooter == player:
 					var p_pos: Vector3 = child.global_position
 					var p_vel: Vector3 = (-child.global_basis.z) * child.speed
 					if Ballistics.segment_distance(p_pos, p_pos + p_vel * 0.6, path_start, path_end) <= SUPPRESS_PROJ_RADIUS:
@@ -364,7 +395,7 @@ func _drive_weapons(delta: float) -> void:
 		if _burst_timer <= 0.0:
 			_burst_hold = false
 			_burst_timer = lerpf(1.1, 0.35, skill)
-		else: fire_gun(true, observed_target)
+		else: _fire_checked(true, observed_target) # gun_window() just passed in this same call.
 	elif _burst_timer <= 0.0:
 		_burst_hold = true
 		_burst_timer = lerpf(0.55, 0.95, skill)
@@ -412,8 +443,7 @@ const EXTEND_OUT_M := 1500.0
 
 ## GUS-W1 (user 12-09, Simulation testbed only): random loadout - rifle only / bazooka only / both.
 ## Bazooka: 5 straight unguided rounds. Wrist grenade pod (left forearm): GRENADE_ROUNDS straight rounds;
-## with both weapons the left-hand bazooka must be dropped first. Placeholder motion: weapon recoil only
-## (占位; shouldering / dual wield / throw-away / arm raise = GUS-W2 motion).
+## The held prop follows the palm. GustavMotionLayer owns the complete arm response.
 enum Loadout { NONE = -1, RIFLE, BAZOOKA, BOTH }
 const LOADOUT_NAMES := ["rifle", "bazooka", "both"]
 const BAZOOKA_GLB := "res://assets/models/gustav_weapons/gustav_bazooka.glb"
@@ -461,10 +491,10 @@ func setup_loadout(kind: int) -> void:
 	grenade_ammo = GRENADE_ROUNDS
 	pod_node = _attach_weapon(skel, "LowerArm.L", POD_GLB, POD_REST)
 	if kind == Loadout.BAZOOKA:
-		bazooka_node = _attach_weapon(skel, "hand_R", BAZOOKA_GLB, BAZOOKA_REST_R)
+		bazooka_node = _attach_weapon(skel, "Hand.R", BAZOOKA_GLB, BAZOOKA_REST_R)
 		for m in find_children("tripo_part_237", "MeshInstance3D", true, false): m.visible = false
 	elif kind == Loadout.BOTH:
-		bazooka_node = _attach_weapon(skel, "hand_L", BAZOOKA_GLB, BAZOOKA_REST_L)
+		bazooka_node = _attach_weapon(skel, "Hand.L", BAZOOKA_GLB, BAZOOKA_REST_L)
 
 func _attach_weapon(skel: Skeleton3D, bone: String, path: String, rest: Vector3) -> Node3D:
 	var idx := skel.find_bone(bone)
@@ -524,7 +554,6 @@ func gus_fire_bazooka() -> bool:
 	var r := _straight_round(muzzle, BAZOOKA_SPEED_MPS, NuSpecW1.BAZOOKA_DAMAGE, true)
 	r.detonated.connect(func(v): if v is FlightBody: bazooka_hits += 1)
 	FX.bazooka_fire(projectile_container, muzzle, bazooka_node.global_transform * BAZOOKA_REAR_LOCAL, -r.global_basis.z, hull_radius() * 0.6)
-	_recoil(bazooka_node)
 	bazooka_ammo -= 1
 	bazooka_shots += 1
 	_heavy_cd = BAZOOKA_INTERVAL
@@ -550,13 +579,6 @@ func fire_wrist_grenade() -> bool:
 	grenade_shots += 1
 	_heavy_cd = GRENADE_INTERVAL
 	return true
-
-## 占位 recoil: weapon kicks back along its bore and returns (real motion = GUS-W2).
-func _recoil(w: Node3D) -> void:
-	var p := w.position
-	var t := w.create_tween()
-	t.tween_property(w, "position", p + w.basis.z.normalized() * 0.03, 0.05)
-	t.tween_property(w, "position", p, 0.25)
 
 func _in_window(dist_max: float, cone: float, dist_min := 0.0) -> bool:
 	if not is_instance_valid(observed_target) or not observed_target.alive: return false

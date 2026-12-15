@@ -251,6 +251,7 @@ var camera: ChaseCamera
 var invert_pitch := false
 ## INTRO 阶段不接受操作，避免开场就把飞机扎进海里。
 var controls_enabled := false
+var auto_pilot: RefCounted
 
 ## 调试 / 截图 / 演示用：打开后由 debug_input 取代键盘。
 var debug_input_enabled := false

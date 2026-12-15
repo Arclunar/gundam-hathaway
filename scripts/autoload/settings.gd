@@ -92,18 +92,19 @@ const BUS_VAR := {
 	BUS_ENGINE: "engine_volume",
 }
 
-## 画面尺寸预设。全部 16:9，和工程基准 1600×900、拉伸模式 canvas_items 一致。
+## 保留旧预设索引。最后一档为 4K 显示器的窗口客户区。
 const RESOLUTIONS := [
 	{"label": "1280 × 720", "size": Vector2i(1280, 720)},
 	{"label": "1600 × 900", "size": Vector2i(1600, 900)},
 	{"label": "1920 × 1080", "size": Vector2i(1920, 1080)},
 	{"label": "2560 × 1440", "size": Vector2i(2560, 1440)},
+	{"label": "3840 × 2019", "size": Vector2i(3840, 2019)},
 ]
 
 ## 音量步进：一次按键调 5%。
 const VOLUME_STEP := 0.05
 
-var resolution_index := 1     ## 默认 1600 × 900，和工程基准一致
+var resolution_index := 4
 var fullscreen := false
 var bgm_volume := 0.80
 var sfx_volume := 0.90
@@ -717,6 +718,9 @@ func apply_display() -> void:
 		return
 	DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
 	var size: Vector2i = RESOLUTIONS[clampi(resolution_index, 0, RESOLUTIONS.size() - 1)]["size"]
+	if size == Vector2i(3840,2019) and DisplayServer.screen_get_size().x <= size.x:
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_MAXIMIZED)
+		return
 	DisplayServer.window_set_size(size)
 	# 居中：改了尺寸还贴着左上角会很别扭
 	var screen := DisplayServer.screen_get_size()
@@ -828,6 +832,36 @@ const PERSISTED_VARS := [
 
 ## 进入隔离前的玩家真值（只在最外层记一次）。
 var _isolate_snapshot := {}
+
+
+# Session-only rendering switches. Leave authored scene lighting and emission alone.
+var contact_closeups := true
+enum EffectLighting { OFF, SELF_ONLY, FULL }
+var effect_lighting := EffectLighting.FULL:
+	set(value):
+		if value == effect_lighting: return
+		var was_self := effect_lighting == EffectLighting.SELF_ONLY
+		var was_full := effect_lighting == EffectLighting.FULL
+		effect_lighting = value
+		if not is_inside_tree(): return
+		if was_full: get_tree().set_group(&"dynamic_effect_lights", &"visible", false)
+		if was_self or value == EffectLighting.SELF_ONLY:
+			get_tree().call_group(&"suit_light_receivers", &"_sync_suit_light")
+		if value == EffectLighting.FULL:
+			get_tree().set_group(&"dynamic_effect_lights", &"visible", true)
+
+var dynamic_effect_lights: bool:
+	get: return effect_lighting == EffectLighting.FULL
+	set(value): effect_lighting = EffectLighting.FULL if value else EffectLighting.OFF
+
+func effect_light() -> OmniLight3D:
+	var light := OmniLight3D.new()
+	light.add_to_group(&"dynamic_effect_lights")
+	light.tree_entered.connect(_sync_effect_light.bind(light))
+	return light
+
+func _sync_effect_light(light: OmniLight3D) -> void:
+	light.visible = dynamic_effect_lights
 
 
 ## 当前实际使用的存档路径。平时 = `CONFIG_PATH`，隔离期 = `ISOLATED_PATH`。

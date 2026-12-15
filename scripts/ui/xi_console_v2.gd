@@ -45,8 +45,18 @@ var film := false:
 		film = enabled
 		if enabled and not is_instance_valid(housing):
 			housing = preload("res://scripts/ui/xi_console_housing.gd").build(self)
-			# Keep the static vector commands in a separate CanvasItem. The
-			# renderer still draws them at native scale under live telemetry.
+			# Cache the opaque glass at native resolution, below the housing and live HUD.
+			# Retaining draw commands alone still submits every tick mark each frame.
+			_glass_cache = SubViewport.new()
+			_glass_cache.disable_3d = true
+			_glass_cache.gui_disable_input = true
+			_glass_cache.size = housing.size
+			_glass_cache.render_target_update_mode = SubViewport.UPDATE_ONCE
+			add_child(_glass_cache)
+			_plate = Control.new()
+			_plate.scale = Vector2(housing.size)/size
+			_plate.draw.connect(_paint_plate)
+			_glass_cache.add_child(_plate)
 			_glass_back = Control.new()
 			_glass_back.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			_glass_back.show_behind_parent = true
@@ -54,24 +64,51 @@ var film := false:
 			add_child(_glass_back)
 			move_child(_glass_back,0)
 			resized.connect(_glass_back.queue_redraw)
+			_readouts = Control.new()
+			_readouts.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			_readouts.draw.connect(_draw_readouts.bind(_readouts))
+			add_child(_readouts)
 			_keycaps = Control.new()
 			_keycaps.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			_keycaps.draw.connect(_draw_keycaps)
 			add_child(_keycaps)
+			_message = Control.new()
+			_message.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			_message.draw.connect(_transmission)
+			add_child(_message)
+		if is_instance_valid(_message): _message.visible = film and signal_level > 0.01
 		if is_instance_valid(_keycaps): _keycaps.visible = film
+		if is_instance_valid(_readouts): _readouts.visible = film
+		_panel_snapshot.clear()
+		_readout_snapshot.clear()
 		if is_instance_valid(_glass_back): _glass_back.visible = film
 		_place_controls()
 		queue_redraw()
 var housing: SubViewport
+var _glass_cache: SubViewport
+var _plate: Control
+var _radar_ticks := PackedVector2Array()
 var _glass_back: Control
+var _back_page := -1
 var _keycaps: Control
 var _key_snapshot: Array = []
+var _readouts: Control
+var _panel_snapshot: Array = []
+var _readout_snapshot: Array = []
+var _message: Control
+var _message_snapshot: Array = []
+var _dial_ticks := {}
+var _digit_shapes := {}
 
 func fit_glass() -> void:
 	if not film or not is_instance_valid(housing): return
 	var pixels:=Vector2i((size*scale).round())
 	if pixels.x>0 and pixels.y>0 and housing.size!=pixels:
 		housing.size=pixels
+		_glass_cache.size=pixels
+		_plate.scale=Vector2(pixels)/size
+		_glass_cache.render_target_update_mode=SubViewport.UPDATE_ONCE
+		_plate.queue_redraw()
 		housing.render_target_update_mode=SubViewport.UPDATE_ONCE
 		_glass_back.queue_redraw()
 
@@ -188,6 +225,9 @@ func key_state(k: Dictionary) -> String:
 
 func _process(_dt: float) -> void:
 	if film:
+		if page != _back_page:
+			_back_page = page
+			_glass_back.queue_redraw()
 		# The keys only depend on their visual state. Include timed flashes,
 		# physical pixel scale and the current font, not just button events.
 		var snapshot := [scale, text_scale, _font, alarm_muted]
@@ -196,6 +236,31 @@ func _process(_dt: float) -> void:
 		if snapshot != _key_snapshot:
 			_key_snapshot = snapshot
 			_keycaps.queue_redraw()
+		# The radar and contact rows are replaced at sensor cadence. Retain
+		# their draw commands between changes, including the notice timeout.
+		var acquiring := is_instance_valid(optic) and optic.feeds().any(func(feed): return feed.track_id > 0)
+		_readouts.visible = not acquiring
+		if not acquiring:
+			var readings := [spd_alt, film_altitude, thrust01, roll_deg, scale, text_scale, _font]
+			if readings != _readout_snapshot:
+				_readout_snapshot = readings
+				_readouts.queue_redraw()
+		# Opacity animates on a separate canvas item. Leave the radar and
+		# glyph geometry intact while the message is fading.
+		var speaking := signal_level > 0.01
+		_message.visible = speaking
+		if speaking:
+			_message.modulate.a = clampf(signal_level,0.0,1.0)
+			var content := [channel, transmission, scale, text_scale, _font]
+			if content != _message_snapshot:
+				_message_snapshot = content
+				_message.queue_redraw()
+		var panel := [scale, text_scale, _font, page, lamps_left, lamps_right, contact_page, contact_pages,
+			blips, acquiring, speaking, notice, Time.get_ticks_msec()-notice_ms < 3000]
+		for r in rows:
+			panel.append([r.pos, r.track, r.b.get_draw_mode()])
+		if not acquiring and panel == _panel_snapshot: return
+		_panel_snapshot = panel
 	queue_redraw()
 
 func _draw_keycaps() -> void:
@@ -243,7 +308,7 @@ func _paint_text(canvas:Control, at:Vector2, s:String, px:float, col:Color, alig
 	# Request glyphs at device resolution rather than stretching small bitmaps.
 	var factor:=scale.x if film and scale.x>0 else 1.0
 	var fs := int(round(px * text_scale * factor))
-	var w := _font.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+	var w := 0.0 if align == HORIZONTAL_ALIGNMENT_LEFT else _font.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 	var x := at.x*factor - (w * 0.5 if align == HORIZONTAL_ALIGNMENT_CENTER else (w if align == HORIZONTAL_ALIGNMENT_RIGHT else 0.0))
 	if film:
 		canvas.draw_set_transform(Vector2.ZERO,0,Vector2.ONE/factor)
@@ -301,13 +366,16 @@ func _draw_row(r: Dictionary) -> void:
 
 
 ## RADAR page (mockup A): range arcs, own ship, contacts by relative bearing (up = nose) and distance.
-func _draw_radar() -> void:
-	var c := RADAR_CENTER-Vector2(0,32) if film else CENTER_AREA.position + Vector2(150, CENTER_AREA.size.y * 0.5)
+func _radar_face(canvas:Control, c:Vector2) -> void:
 	for fr in [0.33, 0.66]:
 		for q in 4:
 			var a0: float = q * PI * 0.5 + 0.22
-			draw_arc(c, (169.0 if film else RADAR_R) * fr, a0, a0 + 0.55, 27, C_DIM, 1.2,true)
-	draw_polyline(PackedVector2Array([c + Vector2(0, -10), c + Vector2(8, 8), c + Vector2(-8, 8), c + Vector2(0, -10) ]), C_LINE, 1.6,true)
+			canvas.draw_arc(c, (169.0 if film else RADAR_R) * fr, a0, a0 + 0.55, 27, C_DIM, 1.2,true)
+	canvas.draw_polyline(PackedVector2Array([c + Vector2(0, -10), c + Vector2(8, 8), c + Vector2(-8, 8), c + Vector2(0, -10) ]), C_LINE, 1.6,true)
+
+func _draw_radar() -> void:
+	var c := RADAR_CENTER-Vector2(0,32) if film else CENTER_AREA.position + Vector2(150, CENTER_AREA.size.y * 0.5)
+	if not film: _radar_face(self,c)
 	for bl in blips:
 		# full range just outside the outer arc, clear of the list; 24 px floor keeps close contacts off the own-ship mark
 		var d: float = lerpf(24.0, 120.0 if film else RADAR_R * 0.72, clampf(float(bl.dist) / RADAR_RANGE_M, 0.0, 1.0))
@@ -388,24 +456,29 @@ func _glass_key(k:Dictionary) -> void:
 	_paint_text(_keycaps,pos+Vector2(0,5 if hint=="" else -1),title,px,hue)
 	if hint!="": _paint_text(_keycaps,pos+Vector2(0,17),hint,13,Color(hue,0.96))
 
-func _instrument(at:Vector2,ratio:float,legend:String,reading:String) -> void:
+func _instrument(canvas:Control, at:Vector2,ratio:float,legend:String,reading:String) -> void:
 	# Live needles sit inside the etched concentric rings.
-	draw_circle(at,52,Color("090b1c"),true,-1.0,true)
-	draw_arc(at,49,0,TAU,112,Color("34334e"),0.85,true)
+	canvas.draw_circle(at,52,Color("090b1c"),true,-1.0,true)
+	canvas.draw_arc(at,49,0,TAU,112,Color("34334e"),0.85,true)
 	# Keep the live scale and pointer inside the three fixed caps.
-	draw_arc(at,54,0,TAU,128,Color("605172"),1.7,true)
+	canvas.draw_arc(at,54,0,TAU,128,Color("605172"),1.7,true)
 	var theta:=lerpf(-3.85,0.71,clampf(ratio,0,1))
-	draw_arc(at,57,-3.85,theta,56,Color("bd839b"),2.65,true)
-	for i in 31:
-		var d:=Vector2.from_angle(-3.85+i*4.56/30)
-		draw_line(at+d*60,at+d*(65 if i%5==0 else 62),Color("9783a7"),1.2,true)
+	canvas.draw_arc(at,57,-3.85,theta,56,Color("bd839b"),2.65,true)
+	if not _dial_ticks.has(at):
+		var ticks:=PackedVector2Array()
+		for i in 31:
+			var d:=Vector2.from_angle(-3.85+i*4.56/30)
+			ticks.append(at+d*60)
+			ticks.append(at+d*(65 if i%5==0 else 62))
+		_dial_ticks[at] = ticks
+	canvas.draw_multiline(_dial_ticks[at],Color("9783a7"),1.2,true)
 	var d:=Vector2.from_angle(theta)
 	var p:=at+d*55
 	var tangent:=d.orthogonal()*3.45
-	draw_colored_polygon([p-d*5,p+tangent+d*5,p+d*10,p-tangent+d*5],Color("ffbd86"))
-	draw_line(p-d*4,p+d*8,Color("ffedc8"),1.25,true)
-	_text(at+Vector2(0,-14),legend,12,Color("a49dc9"))
-	_text(at+Vector2(0,15),reading,22,Color("edb18e"))
+	canvas.draw_colored_polygon([p-d*5,p+tangent+d*5,p+d*10,p-tangent+d*5],Color("ffbd86"))
+	canvas.draw_line(p-d*4,p+d*8,Color("ffedc8"),1.25,true)
+	_paint_text(canvas,at+Vector2(0,-14),legend,12,Color("a49dc9"))
+	_paint_text(canvas,at+Vector2(0,15),reading,22,Color("edb18e"))
 
 # X-mirrored only. Each cut is (top width, bottom width, height of
 # the widest point), expressed as fractions of the frame's bounding box.
@@ -424,24 +497,25 @@ const FILM_ROW := Vector2(236,64)
 const ContactOptic := preload("res://scripts/ui/xi_contact_optic.gd")
 var optic: ContactOptic
 
-func _facet(center:Vector2, half:Vector2, cut:Vector3, tint:Color, opacity:=1.0, feed:Texture2D=null) -> void:
+func _facet(center:Vector2, half:Vector2, cut:Vector3, tint:Color, opacity:=1.0, feed:Texture2D=null, canvas:Control=null) -> void:
+	if canvas == null: canvas = self
 	var rim:=Glass.tapered_hexagon(center,half,cut)
 	var inset:=Glass.tapered_hexagon(center,half-Vector2(7,6),cut)
-	draw_colored_polygon(rim,tint)
+	canvas.draw_colored_polygon(rim,tint)
 	if feed!=null:
 		var uv:=PackedVector2Array()
 		for pt in inset: uv.append(Vector2(0.5,0.5)+(pt-center)/(half-Vector2(7,6))*0.5)
-		draw_colored_polygon(inset,Color(1,1,1,opacity),uv,feed)
+		canvas.draw_colored_polygon(inset,Color(1,1,1,opacity),uv,feed)
 	rim.append(rim[0])
 	inset.append(inset[0])
-	draw_polyline(rim,Color(0.43,0.46,0.68,opacity*0.78),1.7,true)
-	draw_polyline(inset,Color(0.27,0.30,0.5,opacity*0.95),1.4,true)
+	canvas.draw_polyline(rim,Color(0.43,0.46,0.68,opacity*0.78),1.7,true)
+	canvas.draw_polyline(inset,Color(0.27,0.30,0.5,opacity*0.95),1.4,true)
 	# Highlight both upper facets, keeping the tapered silhouette.
 	for i in [0,3]:
 		var b:=inset[1 if i==0 else 2]
 		var glint:=[inset[i].lerp(b,0.16),b,b+Vector2((1 if i==0 else -1)*half.x*0.23,0)]
-		draw_polyline(glint,Color(0.36,0.32,0.62,opacity*0.38),9,true)
-		draw_polyline(glint,Color(0.54,0.52,0.85,opacity*0.74),3,true)
+		canvas.draw_polyline(glint,Color(0.36,0.32,0.62,opacity*0.38),9,true)
+		canvas.draw_polyline(glint,Color(0.54,0.52,0.85,opacity*0.74),3,true)
 
 # Space is reserved independently of page, list order, messages and slot count.
 # Double both axes in design pixels. Cover the radar and upper readouts
@@ -502,10 +576,46 @@ func _film_row(r:Dictionary, st:String) -> void:
 		var at:=c+Vector2(89,10)
 		draw_polyline([at-dir*5+dir.orthogonal()*4,at+dir*7,at-dir*5-dir.orthogonal()*4],C_LINE,1.8,true)
 
+func _paint_plate() -> void:
+	_plate.draw_rect(Rect2(Vector2.ZERO,size),Color("040510"))
+	Glass.paint(_plate)
+
 func _draw_glass_back() -> void:
-	_glass_back.draw_rect(Rect2(Vector2.ZERO,size),Color("040510"))
-	Glass.paint(_glass_back)
+	_glass_back.draw_texture_rect(_glass_cache.get_texture(),Rect2(Vector2.ZERO,size),false)
 	_glass_back.draw_texture_rect(housing.get_texture(),Rect2(Vector2.ZERO,size),false)
+	# Retain the fixed facets and graduations independently of sensor data.
+	for i in 2:
+		var p:=Vector2(489+942*i,246)
+		_facet(p,UPPER_HALF,WELL_CUT,Color("0c102af5"),1.0,null,_glass_back)
+		for side in [-1,1]:
+			for k in 3:
+				var start:=p+Vector2(side*148,-9+9*k)
+				_glass_back.draw_line(start,start+Vector2(side*(32 if k==1 else 21),0),Color("494f79"),1.75,true)
+			_glass_back.draw_line(p+Vector2(side*103,60),p+Vector2(side*36,60),Color("485078"),1.4,true)
+	if page==0:
+		var c:=RADAR_CENTER-Vector2(0,32)
+		_facet(RADAR_CENTER,LOWER_HALF,CARD_CUT,Color("090c20d0"),1.0,null,_glass_back)
+		_facet(CONTACT_CENTER,LOWER_HALF,CARD_CUT,Color("090c20d0"),1.0,null,_glass_back)
+		for side in [-1,1]:
+			for j in 24:
+				var start:=Vector2(960+side*508,366+j*7)
+				_glass_back.draw_line(start,start+Vector2(side*(12 if j%4==0 else 6),0),Color("65719c88"),1,true)
+		for j in 12:
+			var dir:=Vector2.from_angle(j*TAU/12)
+			_glass_back.draw_line(c+dir*22,c+dir*116,Color("6676aa47"),1,true)
+			if j%3==0:
+				for k in 8:
+					var tick:=c+dir*(22+k*12)
+					_glass_back.draw_line(tick-dir.orthogonal()*3,tick+dir.orthogonal()*3,Color("8288b7"),1,true)
+		for q in 4:
+			_glass_back.draw_arc(c,133,q*PI/2+0.14,q*PI/2+1.43,36,Color("383e64"),1.2,true)
+		if _radar_ticks.is_empty():
+			for i in 72:
+				var dir:=Vector2.from_angle(i*TAU/72)
+				_radar_ticks.append(c+dir*121)
+				_radar_ticks.append(c+dir*(130 if i%6==0 else 124))
+		_glass_back.draw_multiline(_radar_ticks,Color("73719b"),1.5,true)
+		_radar_face(_glass_back,c)
 
 func _film_panel() -> void:
 	_text(Vector2(960,146),"PANORAMIC MONITOR",10,Color("919dcc"))
@@ -519,21 +629,11 @@ func _film_panel() -> void:
 	var data:=spd_alt.split("   ")
 	for i in mini(2,data.size()):
 		var p:=Vector2(489+942*i,246)
-		_facet(p,UPPER_HALF,WELL_CUT,Color("0c102af5"))
-		for side in [-1,1]:
-			for k in 3:
-				var start:=p+Vector2(side*148,-9+9*k)
-				draw_line(start,start+Vector2(side*(32 if k==1 else 21),0),Color("494f79"),1.75,true)
-			draw_line(p+Vector2(side*103,60),p+Vector2(side*36,60),Color("485078"),1.4,true)
 		var bits:=data[i].split(" ",false)
 		_text(p+Vector2(0,-45),bits[0],16,Color("a5abda"))
-		var reading:String=bits[-1] if i==0 else "%.1f"%film_altitude
-		_segment_display(p+Vector2(0,5),reading)
 		_text(p+Vector2(0,65),"KM/H" if i==0 else "M",14,Color("839ed2"))
 	for i in 3:
 		draw_circle(Vector2(882+i*78,234 if i==1 else 202),3.4,Color("bbcafa") if page==i else Color("393859"),true,-1,true)
-	_instrument(Vector2(398,665),thrust01,"THRUST","%03d"%roundi(thrust01*100))
-	_instrument(Vector2(1522,665),0.5+roll_deg/270.0,"ROLL","%+.1f"%roll_deg)
 	for i in lamps_left.size():
 		var at:=Vector2(151,125+79*i)
 		var l:Array=lamps_left[i]
@@ -542,25 +642,6 @@ func _film_panel() -> void:
 	_text(Vector2(1769,520),"OPTIC",13,C_MID)
 	_text(Vector2(1769,540)," ".join(ids) if acquiring else "IDLE",12 if ids.size()>1 else 15,Color("f995a3") if acquiring else C_DIM)
 	if page==0:
-		var c:=RADAR_CENTER-Vector2(0,32)
-		_facet(RADAR_CENTER,LOWER_HALF,CARD_CUT,Color("090c20d0"))
-		_facet(CONTACT_CENTER,LOWER_HALF,CARD_CUT,Color("090c20d0"))
-		for side in [-1,1]:
-			for j in 24:
-				var start:=Vector2(960+side*508,366+j*7)
-				draw_line(start,start+Vector2(side*(12 if j%4==0 else 6),0),Color("65719c88"),1,true)
-		for j in 12:
-			var dir:=Vector2.from_angle(j*TAU/12)
-			draw_line(c+dir*22,c+dir*116,Color("6676aa47"),1,true)
-			if j%3==0:
-				for k in 8:
-					var tick:=c+dir*(22+k*12)
-					draw_line(tick-dir.orthogonal()*3,tick+dir.orthogonal()*3,Color("8288b7"),1,true)
-		for q in 4:
-			draw_arc(c,133,q*PI/2+0.14,q*PI/2+1.43,36,Color("383e64"),1.2,true)
-		for i in 72:
-			var dir:=Vector2.from_angle(i*TAU/72)
-			draw_line(c+dir*121,c+dir*(130 if i%6==0 else 124),Color("73719b"),1.5,true)
 		_draw_radar()
 		_text(CONTACT_CENTER-Vector2(0,187),"CONTACTS   %02d"%blips.size(),13,Color("98a3d2"))
 		for i in rows.size():
@@ -578,12 +659,13 @@ func _film_panel() -> void:
 			draw_polyline(tab,Color("646f9e"),1.6,true)
 			_text(Vector2(1238,812),"%d / %d  >"%[contact_page+1,contact_pages],16,C_LINE)
 	if acquiring:
+		# Acquisitions fade over the wells, so draw in original layer order.
+		_draw_readouts(self)
 		for i in feeds.size():
 			if feeds[i].track_id>0: _draw_acquisition(feeds[i],i)
 	elif page==0 and signal_level<=0.01 and (rows.is_empty() or rows[0].track.is_empty()):
 		_facet(POPUP_CENTER,POPUP_HALF,ALERT_CUT,Color("0c1023f2"))
 		_text(POPUP_CENTER+Vector2(0,6),"NO CONTACT",18,Color("949dc1"))
-	if signal_level>0.01: _transmission()
 	if notice=="" or Time.get_ticks_msec()-notice_ms>=3000:
 		for i in 3:
 			_text(Vector2(805+155*i,895),lamps_right[i][0]+"   N/A",12,Color("777696"))
@@ -596,53 +678,96 @@ func _film_panel() -> void:
 		_text(note_at+Vector2(0,6),notice,16,Color("ff9484"))
 
 
+func _draw_readouts(canvas: Control) -> void:
+	var data := spd_alt.split("   ")
+	for i in mini(2, data.size()):
+		var reading := data[i].split(" ",false)[-1] if i == 0 else "%.1f" % film_altitude
+		_segment_display(canvas,Vector2(489+942*i,251),reading)
+	_instrument(canvas,Vector2(398,665),thrust01,"THRUST","%03d"%roundi(thrust01*100))
+	_instrument(canvas,Vector2(1522,665),0.5+roll_deg/270.0,"ROLL","%+.1f"%roll_deg)
+
 # Seven separate emitters per digit, slanted like the moving instrument.
 const SEGMENTS := [63,6,91,79,102,109,125,7,127,111]
-func _segment_display(center:Vector2, reading:String) -> void:
+func _segment_display(canvas:Control, center:Vector2, reading:String) -> void:
 	var pitch:=minf(47*text_scale,215.0/(reading.length()-0.6*reading.count(".")))
 	var at:=center-Vector2((reading.length()-1-0.6*reading.count("."))*pitch*0.5,0)
-	var nodes:=[Vector2(-0.24,-0.7),Vector2(0.42,-0.7),Vector2(0.33,0),
-		Vector2(0.24,0.7),Vector2(-0.42,0.7),Vector2(-0.33,0)]
+	# The two text scales and reading lengths give a small finite set of pitches.
+	if not _digit_shapes.has(pitch):
+		var nodes := [Vector2(-0.24,-0.7),Vector2(0.42,-0.7),Vector2(0.33,0),
+			Vector2(0.24,0.7),Vector2(-0.42,0.7),Vector2(-0.33,0)]
+		var shapes := []
+		for j in 7:
+			var a:Vector2=nodes[2 if j==6 else j]*pitch
+			var b:Vector2=nodes[5 if j==6 else (j+1)%6]*pitch
+			var axis:=a.direction_to(b)
+			var normal:=axis.orthogonal()*2.55
+			var trim:=axis*4.0
+			shapes.append([PackedVector2Array([a+axis,a+trim+normal,b-trim+normal,b-axis,b-trim-normal,a+trim-normal]),a+trim,b-trim])
+		_digit_shapes[pitch] = shapes
+	var segments: Array = _digit_shapes[pitch]
 	for ch in reading:
 		if ch==".":
 			at.x-=pitch*0.3
-			draw_circle(at+Vector2(0,pitch*0.64),3.5,Color("a5b7ef"))
+			canvas.draw_set_transform(at)
+			canvas.draw_circle(Vector2(0,pitch*0.64),3.5,Color("a5b7ef"))
 			at.x-=pitch*0.3
 		else:
+			canvas.draw_set_transform(at)
 			var mask:int=64 if ch=="-" else SEGMENTS[int(ch)]
 			for j in 7:
-				var a:Vector2=at+nodes[2 if j==6 else j]*pitch
-				var b:Vector2=at+nodes[5 if j==6 else (j+1)%6]*pitch
-				var axis:=a.direction_to(b)
-				var normal:=axis.orthogonal()*2.55
-				var trim:=axis*4.0
-				var segment:=[a+axis,a+trim+normal,b-trim+normal,b-axis,b-trim-normal,a+trim-normal]
+				var segment: Array = segments[j]
 				var lit:=bool(mask&(1<<j))
-				draw_colored_polygon(segment,Color("86a5d8") if lit else Color("202442"))
+				canvas.draw_colored_polygon(segment[0],Color("86a5d8") if lit else Color("202442"))
 				if lit:
-					draw_line(a+trim,b-trim,Color("e0edff"),0.86,true)
+					canvas.draw_line(segment[1],segment[2],Color("e0edff"),0.86,true)
 		at.x+=pitch
+	canvas.draw_set_transform(Vector2.ZERO)
+
+# Leave the upper rail exposed. Taper the lower corners inside the gap
+# between the radar and contact wells at y=356.
+const MESSAGE_CENTER := Vector2(960,226)
+const MESSAGE_HALF := Vector2(244,132)
+const MESSAGE_CUT := Vector3(0.74,0.54,0.27)
 
 func _transmission() -> void:
-	var a:=signal_level
-	var center:=Vector2(960,818)
-	var half:=Vector2(172,40)
-	_facet(center,half,STRIP_CUT,Color(0.034,0.048,0.13,0.96*a),a)
-	var y:=int((1-a)*6)
-	var line_height:=15
-	for i in 2:
-		var s:=channel if i==0 else transmission
-		var width:=242
-		var px:=int(line_height*text_scale)
-		s=s.left(48)+"…" if s.length()>48 else s
-		if _font.get_string_size(s,HORIZONTAL_ALIGNMENT_LEFT,-1,px).x>width:
-			var lo:=0
-			var hi:=s.length()
-			while hi-lo>1:
-				var mid:=floori((lo+hi)*0.5)
-				if _font.get_string_size(s.left(mid)+"…",HORIZONTAL_ALIGNMENT_LEFT,-1,px).x>width: hi=mid
-				else: lo=mid
-			s=s.left(lo)+"…"
-		var offset:=0 if transmission.strip_edges().is_empty() else (2*i-1)*12
-		_text(center+Vector2(0,offset+5+y),s,line_height,Color(0.69,0.77,1,a))
-	draw_line(center+Vector2(-75*a,half.y-13),center+Vector2(75*a,half.y-13),Color(0.68,0.72,0.94,a),2)
+	var c := MESSAGE_CENTER
+	_facet(c,MESSAGE_HALF,MESSAGE_CUT,Color("090d22"),1.0,null,_message)
+	var mark := c-Vector2(0,76)
+	var rim := Color("67729f")
+	var ink := Color("a7baf1")
+	# Paired chevrons continue the centreline of the console.
+	for side in [-1,1]:
+		var x := Vector2(side,0)
+		_message.draw_line(mark+x*34,mark+x*123,rim,1.4,true)
+		for j in 3:
+			var p := mark+x*(132+8*j)
+			_message.draw_line(p-Vector2(3*side,4),p+Vector2(3*side,4),rim,1.4,true)
+	for j in 2:
+		var tip := mark+Vector2(0,j*11)
+		_message.draw_polyline([tip+Vector2(-17,-12),tip,tip+Vector2(17,-12)],ink if j==0 else rim,2.5,true)
+	var detail := not transmission.strip_edges().is_empty()
+	var paired := detail and not channel.is_empty()
+	if not channel.is_empty():
+		_message_line(channel,-18.0 if paired else 6.0,19,376.0,Color("b8caff"))
+	if paired:
+		_message.draw_line(c-Vector2(144,0),c+Vector2(144,0),Color("414976"),1.0,true)
+	if detail:
+		_message_line(transmission,38.0 if paired else 7.0,22,326.0,Color("e0e7ff"))
+	_message.draw_line(c+Vector2(-86,86),c+Vector2(86,86),ink,2.0,true)
+
+func _message_line(line:String, y:float, px:int, width:float, ink:Color) -> void:
+	var factor := maxf(scale.x,0.001)
+	var fs := roundi(px*text_scale*factor)
+	# Measure in the same device pixels as _paint_text, including large text.
+	while px>14 and _font.get_string_size(line,HORIZONTAL_ALIGNMENT_LEFT,-1,fs).x>width*factor:
+		px -= 1
+		fs = roundi(px*text_scale*factor)
+	if _font.get_string_size(line,HORIZONTAL_ALIGNMENT_LEFT,-1,fs).x>width*factor:
+		var lo := 0
+		var hi := line.length()
+		while hi-lo>1:
+			var mid := (lo+hi)>>1
+			if _font.get_string_size(line.left(mid)+"…",HORIZONTAL_ALIGNMENT_LEFT,-1,fs).x>width*factor: hi=mid
+			else: lo=mid
+		line = line.left(lo)+"…"
+	_paint_text(_message,MESSAGE_CENTER+Vector2(0,y),line,px,ink)

@@ -116,10 +116,8 @@ static func cinematic_burst(parent: Node, at: Vector3, kind: String, radius: flo
 	var burst := CinemaBurst.new()
 	burst.name = label
 	burst.start(parent, at, kind, radius, surface, gain)
-	if burst.detailed:
-		# Quantize sizes to bound the existing debris material cache.
-		var size := clampf(roundf(radius/4.0)*4.0,4.0,100.0)
-		_burning_debris(burst, size, 13 if kind == "wreck" else (5 if kind == "hit" else 8), 1.0)
+	# Missile and hull bursts can coincide. Both use the atlas and shock
+	# front alone, with the old radial ribbons confined to the legacy lab.
 	return burst
 
 
@@ -237,7 +235,7 @@ static func legacy_explosion(parent: Node, at: Vector3, scale := 1.0, color := C
 	debris.emitting = true
 
 	# --- 闪光 ---
-	var light := OmniLight3D.new()
+	var light := Settings.effect_light()
 	light.light_color = color
 	light.light_energy = 28.0 * scale
 	light.omni_range = 220.0 * scale
@@ -380,7 +378,7 @@ static func legacy_missile_explosion(parent: Node, at: Vector3, kind := "std") -
 	cleanup.tween_callback(root.queue_free)
 
 	# 用户 12-09：爆炸亮光要照亮周围的机体 / 导弹（机体材质都是受光的）。远处也留一盏，近旁的机体照样被照亮
-	var light := OmniLight3D.new()
+	var light := Settings.effect_light()
 	light.light_color = Color(1.0, 0.78, 0.55)
 	light.light_energy = 0.0
 	light.omni_range = minf(30.0 * r, 600.0)
@@ -539,7 +537,7 @@ static func _burning_debris(root: Node3D, r: float, count: int, life: float) -> 
 	p.emitting = true
 
 
-## 小爆炸（v2）：光束打穿装甲时的一小团火光 + 火星 + 几块带火尾的碎片 + 一点烟。scale 1 ≈ 半径 12 m。
+## 装甲命中的小爆炸，保留火光和烟。scale 1 ≈ 半径 12 m。
 static func hit_burst(parent: Node, at: Vector3, scale := 1.0) -> Node3D:
 	return cinematic_burst(parent, at, "hit", 12.0 * scale, false, "HitBurst")
 
@@ -577,7 +575,7 @@ static func legacy_hit_burst(parent: Node, at: Vector3, scale := 1.0) -> Node3D:
 	root.add_child(p)
 	p.emitting = true
 	_burning_debris(root, r, 5, 1.0)
-	var light := OmniLight3D.new()
+	var light := Settings.effect_light()
 	light.light_color = Color(1.0, 0.75, 0.5)
 	light.omni_range = minf(30.0 * r, 400.0)
 	light.omni_attenuation = 0.6
@@ -672,7 +670,7 @@ static func armor_hit(parent: Node, at: Vector3, normal: Vector3, r := 4.0) -> N
 	var x := side.cross(n).normalized()
 	root.global_transform = Transform3D(Basis(x, n, x.cross(n)), at + n * 0.5 * r) # +Y = 朝外
 	# 亮光：表面外 1.5 r，照亮命中附近的装甲
-	var light := OmniLight3D.new()
+	var light := Settings.effect_light()
 	light.light_color = Color(1.0, 0.72, 0.45)
 	light.position = Vector3(0, r, 0)
 	light.omni_range = 12.0 * r
@@ -785,7 +783,7 @@ static func flak_burst(parent: Node, at: Vector3, r := 60.0) -> Node3D:
 	parent.add_child(root)
 	if not preload("res://scripts/world/transient_fx_budget.gd").track(root, 2.6): return root
 	root.global_position = at
-	var light := OmniLight3D.new()
+	var light := Settings.effect_light()
 	light.light_color = Color(1.0, 0.68, 0.35)
 	light.omni_range = 2.5 * r
 	light.light_energy = 10.0
@@ -977,7 +975,7 @@ static func beam_impact(parent: Node, at: Vector3) -> void:
 	if not preload("res://scripts/world/transient_fx_budget.gd").track(root,1.2):return
 	root.global_position = at
 
-	var light := OmniLight3D.new()
+	var light := Settings.effect_light()
 	light.light_color = Color(1.0, 0.55, 0.85)
 	light.light_energy = 6.0
 	light.omni_range = 90.0
@@ -1070,7 +1068,7 @@ static func bazooka_fire(parent: Node, muzzle: Vector3, rear: Vector3, dir: Vect
 	glow.position = dir.normalized() * 0.6 * r
 	glow.scale = Vector3.ONE * 1.8 * r
 	root.add_child(glow)
-	var light := OmniLight3D.new()
+	var light := Settings.effect_light()
 	light.light_color = Color(1.0, 0.78, 0.5)
 	light.light_energy = 10.0
 	light.omni_range = 18.0 * r
@@ -1189,7 +1187,7 @@ static func saber_slash(parent: Node, at: Vector3, facing: Vector3, up: Vector3,
 	scale_tw.tween_property(arc, "transparency", 1.0, 0.35)
 	scale_tw.chain().tween_callback(root.queue_free)
 
-	var light := OmniLight3D.new()
+	var light := Settings.effect_light()
 	light.light_color = saber_light_of(tint)
 	light.light_energy = 14.0
 	light.omni_range = 140.0
@@ -1363,7 +1361,7 @@ static func clash_shockwave(parent: Node, at: Vector3) -> void:
 	flash_tw.tween_property(flash, "scale", Vector3.ONE * 2.4, 0.18)
 	flash_tw.tween_property(flash, "transparency", 1.0, 0.18)
 
-	var light := OmniLight3D.new()
+	var light := Settings.effect_light()
 	light.light_color = Color(0.85, 0.95, 1.0)
 	light.light_energy = 22.0
 	light.omni_range = 200.0
@@ -1450,7 +1448,7 @@ static func impact_flash(parent: Node, at: Vector3, color := Color(1, 1, 1)) -> 
 	var kt := root.create_tween()
 	kt.tween_interval(0.36)
 	kt.tween_callback(root.queue_free)
-	var light := OmniLight3D.new()
+	var light := Settings.effect_light()
 	light.light_color = color
 	light.light_energy = 10.0
 	light.omni_range = 110.0
@@ -1556,7 +1554,7 @@ static func qb_burst(parent: Node, at: Vector3, dir: Vector3,
 	var kt := root.create_tween()
 	kt.tween_interval(0.26)
 	kt.tween_callback(root.queue_free)
-	var light := OmniLight3D.new()
+	var light := Settings.effect_light()
 	light.light_color = color
 	light.light_energy = 9.0
 	light.omni_range = 90.0
@@ -2485,7 +2483,7 @@ static func form_flash(parent: Node3D, at_local := Vector3.ZERO, radius := 20.0,
 	root.add_child(peel)
 	peel.emitting = true
 
-	var light := OmniLight3D.new()
+	var light := Settings.effect_light()
 	light.light_color = color
 	light.light_energy = 11.0
 	light.omni_range = radius * 5.0
@@ -2841,11 +2839,29 @@ static func _missile_cloud_mesh() -> QuadMesh:
 	return _missile_cloud_quad
 
 
+static var _trail_templates := {}
+
 static func missile_trail(parent: Node3D, scale := 0.5,
 		amount := TRAIL_HIGH_AMOUNT) -> GPUParticles3D:
 	var p := GPUParticles3D.new()
 	p.name = "MissileTrail"
 	p.amount = maxi(amount, 1)
+	# Live rounds share immutable process curves, not particle state or timers.
+	var variant_key := str(parent.get("kind")) if "kind" in parent else ""
+	var cached := scale == 0.65 and variant_key in ["std","micro","funnel"]
+	if cached and _trail_templates.has(variant_key):
+		p.process_material = _trail_templates[variant_key]
+		p.lifetime = 0.22
+		p.fixed_fps = 60
+		p.local_coords = false
+		p.draw_order = GPUParticles3D.DRAW_ORDER_VIEW_DEPTH
+		p.draw_pass_1 = _missile_cloud_mesh()
+		p.emitting = variant_key != "micro"
+		if not p.emitting:
+			parent.get_tree().create_timer(0.2,false).timeout.connect(p.set.bind("emitting",true))
+		parent.add_child(p)
+		missile_glow(parent)
+		return p
 	# ---- ⚠️ 2026-09-28（轮 40）：**保持 0.16 s**，它只管"近端有多厚" ----
 	#
 	# 本轮需求是「拖尾要和飞行轨迹一样长」，**但长度不归这个参数管**（见下）。
@@ -3002,7 +3018,7 @@ static func missile_trail(parent: Node3D, scale := 0.5,
 	ramp.set_color(1, Color(0.62, 0.62, 0.67, 0.0))
 	pm.color_ramp = _ramp(ramp)
 	p.process_material = pm
-	var cloud_trail := "kind" in parent and str(parent.get("kind")) in ["micro", "funnel"]
+	var cloud_trail := variant_key in ["micro", "funnel", "std"]
 	if cloud_trail:
 		pm.anim_offset_max = 0.999
 		pm.angle_min = -180.0
@@ -3016,12 +3032,28 @@ static func missile_trail(parent: Node3D, scale := 0.5,
 		ramp.colors = PackedColorArray([Color(0.91, 0.89, 0.85, 0.83), Color(0.77, 0.78, 0.80, 0.64), Color(0.58, 0.62, 0.67, 0)])
 		p.draw_order = GPUParticles3D.DRAW_ORDER_VIEW_DEPTH
 		p.draw_pass_1 = _missile_cloud_mesh()
+		if variant_key == "std":
+			# Soft rolling wisps leave the luminous core clear at close range.
+			pm.scale_min *= 0.36
+			pm.scale_max *= 0.46
+			pm.emission_shape_offset.z += 2.0
+			ramp.colors = PackedColorArray([Color(0.94,0.79,0.62,0.46),Color(0.74,0.73,0.72,0.44),Color(0.55,0.59,0.65,0)])
+		if cached: _trail_templates[variant_key] = pm
 	else:
 		p.draw_pass_1 = _trail_mesh()
 	parent.add_child(p)
 	missile_glow(parent)
 	return p
 
+
+static var _standard_jet: ShaderMaterial
+
+static func style_standard_exhaust(sprite: Sprite3D) -> void:
+	if _standard_jet == null:
+		_standard_jet = ShaderMaterial.new()
+		_standard_jet.shader = preload("res://shaders/standard_jet.gdshader")
+	sprite.material_override = _standard_jet
+	sprite.extra_cull_margin = 6.0
 
 ## R4 (2026-12-07): the glow on the missile tail, per the film stills (docs/references/missiles.md).
 ## Xi (own forearm/knee micro missiles, film full-salvo frame): yellow 4-point star flare.
@@ -3050,6 +3082,7 @@ static func missile_glow(parent: Node3D) -> Sprite3D:
 		g.position = Vector3(0, 0, 1.0)  # xi_funnel_missile tail (2.0 m body)
 	else:
 		g.texture = preload("res://assets/vfx/missile/std_flame.png")
+		style_standard_exhaust(g)
 		g.pixel_size = 0.04 / 256.0
 		g.position = Vector3(0, 0, 0.8)  # std_missile tail (1.6 m body)
 	g.billboard = BaseMaterial3D.BILLBOARD_ENABLED
@@ -3123,7 +3156,7 @@ static func launch_flash(parent: Node, at: Vector3, puff_scale := MISSILE_LAUNCH
 	g.alpha_cut = SpriteBase3D.ALPHA_CUT_DISABLED
 	g.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	root.add_child(g)
-	var l := OmniLight3D.new()
+	var l := Settings.effect_light()
 	l.light_color = Color(1.0, 0.9, 0.6)
 	l.light_energy = 4.0
 	l.omni_range = 4.0

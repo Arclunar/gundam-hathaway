@@ -35,7 +35,7 @@ func initialize_simulation() -> void:
 	dynamics.config.top_speed=profile.player_top_speed()
 	dynamics.config.max_angular_rate=1.0
 	dynamics.config.angular_acceleration=2.2
-	if not map_has_atmosphere(): dynamics.config.linear_drag=0.0
+	dynamics.environment_mode = Dynamics.EnvironmentMode.BALLISTIC if map_has_atmosphere() else Dynamics.EnvironmentMode.SPACE
 	dynamics.reset(global_position,global_basis)
 	input_adapter.mouse_sensitivity=dynamics.config.mouse_sensitivity
 	combat.capacity=profile.rifle_magazine
@@ -63,9 +63,6 @@ func initialize_simulation() -> void:
 
 func player_pedal_kind() -> int:
 	return FlightPedal.Kind.GUSTAV_SINGLE
-
-func map_has_atmosphere() -> bool:
-	return Game.active_map!=null and Game.active_map.time_of_day.preset!=TimeOfDay.Preset.SPACE
 
 func start_player_pedal() -> void:
 	if platform_enabled and map_has_atmosphere():
@@ -124,8 +121,10 @@ func _physics_process(delta: float) -> void:
 	input_adapter.wheel_steps=0
 	combat.mode=Combat.Mode.AUTO
 	if has_pedal(): thrust_left=THRUST_SECONDS
-	elif map_has_atmosphere():
-		dynamics.linear_velocity+=Vector3.DOWN*9.81*delta
+	if map_has_atmosphere():
+		dynamics.environment_mode = Dynamics.EnvironmentMode.LIFT if has_pedal() else Dynamics.EnvironmentMode.BALLISTIC
+	else:
+		dynamics.environment_mode = Dynamics.EnvironmentMode.SPACE
 	super._physics_process(delta)
 	if map_has_atmosphere() and get_slide_collision_count()>0:
 		for i in get_slide_collision_count():
@@ -158,10 +157,10 @@ func _tick_secondary_weapons(_delta: float) -> void:
 	if has_pedal():
 		deck_cd=maxf(0,deck_cd-_delta)
 		deck_reload=maxf(0,deck_reload-_delta)
-		if deck_trigger and deck_cd<=0:
+		if (command.primary_held if command.pilot_deck else deck_trigger) and deck_cd<=0:
 			Projectile.beam(projectile_container,global_position+forward()*32-global_basis.y*10,forward(),self)
 			deck_cd=0.4
-		if deck_launch and deck_reload<=0 and deck_stock>0:
+		if (command.missile_single if command.pilot_deck else deck_launch) and deck_reload<=0 and deck_stock>0:
 			Missile.spawn(projectile_container,global_position+forward()*32-global_basis.y*10,forward(),lock.target,self)
 			deck_stock-=1
 			deck_reload=1.5
@@ -173,7 +172,7 @@ func _tick_secondary_weapons(_delta: float) -> void:
 func _input(event: InputEvent) -> void:
 	if event is InputEventKey and event.physical_keycode==KEY_N: return # fixture owns the one action dispatch
 	if event is InputEventKey and event.physical_keycode==KEY_F and has_pedal():
-		if event.pressed and not event.echo and not get_tree().paused and controls_enabled: deck_edge=true
+		if auto_pilot == null and event.pressed and not event.echo and not get_tree().paused and controls_enabled: deck_edge=true
 		return
 	super._input(event)
 

@@ -1,33 +1,23 @@
 extends Node
-## 12-11 user: record a whole test run and play it back (not a video): free-fly camera or follow the player.
-##
-## How: the run is re-simulated. Recording stores the launch args, the RNG seed, every physics tick's player command
-## (+ the input adapter's persistent toggles), testbed events (N / F7), and once a second a state snapshot of every unit.
-## Playback relaunches with the same args and seed, feeds the recorded commands instead of live input, and snaps any
-## unit that drifted back to its snapshot (Jolt / frame-order differences would otherwise accumulate).
-## shortcut: a replay is a re-simulation; anything not driven by the player command, the seed or N / F7 (console
-## touches, F6) can differ. Upgrade to full state streaming if that matters.
-##
-## Keys while replaying: V free camera <-> follow player · free camera: WASD / Q E / mouse (hold RMB), Shift fast ·
-## P pause · [ ] speed 0.25x..4x · F10 quit.
-const DIR := "res://work/replays/" # project folder (runs are always from the project, never exported)
-const SNAP_EVERY := 10 # physics ticks (6 per second)
-const DRIFT_M := 2.0
+## Authoritative movie timeline. Only the observer camera has live controls.
+const DIR := "res://work/replays/"
+const Movie = preload("res://scripts/testbed/replay_movie.gd")
+const FORMAT := "hathaway-movie-1"
+var _movie := Movie.new()
 
 static var mode := "" # "" | "record" | "play"
 static var data := {}
 static var tick := 0
 static var current: Node
-static var injected := 0
-static var injecting := false # true while the replay issues a recorded console action
-static var drift_max := 0.0 # play: largest correction applied (m), printed at exit
-static var drift_snaps := 0
-
 var tb: Node
 var free_cam: Camera3D
 var _cam_mouse := Vector2.ZERO
 var _speed := 1.0
 var _label: Label
+var _base_hz := 60
+var _record_hz := 60
+var _lap := 1
+var _restart_requested := false
 
 static func setup(testbed: Node) -> void:
 	var args := OS.get_cmdline_user_args()
@@ -38,24 +28,58 @@ static func setup(testbed: Node) -> void:
 		var f := FileAccess.open_compressed(path, FileAccess.READ, FileAccess.COMPRESSION_ZSTD)
 		if f == null:
 			push_error("REPLAY: cannot open " + path)
+			testbed.get_tree().quit(2)
 			return
-		data = f.get_var()
+		var clip = f.get_var()
+		f.close()
+		if not clip is Dictionary or clip.get("format") != FORMAT or clip.get("frame_count",0) <= 0 or clip.get("blocks",[]).size() != ceili(float(clip.frame_count)/Movie.BLOCK):
+			push_error("REPLAY: invalid movie " + path)
+			testbed.get_tree().quit(2)
+			return
+		data = clip
 		mode = "play"
-		print("REPLAY play %s (%d ticks)" % [path, data.commands.size()])
-	elif "--record" in args:
-		mode = "record"
-		data = {"args": args, "seed": randi(), "commands": [], "adapter": [], "events": [], "snaps": {}}
-		print("REPLAY recording")
+		print("REPLAY movie %s (%d ticks)" % [path, data.frame_count])
 	else:
-		return
-	seed(int(data.seed))
+		mode = ""
+		data = {}
 	tick = 0
 	var n = load("res://scripts/testbed/replay.gd").new()
 	n.tb = testbed
+	n._base_hz = Engine.physics_ticks_per_second
+	n._record_hz = int(data.get("hz", n._base_hz))
+	n.process_physics_priority = 1000
 	n.name = "Replay"
 	n.process_mode = Node.PROCESS_MODE_ALWAYS
 	current = n
 	testbed.add_child(n)
+	if mode != "play" and "--record" in args and testbed.simulation_mode: n.start_recording()
+
+func start_recording() -> void:
+	if mode != "": return
+	var args: PackedStringArray = tb.launch_args.duplicate()
+	if "--simulation" not in args: args.append("--simulation")
+	_movie = Movie.new()
+	data = {"format":FORMAT,"args":args,"hz":_base_hz,"frame_count":0,"blocks":[],"rigs":{},"board_states":{}}
+	tick = 0
+	Audio.movie_sound.connect(_capture_sound)
+	mode = "record"
+	_label.text = "● REC   O 停止录制"
+	_label.show()
+	print("REPLAY recording")
+
+func _capture_sound(key: String, at, volume: float, pitch: float, distance: float) -> void:
+	if mode == "record" and not get_tree().paused:
+		_movie.remember_sound(key,at,volume,pitch,distance)
+
+func toggle_recording() -> void:
+	if mode == "play": return
+	if mode == "record":
+		save()
+	elif tb.simulation_mode:
+		start_recording()
+	else:
+		tb.hud.notify.push("rec_mode", tb.hud.notify.Kind.INFO, "录制", "请先按 F6 切换到模拟操控", 2.5)
+
 
 ## Newest recording file (for `--replay latest`).
 static func latest() -> String:
@@ -64,83 +88,41 @@ static func latest() -> String:
 		if f.ends_with(".rpl") and f > best: best = f
 	return DIR + best
 
-static func _vars(o: Object) -> Dictionary:
-	var out := {}
-	for p in o.get_property_list():
-		if p.usage & PROPERTY_USAGE_SCRIPT_VARIABLE and p.type in [TYPE_BOOL, TYPE_INT, TYPE_FLOAT, TYPE_VECTOR2, TYPE_VECTOR3, TYPE_STRING]:
-			out[p.name] = o.get(p.name)
-	return out
-
-## Called by the Simulation player right after it samples input, once per physics tick.
-static func filter_command(player: Node, cmd):
-	if mode == "record":
-		data.commands.append(_vars(cmd))
-		var adapter := _vars(player.input_adapter)
-		for k in ["mouse_delta", "aim_delta", "wheel_steps"]: adapter.erase(k)
-		data.adapter.append(adapter)
-		if tick % SNAP_EVERY == 0: data.snaps[tick] = _snapshot(player)
-	elif mode == "play":
-		if tick < data.commands.size():
-			var rec: Dictionary = data.commands[tick]
-			cmd.defend_held = false # absent in old recordings
-			for k in rec: cmd.set(k, rec[k])
-			for k in data.adapter[tick]: player.input_adapter.set(k, data.adapter[tick][k])
-			if data.snaps.has(tick): _restore(player, data.snaps[tick])
-		else:
-			for k in _vars(cmd): if typeof(cmd.get(k)) == TYPE_BOOL: cmd.set(k, false)
-			if is_instance_valid(current) and is_instance_valid(current._label): current._label.text = "回放结束 · F10 退出 · V 切换视角"
-	if is_instance_valid(current): current._fire_events()
-	tick += 1
-	return cmd
-
-static func event(name: String, payload = null) -> void:
-	if mode == "record": data.events.append([tick, name, payload])
-
-func _fire_events() -> void:
+func request_restart() -> void:
 	if mode != "play": return
-	for e in data.events:
-		if int(e[0]) == tick:
-			match str(e[1]):
-				"respawn": tb._spawn_enemies()
-				"reset": tb._reset()
-				"wave": tb._spawn_wave_staggered()
-				"console":
-					injecting = true
-					var r: Dictionary = preload("res://scripts/simulation/console_command.gd").execute(tb.hud, e[2][0], e[2][1])
-					if r.get("ok", false): injected += 1
-					injecting = false
+	_restart_requested = true
+	get_tree().paused = false
 
-static func _snapshot(player: Node) -> Dictionary:
-	var out := {}
-	for u in Game.units:
-		if not is_instance_valid(u): continue
-		var s := {"xf": u.global_transform, "hp": u.hp, "alive": u.alive}
-		if u.get("dynamics") != null: s["v"] = u.dynamics.linear_velocity
-		elif u.get("fm") != null: s["v"] = u.fm.velocity
-		out[str(u.get_path())] = s
-	return out
+func begin_movie() -> void:
+	_movie.freeze(tb)
+	_movie.prepare_boards(data)
+	get_tree().physics_frame.connect(_before_tick)
 
-static func _restore(player: Node, snap: Dictionary) -> void:
-	for u in Game.units:
-		if not is_instance_valid(u): continue
-		var s = snap.get(str(u.get_path()))
-		if s == null or not u.alive: continue
-		if not s.alive:
-			u.destroy(null, "replay")
-			continue
-		u.hp = s.hp
-		var d: float = u.global_position.distance_to(s.xf.origin)
-		drift_max = maxf(drift_max, d)
-		if d > DRIFT_M: drift_snaps += 1
-		if d > DRIFT_M:
-			u.global_transform = s.xf
-			if u.get("dynamics") != null:
-				u.dynamics.reset(s.xf.origin, s.xf.basis)
-				u.dynamics.linear_velocity = s.v
-			elif u.get("fm") != null: u.fm.velocity = s.v
+func _before_tick() -> void:
+	if mode != "play" or get_tree().paused: return
+	var begin := Time.get_ticks_usec()
+	if _restart_requested or tick >= data.frame_count:
+		_restart_requested = false
+		tick = 0
+		_lap += 1
+		_movie.rewind()
+		_update_label()
+	if not _movie.show_frame(tb,data,tick):
+		push_error("REPLAY: invalid movie block at tick %d" % tick)
+		get_tree().quit(2)
+		return
+	var elapsed := Time.get_ticks_usec() - begin
+	if elapsed > 33333:
+		print("REPLAY slow tick=%d time=%.3f lap=%d apply_ms=%.1f" % [tick,float(tick)/_record_hz,_lap,elapsed*0.001])
+	tick += 1
+
+func _physics_process(_delta: float) -> void:
+	if mode != "record" or get_tree().paused or tb.resetting: return
+	if not is_instance_valid(tb.player) or not tb.player.is_inside_tree() or tb.player.is_queued_for_deletion(): return
+	_movie.capture(tb,data)
+	tick = data.frame_count
 
 func _ready() -> void:
-	if mode != "play": return
 	var layer := CanvasLayer.new()
 	layer.layer = 125
 	add_child(layer)
@@ -149,64 +131,128 @@ func _ready() -> void:
 	_label.add_theme_font_size_override("font_size", 22)
 	_label.add_theme_color_override("font_color", Color(1.0, 0.85, 0.3))
 	layer.add_child(_label)
+	if mode != "play":
+		_label.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+		_label.offset_left = -280
+		_label.offset_top = 8
+		_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_label.hide()
+		return
+	_apply_speed()
 	free_cam = Camera3D.new()
 	free_cam.far = 60000.0
+	free_cam.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	add_child(free_cam)
 	_update_label()
 
+func _apply_speed() -> void:
+	# Keep one recorded frame per original physics interval at every speed.
+	Engine.physics_ticks_per_second = maxi(1, roundi(_record_hz * _speed))
+	Engine.time_scale = _speed
+
 func _update_label() -> void:
 	if _label == null: return
-	_label.text = "回放中 · %s · %.2fx%s · V 切换视角 · P 暂停 · [ ] 速度 · F10 退出" % ["自由飞行视角" if free_cam.current else "跟随玩家", _speed, " · 已暂停" if get_tree().paused else ""]
+	_label.visible = not tb.replay_free
+	_label.text = "循环回放 第 %d 轮 · %s · %.2fx%s · F1 驾驶舱/机外 · V 自由相机 · P 暂停 · [ ] 速度 · F10 退出" % [_lap, "自由飞行视角" if tb.replay_free else "跟随玩家", _speed, " · 已暂停" if get_tree().paused else ""]
 
 func _exit_tree() -> void:
 	if mode == "record": save()
-	if mode == "play": print("REPLAY done at tick %d / %d · max drift %.1f m · %d corrections · console actions replayed ok %d" % [tick, data.commands.size(), drift_max, drift_snaps, injected])
-	if current == self: current = null
+	if current == self:
+		current = null
+		mode = ""
+		data = {}
 	Engine.time_scale = 1.0
+	Engine.physics_ticks_per_second = _base_hz
 
 func save() -> void:
-	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(DIR))
-	var path := DIR + "replay_%s.rpl" % Time.get_datetime_string_from_system().replace(":", "-")
-	var f := FileAccess.open_compressed(path, FileAccess.WRITE, FileAccess.COMPRESSION_ZSTD)
-	f.store_var(data)
-	f.close()
-	var side := FileAccess.open(path.get_basename() + ".args", FileAccess.WRITE) # launcher relaunches with these
-	side.store_string("\n".join(PackedStringArray(data.args).duplicate()))
+	if mode != "record": return
+	if data.frame_count == 0:
+		_finish_segment("没有录到模拟帧，未保存")
+		return
+	var base := DIR + "replay_" + Time.get_datetime_string_from_system().replace(":", "-")
+	var stem := base
+	var index := 0
+	while FileAccess.file_exists(stem + ".rpl") or FileAccess.file_exists(stem + ".args"):
+		index += 1
+		stem = base + "_%04d" % index
+	var path := stem + ".rpl"
+	if DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(DIR)) != OK or not _write_segment(stem):
+		push_error("REPLAY save failed: " + path)
+		_label.text = "保存失败 · 仍在录制 · O 重试"
+		return
+	print("REPLAY saved %d frames -> %s" % [data.frame_count, ProjectSettings.globalize_path(path)])
+	_finish_segment("已保存 " + path.get_file())
+
+func _write_segment(stem: String) -> bool:
+	var side := FileAccess.open(stem + ".args", FileAccess.WRITE)
+	if side == null: return false
+	side.store_string("\n".join(data.args))
+	var ok := side.get_error() == OK
 	side.close()
-	print("REPLAY saved %s (%d ticks, %d events) -> %s" % [path, data.commands.size(), data.events.size(), ProjectSettings.globalize_path(path)])
+	if not ok: return false
+	var f := FileAccess.open_compressed(stem + ".rpl", FileAccess.WRITE, FileAccess.COMPRESSION_ZSTD)
+	if f == null: return false
+	# A failed save must not leave a short block in the middle of a resumed movie.
+	var full_blocks: int = data.blocks.size()
+	_movie.flush(data)
+	f.store_var(data)
+	ok = f.get_error() == OK
+	f.close()
+	if not ok and data.blocks.size() > full_blocks: _movie.recover_tail(data)
+	return ok
+
+func _finish_segment(message: String) -> void:
+	Audio.movie_sound.disconnect(_capture_sound)
 	mode = ""
+	_movie = Movie.new()
+	data = {}
+	tick = 0
+	_label.hide()
+	if is_instance_valid(tb.hud) and tb.hud.is_inside_tree() and is_instance_valid(tb.hud.notify):
+		tb.hud.notify.push("recording", tb.hud.notify.Kind.INFO, "录制结束", message, 3.0)
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST and mode == "record": save()
 
+func _switch_camera() -> void:
+	if not is_instance_valid(tb.player) or not is_instance_valid(tb.chase): return
+	_cam_mouse = Vector2.ZERO
+	if tb.replay_free:
+		tb.chase.make_current()
+		tb.set_replay_free(false)
+		return
+	var player: Node3D = tb.player
+	var height: float = tb.player.profile.target_height
+	free_cam.global_transform = tb.chase.global_transform
+	free_cam.far = tb.chase.far
+	free_cam.fov = tb.chase.base_fov
+	# Never start the observer inside the cockpit or the F1 transition.
+	if tb.chase.first_person or free_cam.global_position.distance_to(player.global_position) < height * 1.35:
+		var frame := player.global_basis.orthonormalized()
+		free_cam.global_position = player.global_position + frame * Vector3(0.75, 0.5, 2.35) * height
+		free_cam.look_at(player.global_position, frame.y)
+	free_cam.make_current()
+	tb.set_replay_free(true)
+
 func _input(event: InputEvent) -> void:
-	if mode != "play": return
+	if mode != "play" or tb.pause_menu_open() or tb.scoreboard_open: return
 	if event is InputEventKey and event.pressed and not event.echo:
 		match event.physical_keycode:
 			KEY_V:
-				if free_cam.current:
-					free_cam.current = false
-					var cam = tb.player.camera if is_instance_valid(tb.player) and tb.player.get("camera") != null else tb.chase
-					if is_instance_valid(cam): cam.make_current()
-				else:
-					var cur := get_viewport().get_camera_3d()
-					if cur != null: free_cam.global_transform = cur.global_transform
-					free_cam.make_current()
-					Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+				_switch_camera()
 			KEY_P: get_tree().paused = not get_tree().paused
 			KEY_BRACKETLEFT: _speed = maxf(0.25, _speed * 0.5)
 			KEY_BRACKETRIGHT: _speed = minf(4.0, _speed * 2.0)
 			_: return
-		Engine.time_scale = _speed
+		_apply_speed()
 		_update_label()
 		get_viewport().set_input_as_handled()
 	elif event is InputEventMouseMotion and free_cam.current and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
 		_cam_mouse += event.relative
 
 func _process(delta: float) -> void:
-	if mode != "play" or free_cam == null or not free_cam.current: return
-	var real := delta / maxf(Engine.time_scale, 0.01) # camera moves in real time, independent of replay speed / pause
-	if get_tree().paused: real = get_process_delta_time()
+	if mode != "play" or free_cam == null or not free_cam.current or tb.pause_menu_open() or tb.scoreboard_open: return
+	var real := delta / maxf(Engine.time_scale, 0.01) # camera moves in real time, even when paused
 	free_cam.rotate_y(-_cam_mouse.x * 0.004)
 	free_cam.rotate_object_local(Vector3.RIGHT, -_cam_mouse.y * 0.004)
 	_cam_mouse = Vector2.ZERO

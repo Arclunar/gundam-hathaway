@@ -4,9 +4,14 @@ var board: FlightPedal
 var jets: Array[Dictionary] = []
 var anchors: Array[Dictionary] = []
 var glow_material: StandardMaterial3D
+var _last_state := -1
+var _model: Node3D
+var _model_transform := Transform3D.IDENTITY
 
 func bind(platform: FlightPedal, model: Node3D) -> void:
 	board = platform
+	_model = model
+	_last_state = -1
 	for child in get_children():
 		remove_child(child)
 		child.queue_free()
@@ -53,10 +58,19 @@ func _process(_delta: float) -> void:
 	var thrust := active and rider.fm.throttle > 0.05
 	var boosting := active and rider.fm.boosting
 	var dashing := active and (rider.assist_dashing() or rider.super_dashing())
+	var state := int(active) | (int(thrust) << 1) | (int(boosting) << 2) | (int(dashing) << 3)
+	if not is_instance_valid(_model): return
+	# Nozzles are rigid children of the deck. Only the impact pivot can
+	# change their board-relative transform during flight.
+	var pose := _model.get_parent_node_3d().transform * _model.transform
+	var moved := _last_state < 0 or not pose.is_equal_approx(_model_transform)
+	if _last_state == state and not moved: return
+	_last_state = state
+	_model_transform = pose
 	for i in jets.size():
 		var jet: Dictionary = jets[i]
 		var anchor: Dictionary = anchors[i]
-		if is_instance_valid(anchor.mesh):
+		if moved and is_instance_valid(anchor.mesh):
 			var at := to_local(anchor.mesh.to_global(anchor.point))
 			for key in ["smoke","flame","dash","glow"]: jet[key].position = at
 		jet.smoke.emitting = thrust

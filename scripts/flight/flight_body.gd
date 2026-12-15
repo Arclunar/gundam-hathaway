@@ -916,6 +916,8 @@ var _fail_reason := ""
 ## 弹道/导弹/干扰弹的宿主容器（由 main 注入）。
 var projectile_container: Node = null
 
+const GustavJets := preload("res://scripts/flight/gustav_jets.gd")
+var _gustav_jets: GustavJets
 var _afterburner_fx: GPUParticles3D
 ## 冲刺焰（**形态 B**，2026-09-25）：辅助驾驶的闪避冲刺 / 超级加速时亮，
 ## 与 `_afterburner_fx`（形态 A，普通加力）**永不同时 emitting**。
@@ -925,13 +927,14 @@ var _dash_fx: GPUParticles3D
 ## 单独亮环会像"机尾掉了几个呼啦圈"。
 var _dash_rings: GPUParticles3D
 ## 多喷口特效（`profile.engine_plumes` 非空时才建）：每个喷口一个尾焰 + 一个常亮光晕。
-## 每项 = `{ "fx": GPUParticles3D, "glow": MeshInstance3D }`。
+## 每项 = `{ "fx": GPUParticles3D, "glow": MeshInstance3D 或 null }`。
 var _plume_fx: Array[Dictionary] = []
 ## 浮游导弹左右挂架的交替计数器（见 `fire_funnel`：一次三发，不能拿剩余弹数取模）。
 var _funnel_slot := 0
 ## 所有喷口光晕**共用**的材质：亮度整体调（随油门/加速），也省 draw call。
 var _plume_mat: StandardMaterial3D
 var _smoke_fx: GPUParticles3D
+var use_rig_nav_lights := true
 var _nav_strobe: MeshInstance3D
 ## 夜航灯节点 + 它挂在哪个槽位上（形态切换后要按新骨架重新对位）。
 var _nav_lights: Array[Dictionary] = []
@@ -980,6 +983,7 @@ var prepared_paint: Dictionary
 var prepared_clips: Dictionary
 
 func _ready() -> void:
+	add_to_group(&"suit_light_receivers")
 	if profile == null:
 		profile = SuitProfile.penelope() if team != 0 else SuitProfile.xi()
 	if profile.id in [SuitProfile.Id.GP03D,SuitProfile.Id.NEUE_ZIEL,SuitProfile.Id.SAZABI]:
@@ -1563,6 +1567,26 @@ func _bind_visual(inst: Node3D) -> void:
 		var distant_lod := preload("res://scripts/flight/distant_model_lod.gd").new()
 		model_root.add_child(distant_lod)
 		distant_lod.setup(self)
+	_sync_suit_light()
+
+
+const SuitLight = preload("res://scripts/flight/suit_light.gd")
+var _suit_light: SuitLight
+
+func _sync_suit_light() -> void:
+	# Keep the light and its receiver mask together for the lifetime of this model.
+	# Destroying a paired light inside the pause-menu callback can crash Forward+.
+	if is_instance_valid(_suit_light):
+		_suit_light.sync_mode()
+		return
+	if Settings.effect_lighting != Settings.EffectLighting.SELF_ONLY: return
+	if not is_instance_valid(model_root): return
+	_suit_light = SuitLight.new()
+	_suit_light.body = self
+	model_root.add_child(_suit_light)
+
+func suit_flash(at: Vector3, tint: Color, gain := 1.0) -> void:
+	if is_instance_valid(_suit_light): _suit_light.flash(at, tint, gain)
 
 
 ## 挂在**机体身上**（而不是 ModelPivot 里）的那些附件：加力尾焰、受损黑烟、
@@ -1581,7 +1605,7 @@ func _build_attachments() -> void:
 	_dash_fx = FX.afterburner_dash(self, Vector3.ZERO, PLUME_AXIS, 2.4)
 	_dash_rings = FX.dash_rings(self, Vector3.ZERO, PLUME_AXIS, 2.4)
 	_smoke_fx = FX.damage_smoke(self, Vector3(0, 0, 0), 1.4)
-	_build_nav_lights()
+	if use_rig_nav_lights: _build_nav_lights()
 	_build_engine_audio()
 	# ---- 拖尾光条（批 8）：冲刺 / 超级加速时的连贯光带 ----
 	# 一次性建好（top_level 在类里已设，光带跟的是世界坐标不是机尾局部）；
@@ -1609,6 +1633,10 @@ func _reposition_attachments() -> void:
 	if _boost_trail != null and is_instance_valid(_boost_trail) and profile != null:
 		_boost_trail.set_base_color(profile.accent)
 	_rebuild_plumes()
+	_gustav_jets = null
+	if profile != null and profile.id == SuitProfile.Id.GUSTAV00:
+		var jets := GustavJets.new()
+		if jets.bind(_model_skel): _gustav_jets = jets
 
 
 ## 多喷口特效：`profile.engine_plumes` 里的**每一个喷口**各建一组
@@ -1641,7 +1669,9 @@ func _rebuild_plumes() -> void:
 	_plume_mat = null
 	if profile == null or profile.engine_plumes.is_empty() or model_bounds.size.length() < 0.01:
 		return
-	_plume_mat = FX.plume_material(profile.engine_plume_color)
+	# 电影版佩涅罗佩的旧喷口圆片会浮在腿甲前方。只保留随骨骼运动的粒子。
+	if not PenelopeMovieMotion.supports(self):
+		_plume_mat = FX.plume_material(profile.engine_plume_color)
 	# ⚠️ 每个喷口的粒子数**按喷口数反比给**：`FX.afterburner` 的默认量是给
 	# "整机一个尾焰"调的，16 个喷口照搬会把后机身糊成一团白。
 	# 尾气用**暗色透明烟雾**（`exhaust_smoke`），不是发光的尾焰 ——
@@ -1689,7 +1719,7 @@ func _rebuild_plumes() -> void:
 			dir = dir.normalized()
 		var item := {
 			"fx": FX.exhaust_smoke(self, at, dir, r, per),
-			"glow": FX.nozzle_glow(self, at, _plume_mat, r * 0.75),
+			"glow": FX.nozzle_glow(self, at, _plume_mat, r * 0.75) if _plume_mat != null else null,
 			"boost": null,
 			"ab": null,
 			"dash": null,
@@ -2225,7 +2255,9 @@ func _tick_model_anim(delta: float) -> void:
 	if model_fsm == null:
 		return
 	var in_cruise := in_cruise_form()
-	if PenelopePlume.supports(profile) and is_player:
+	# Simulation already drives cruise_morph via cruise_override. Only Classic
+	# uses the separate toggle, otherwise moving from hover selects fly clips.
+	if PenelopePlume.supports(profile) and is_player and cruise_override < 0.0:
 		in_cruise = penelope_cruise_enabled and _dash_spin_t <= 0.0
 	model_fsm.set_form(in_cruise)
 	# 冲刺八向（N46）：宿主只**报当前事实**（`""` = 不在冲刺），切不切由状态机按
@@ -4028,7 +4060,9 @@ func _tick_effects(delta: float) -> void:
 	#   喷口数更多（阿利宙斯巡航 16 个）：两形都退场，每口只留一条加力焰 ——
 	#   每个口直径才 1 m 上下，细束和粗锥在那个尺度上根本分不出来。
 	var own_propulsion := own_propulsion_enabled()
-	var single_plume := _plume_fx.is_empty() and own_propulsion
+	if _gustav_jets != null:
+		_gustav_jets.step(fm.velocity,global_basis,own_propulsion and not rider_hidden,delta,fm.ab_accel)
+	var single_plume := _gustav_jets == null and _plume_fx.is_empty() and own_propulsion
 	if _afterburner_fx != null:
 		# 多喷口形态（阿利宙斯巡航）下单点尾焰退场：加力焰分散在每个喷口
 		#（用户 2026-09-22 指定，见 `_rebuild_plumes` 里的说明）。
@@ -4159,7 +4193,9 @@ func _tick_effects(delta: float) -> void:
 		var cannon_kick := 0.0
 		if profile.rifle_back_mount and _model_skel == null:
 			cannon_kick = -2.0 * GunMotion.recoil_at(_gun_recoil_clock,0.46)
-		model_pivot.rotation_degrees = Vector3(_hover_pose + cannon_kick, 0.0, 0.0)
+		var trim := Vector3(_hover_pose + cannon_kick, 0.0, 0.0)
+		if not model_pivot.rotation_degrees.is_equal_approx(trim):
+			model_pivot.rotation_degrees = trim
 		if _form_weld != null and _form_weld.has_method("step_vertical_pose"):
 			model_pivot.rotation_degrees.x += _form_weld.step_vertical_pose(delta)
 		# Large mobile armors and rigid cruise meshes use hull trim, not humanoid knees.
@@ -4185,10 +4221,11 @@ func _tick_effects(delta: float) -> void:
 	# `rig_anchor()` 的合成式会把它算进锚点，枪口就跟着画圈了。
 	# ⚠️ 绕 **Y**（机体上轴）而不是绕 Z：用户要的是"转身"（机头在水平面里扫一圈），
 	# 不是绕自身长轴的桶滚 —— 这个轴选错，出图会是一台在原地翻跟头的机体。
-	if spin_pivot != null and is_instance_valid(spin_pivot):
-		spin_pivot.rotation_degrees = Vector3(rad_to_deg(dash_spin),0.0,0.0) if _penelope_backflip else Vector3(0.0, rad_to_deg(dash_spin), 0.0)
 	var hit_angles: Vector3 = melee_hit_reaction.step(delta)
-	if is_instance_valid(spin_pivot): spin_pivot.rotation_degrees += hit_angles
+	if is_instance_valid(spin_pivot):
+		var spin := Vector3(rad_to_deg(dash_spin),0.0,0.0) if _penelope_backflip else Vector3(0.0, rad_to_deg(dash_spin), 0.0)
+		if not spin_pivot.rotation_degrees.is_equal_approx(spin + hit_angles):
+			spin_pivot.rotation_degrees = spin + hit_angles
 	# 尾部频闪：两短闪一长歇，和真飞机的防撞灯一个节奏
 	if _nav_strobe != null:
 		_strobe_phase = fmod(_strobe_phase + delta, 1.6)
@@ -4478,7 +4515,7 @@ func _rifle_muzzle_local(index: int) -> Vector3:
 
 
 func _emit_rifle_shot(origin: Vector3, dir: Vector3, span: float) -> Projectile:
-	return Projectile.beam(projectile_container, origin, dir, self,
+	return Projectile.rifle_beam(projectile_container, origin, dir, self,
 			profile.rifle_damage * damage_mult * RIFLE_DAMAGE_MULT, profile.beam_color(), span,
 			profile.rifle_scale, profile.rifle_steady_speed)
 
@@ -6348,9 +6385,8 @@ func _wreck_boom(surface := false) -> void:
 	var parent := _wreck_fx_parent() if wreck_show else get_parent()
 	if parent != null:
 		FX.missile_explosion(parent, global_position, "wreck", surface)
-	# boom_l = 机体爆炸。max_distance 放得很大：十几公里外有人被打爆时，
-	# 夜战里应该还能听到一点动静，而不是死寂。
-	Audio.play_3d("boom_l", global_position, 2.0, randf_range(0.94, 1.04), 26000.0)
+	# 触地、入水的二次爆响已混入音轨。空中超时仍使用机体连爆。
+	Audio.play_3d("boom_cookoff" if surface else "boom_l", global_position, 2.0, randf_range(0.94, 1.04), 26000.0)
 
 ## R13 (user, Simulation testbed only; default off = Classic unchanged): a destroyed unit is disabled and falls
 ## (AI / thrust off, gravity, random tumble, smoke trail) and explodes on hitting the sea / ground or after
@@ -6358,7 +6394,7 @@ func _wreck_boom(surface := false) -> void:
 var crash_fall := false
 ## Wreck show (user 12-09, Simulation testbed; default off = Classic unchanged): a destroyed unit either
 ## A) bursts 2-3 times on the hull then blows up in the air (FX.wreck_airburst), or B) burns and falls
-## (crash_fall path with FX.wreck_fire) and blows up at the sea. B with chance CRASH_FALL_CHANCE.
+## (crash_fall path with WreckTrail) and blows up at the sea. B with chance CRASH_FALL_CHANCE.
 var wreck_show := false
 ## Wreck FX live under projectile_container/WreckFx so a testbed respawn / reset can free them in one go.
 func _wreck_fx_parent() -> Node:
@@ -6381,21 +6417,27 @@ const CRASH_SEA_Y := 0.0
 var _crash_left := -1.0
 var _crash_vel := Vector3.ZERO
 var _crash_spin := Vector3.ZERO
-var _crash_smoke: Node3D
+const WreckTrail := preload("res://scripts/world/wreck_trail.gd")
 
 func crashing() -> bool:
 	return _crash_left > 0.0
 
+const GustavFallPose := preload("res://scripts/flight/gustav_fall_pose.gd")
+var _gustav_fall: GustavFallPose
+
 func _begin_crash() -> void:
+	if profile != null and profile.id == SuitProfile.Id.GUSTAV00 and is_instance_valid(_model_skel):
+		if model_anim != null and is_instance_valid(model_anim.player): model_anim.player.pause()
+		_gustav_fall = GustavFallPose.new()
+		_gustav_fall.bind(_model_skel)
 	_crash_left = CRASH_MAX_S
 	_wreck_timer = -1000.0 # no queue_free until the impact
 	_crash_vel = (fm.velocity if fm != null else velocity) * 0.6
 	_crash_spin = Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1)).normalized() * randf_range(1.2, 2.4)
-	if wreck_show and _wreck_fx_parent() != null:
-		FX.hit_burst(_wreck_fx_parent(), global_position, 1.0)
-		_crash_smoke = FX.wreck_fire(self, hull_radius())
-	else:
-		_crash_smoke = FX.damage_smoke(self, Vector3.ZERO, 2.0)
+	var effects := _wreck_fx_parent()
+	if effects != null:
+		if wreck_show: FX.hit_burst(effects, global_position, 1.0)
+		WreckTrail.new().start(effects, hull_radius(), self)
 
 func _tick_crash(delta: float) -> void:
 	_crash_left -= delta
@@ -6406,12 +6448,15 @@ func _tick_crash(delta: float) -> void:
 	var hit := get_world_3d().direct_space_state.intersect_ray(q)
 	global_position = hit.get("position", global_position + step)
 	global_basis = global_basis.rotated(_crash_spin.normalized(), _crash_spin.length() * delta).orthonormalized()
+	if _gustav_fall != null and is_instance_valid(_model_skel):
+		_gustav_fall.advance(_model_skel,_crash_vel,_crash_spin,delta)
+		_sync_shoulder_armor()
+		_sync_gun_grip()
 	if hit.is_empty() and global_position.y > CRASH_SEA_Y and _crash_left > 0.0: return
 	_crash_left = -1.0
 	_wreck_boom(not hit.is_empty() or global_position.y <= CRASH_SEA_Y)
 	_model_wish = false
 	if model_root != null: model_root.visible = false
-	FX.stop_emitting(_crash_smoke)
 	_wreck_timer = 2.2
 
 ## R12 / R13: hull radius (m) of the first capsule / sphere collision shape, for "distance to the hull surface".
@@ -6444,6 +6489,7 @@ func destroy(killer: Node3D, reason := "") -> void:
 	if not alive:
 		return
 	alive = false
+	if _gustav_jets != null: _gustav_jets.restore(Vector4.ZERO)
 	_wreck_timer = 2.2
 	_end_saber()
 	# Missile inner ring (missile.gd sets kill_style "blast"): blown apart at once, no show.
@@ -6456,7 +6502,7 @@ func destroy(killer: Node3D, reason := "") -> void:
 		var fx_parent := _wreck_fx_parent()
 		if fx_parent:
 			FX.cinematic_burst(fx_parent,global_position,"reactor",FX.MISSILE_EXPL_R["wreck"] * GUSTAV_COOKOFF_SCALE,false,"ReactorBurst",1.45)
-		Audio.play_3d("boom_l",global_position,4.0,0.68,26000.0)
+		Audio.play_3d("boom_cookoff",global_position,4.0,1.0,26000.0)
 		Game.log_event("古斯塔夫反应堆殉爆")
 	elif fall:
 		_begin_crash()

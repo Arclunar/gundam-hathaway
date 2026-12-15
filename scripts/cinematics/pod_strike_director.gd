@@ -173,6 +173,7 @@ func _build_beam() -> void:
 	beam_core=MeshInstance3D.new(); beam_core.mesh=mesh
 	var white:=mat.duplicate(); white.albedo_color=Color(1,.88,1); white.emission=Color(1,.8,1)
 	beam_core.material_override=white; beam.add_child(beam_core); beam_core.scale=Vector3(.30,1,.30)
+	preload("res://scripts/world/beam_bounce.gd").register(beam,mat.albedo_color,1.20)
 func _build_charge_and_debris() -> void:
 	charge_glow=MeshInstance3D.new(); charge_glow.name="CannonCharge"
 	var ball:=QuadMesh.new(); ball.size=Vector2(5,5); charge_glow.mesh=ball

@@ -986,12 +986,18 @@ func _build_visual() -> void:
 ## ⚠️ 要的是**整个 AABB**而不只是尺寸：对位要同时用到"底在哪"（`position`）
 ## 和"多高"（`size`）。成套模型的底在 `−size.y/2`（居中导出），
 ## 单踏板模型也是居中——两套一致，所以这里不做特殊处理。
+var _bounds_model_id := 0
+var _bounds_cache: AABB
+
 func _local_aabb() -> AABB:
 	var fallback := AABB(Vector3(-0.5, -NATIVE_HEIGHT_MAFTY * 0.5, -0.38),
 		Vector3(1.0, NATIVE_HEIGHT_MAFTY, 0.76))
 	if _model == null or not is_instance_valid(_model):
 		# 模型缺失时的兜底：给一个"像块板"的盒子，挂位还能量出来。
 		return fallback
+	# Mounted poses are baked before the first query. World motion and
+	# impact pivots do not change mesh-local bounds. Rebuild on model swap.
+	if _bounds_model_id == _model.get_instance_id(): return _bounds_cache
 	var out := AABB()
 	var first := true
 	for c: Node in _model.find_children("*", "MeshInstance3D", true, false):
@@ -1004,7 +1010,10 @@ func _local_aabb() -> AABB:
 			first = false
 		else:
 			out = out.merge(a)
-	return fallback if first else out
+	if first: return fallback
+	_bounds_model_id = _model.get_instance_id()
+	_bounds_cache = out
+	return out
 
 
 ## 把这块板摆到"领机的座位正好落在领机原点"的位置。
@@ -1159,7 +1168,8 @@ func _process(delta: float) -> void:
 			var lean := Vector3.ZERO
 			for rider: FlightBody in riders:
 				if is_instance_valid(rider) and rider.alive: lean += rider.melee_hit_reaction.angles
-			impact.rotation_degrees = lean*0.28
+			if not impact.rotation_degrees.is_equal_approx(lean*0.28):
+				impact.rotation_degrees = lean*0.28
 	gun_cooldown = maxf(gun_cooldown - delta, 0.0)
 	# ---- 两个新状态的自走（1.2 第二十三轮）----
 	#

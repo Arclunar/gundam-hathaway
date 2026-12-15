@@ -262,6 +262,7 @@ func _physics_process(delta: float) -> void:
 	var grow := clampf(_life / 0.12, 0.0, 1.0)
 	var fade := clampf((duration - _life) / 0.16, 0.0, 1.0)
 	var vis := length * grow
+	if shooter is FlightBody: shooter.suit_flash(from, color, 1.2 * fade)
 	_place(_core, from, dir, vis, 1.0 + 0.10 * sin(_life * 41.0))
 	_place(_glow, from, dir, vis, 0.85 + 0.12 * sin(_life * 27.0))
 	if _core != null:

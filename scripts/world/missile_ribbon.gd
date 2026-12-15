@@ -364,114 +364,111 @@ func _render_chain(cam: Camera3D) -> PackedInt32Array:
 	return out
 
 
+# 仅对渲染层插值。相邻段共享切线方向，控制柄随本段缩短，避免实时末端绕回。
+func _curve_samples(chain: PackedInt32Array, cam: Camera3D, pixel_scale: float,
+		points: PackedVector3Array, weights: PackedFloat32Array) -> void:
+	var n := _poly_count()
+	points.append(_poly_at(0))
+	weights.append(_along(0, n))
+	for k in range(1, chain.size()):
+		var a := _poly_at(chain[k - 1])
+		var b := _poly_at(chain[k])
+		var length_m := a.distance_to(b)
+		if length_m < 0.01: continue
+		var end_weight := _along(chain[k], n)
+		if cam != null and chain.size() > 2:
+			var distance_m := minf(_last_camera_position.distance_to(a), _last_camera_position.distance_to(b))
+			if distance_m < 3000.0:
+				var dir := (b - a) / length_m
+				var incoming := (a - _poly_at(chain[k - 2])).normalized() if k > 1 else dir
+				var outgoing := (_poly_at(chain[k + 1]) - b).normalized() if k + 1 < chain.size() else dir
+				var t0 := (incoming + dir) * 0.5
+				var t1 := (dir + outgoing) * 0.5
+				# 按控制柄偏离直线的屏幕距离细分，直线和远景无需额外顶点。
+				var handle := length_m / 3.0
+				var deviation := maxf(t0.distance_to(dir), t1.distance_to(dir)) * handle
+				var pixels := deviation / (pixel_scale * maxf(distance_m, 30.0))
+				var steps := clampi(ceili(sqrt(pixels * 2.0)), 1, 12)
+				if steps > 1:
+					var start_weight := _along(chain[k - 1], n)
+					var c0 := a + t0 * handle
+					var c1 := b - t1 * handle
+					for j in range(1, steps):
+						var t := float(j) / steps
+						points.append(a.bezier_interpolate(c0, c1, b, t))
+						weights.append(lerpf(start_weight, end_weight, t))
+		points.append(b)
+		weights.append(end_weight)
+
+
 func rebuild() -> void:
 	_imm.clear_surfaces()
-	var n := _poly_count()
-	if n < 2:
-		return
-	var global_a := 1.0
-	transparency = clampf(_fade, 0.0, 1.0)
-	if global_a <= 0.001:
-		return
-	var cam: Camera3D = get_viewport().get_camera_3d() if is_inside_tree() else null
-	# ⚠️ 必须**先数顶点、再决定要不要 `surface_end()`**：
-	# `ImmediateMesh` 的 surface 一个顶点都没有时 `surface_end()` 会报
-	# `No vertices were added, surface can't be created` —— 而且**每帧一次**、日志刷屏。
-	# 上面那条 `n < 2` 挡不住它：只要**所有相邻点都重合**（段长 < 0.01）就会走到这里。
-	# ⚠️ 抽稀只改**渲染密度**：`_pts` / `_tip` / `covered_m()` 一概不动，
-	# 所以「长度」这条需求与本次优化互不干扰（见 `_render_chain()`）。
-	if cam != null: _last_camera_position = cam.global_position
-	var chain := _render_chain(cam)
-	var vt := 0
 	_quads = 0
+	if _poly_count() < 2: return
+	transparency = clampf(_fade, 0.0, 1.0)
+	var cam: Camera3D = get_viewport().get_camera_3d() if is_inside_tree() else null
+	var px_m := 1.0
+	var sample_scale := 1.0
+	if cam != null:
+		_last_camera_position = cam.global_position
+		var span := 2.0 * tan(deg_to_rad(cam.fov) * 0.5)
+		px_m = span / 1080.0
+		sample_scale = span / maxf(get_viewport().get_visible_rect().size.y, 1.0)
+	# Beyond the existing alpha cutoff no segment can contribute. Avoid
+	# building and uploading a fully transparent strip. Preserve all samples.
+	if cam != null:
+		var contributes := _tip.distance_squared_to(_last_camera_position) < 9000000.0
+		if not contributes:
+			for sample in _pts:
+				if sample.distance_squared_to(_last_camera_position) < 9000000.0:
+					contributes = true
+					break
+		if not contributes: return
+	var points := PackedVector3Array()
+	var weights := PackedFloat32Array()
+	_curve_samples(_render_chain(cam), cam, sample_scale, points, weights)
+	if points.size() < 2: return
+	_quads = points.size() - 1
+	# 共用相邻截面的两个顶点，避免弯道上的裂缝和半透明面重叠。
 	var vertices := PackedVector3Array()
 	var colors := PackedColorArray()
 	var uvs := PackedVector2Array()
-	var indices := PackedInt32Array()
-	var capacity := maxi(chain.size()-1,0)
-	vertices.resize(capacity*4)
-	colors.resize(capacity*4)
-	uvs.resize(capacity*4)
-	indices.resize(capacity*6)
-	for k in range(1, chain.size()):
-		var i0: int = chain[k - 1]
-		var i1: int = chain[k]
-		var p0 := _poly_at(i0)
-		var p1 := _poly_at(i1)
-		var seg := p1 - p0
-		var sl := seg.length()
-		if sl < 0.01:
-			continue
-		var dir := seg / sl
-		# 丝带的"横向"：与这一段轨迹垂直、又尽量面向相机（无相机时退回水平）
-		var to_cam := Vector3.UP * 500.0
-		if cam != null:
-			to_cam = cam.global_position - (p0 + p1) * 0.5
-		var side := dir.cross(to_cam)
-		if side.length_squared() < 0.0001:
-			side = dir.cross(Vector3.UP)
-		if side.length_squared() < 0.0001:
-			side = Vector3.RIGHT
+	vertices.resize(points.size() * 2)
+	colors.resize(vertices.size())
+	uvs.resize(vertices.size())
+	const RIBBON_COLOR := Color("#C8C8D0")
+	var previous_side := Vector3.ZERO
+	for i in points.size():
+		var p := points[i]
+		var tangent := (p - points[maxi(0, i - 1)]).normalized() + (points[mini(i + 1, _quads)] - p).normalized()
+		var view := _last_camera_position - p if cam != null else Vector3.UP * 500.0
+		var side := tangent.cross(view)
+		if side.length_squared() < 0.0001: side = previous_side
+		if side.is_zero_approx(): side = tangent.cross(Vector3.UP)
+		if side.is_zero_approx(): side = Vector3.RIGHT
 		side = side.normalized()
-		# 头部（靠弹那端）浓而宽，尾部（发射点那端）淡而细 —— 烟在那儿飘最久
-		var f_tail := _along(i0, n)
-		var f_head := _along(i1, n)
-		var a_tail := ALPHA * f_tail * global_a
-		var a_head := ALPHA * f_head * global_a
-		var w_tail := HALF_W * (0.55 + 0.45 * f_tail)
-		var w_head := HALF_W * (0.55 + 0.45 * f_head)
+		if side.dot(previous_side) < 0.0: side = -side
+		previous_side = side
+		var f := weights[i]
+		var alpha := ALPHA * f
+		var width := HALF_W * (0.55 + 0.45 * f)
 		if cam != null:
-			# Xi beam spec §10.1 (film 导弹来袭): a hair-thin line, <=2 px @1080, not drawn within 30 m of the lens.
-			var px_m := 2.0 * tan(deg_to_rad(cam.fov) * 0.5) / 1080.0 # metres per 1080p pixel at 1 m
-			var d0 := cam.global_position.distance_to(p0)
-			var d1 := cam.global_position.distance_to(p1)
-			# 2 px near -> ~1 px and fading out by 3 km ("从近到远线性衰减"), so far trails stop reading as screen-crossing lines.
-			w_tail = minf(w_tail, px_m * d0 * lerpf(1.0, 0.5, clampf(d0 / 3000.0, 0.0, 1.0)))
-			w_head = minf(w_head, px_m * d1 * lerpf(1.0, 0.5, clampf(d1 / 3000.0, 0.0, 1.0)))
-			a_tail *= smoothstep(30.0, 45.0, d0) * clampf(1.0 - d0 / 3000.0, 0.0, 1.0)
-			a_head *= smoothstep(30.0, 45.0, d1) * clampf(1.0 - d1 / 3000.0, 0.0, 1.0)
-		var c := Color("#C8C8D0")
-		var v0 := p0 - side * w_tail
-		var v1 := p0 + side * w_tail
-		var v2 := p1 + side * w_head
-		var v3 := p1 - side * w_head
-		var offset := _quads*4
-		vertices[offset] = v0
-		vertices[offset+1] = v1
-		vertices[offset+2] = v2
-		vertices[offset+3] = v3
-		colors[offset] = Color(c, a_tail)
-		colors[offset+1] = Color(c, a_tail)
-		colors[offset+2] = Color(c, a_head)
-		colors[offset+3] = Color(c, a_head)
-		uvs[offset] = Vector2(0,0)
-		uvs[offset+1] = Vector2(1,0)
-		uvs[offset+2] = Vector2(1,1)
-		uvs[offset+3] = Vector2(0,1)
-		var index := _quads*6
-		indices[index] = offset
-		indices[index+1] = offset+1
-		indices[index+2] = offset+2
-		indices[index+3] = offset
-		indices[index+4] = offset+2
-		indices[index+5] = offset+3
-		vt += 6
-		_quads += 1
-	if vt == 0:
-		# 整条带子没有一段是有效的（点全重合）⇒ 撤掉空 surface，别交给 `surface_end()`。
-		_imm.clear_surfaces()
-		return
-	vertices.resize(_quads*4)
-	colors.resize(_quads*4)
-	uvs.resize(_quads*4)
-	indices.resize(_quads*6)
+			var d := view.length()
+			width = minf(width, px_m * d * lerpf(1.0, 0.5, clampf(d / 3000.0, 0.0, 1.0)))
+			alpha *= smoothstep(30.0, 45.0, d) * clampf(1.0 - d / 3000.0, 0.0, 1.0)
+		var offset := i * 2
+		vertices[offset] = p - side * width
+		vertices[offset + 1] = p + side * width
+		colors[offset] = Color(RIBBON_COLOR, alpha)
+		colors[offset + 1] = colors[offset]
+		uvs[offset] = Vector2.ZERO
+		uvs[offset + 1] = Vector2.RIGHT
 	var arrays: Array = []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = vertices
 	arrays[Mesh.ARRAY_COLOR] = colors
 	arrays[Mesh.ARRAY_TEX_UV] = uvs
-	arrays[Mesh.ARRAY_INDEX] = indices
-	_imm.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	_imm.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLE_STRIP, arrays)
 
 
 ## 第 idx 个点沿长度的"浓淡系数"：尾部 0.15 → 头部 1.0。

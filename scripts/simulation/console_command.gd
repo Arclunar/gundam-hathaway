@@ -7,8 +7,7 @@ static func execute(hud, action: String, param = null) -> Dictionary:
 		return {"ok": false, "action": action, "reason": "no player"}
 	# 12-11 replay: console actions are recorded on their tick; while a replay plays, only the replay may issue them.
 	var Replay := preload("res://scripts/testbed/replay.gd")
-	if Replay.mode == "play" and not Replay.injecting: return {"ok": false, "action": action, "reason": "replay playing"}
-	Replay.event("console", [action, param])
+	if Replay.mode == "play": return {"ok": false, "action": action, "reason": "replay playing"}
 	match action:
 		"toggle_alarm_voice":
 			# Whole ALARM bus; subtitles and visual warnings keep running. Persisted in Settings.

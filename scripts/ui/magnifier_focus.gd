@@ -6,7 +6,7 @@ var saved: Array[Dictionary] = []
 
 func clear() -> void:
 	for item in saved:
-		if is_instance_valid(item.node): item.node.layers = item.layers
+		if is_instance_valid(item.node): item.node.layers = (item.node.layers & ~LAYER) | (item.layers & LAYER)
 	saved.clear()
 	roots.clear()
 

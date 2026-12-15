@@ -18,16 +18,13 @@ func launch(from: Vector3, burst_at: Vector3) -> void:
 	_dir = from.direction_to(burst_at)
 	fuse_s = from.distance_to(burst_at) / speed
 	add_to_group("flak_shells")
-	var glow := MeshInstance3D.new() # shortcut: placeholder shell (emissive bead); artist may replace
-	var s := SphereMesh.new()
-	s.radius = 1.2
-	s.height = 2.4
-	var mat := StandardMaterial3D.new()
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.albedo_color = Color(1.0, 0.75, 0.4)
-	s.material = mat
-	glow.mesh = s
+	var glow := Sprite3D.new()
+	glow.texture = preload("res://assets/vfx/missile/std_flame.png")
+	glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	FX.style_standard_exhaust(glow)
 	add_child(glow)
+	if not _dir.is_zero_approx():
+		glow.global_basis = Basis.looking_at(_dir,Vector3.RIGHT if absf(_dir.y)>0.98 else Vector3.UP)
 
 func _physics_process(delta: float) -> void:
 	_age += delta

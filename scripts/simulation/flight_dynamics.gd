@@ -1,6 +1,8 @@
 extends RefCounted
 const Config = preload("res://scripts/simulation/flight_config.gd")
 var config = Config.new()
+enum EnvironmentMode { LIFT, BALLISTIC, SPACE }
+var environment_mode := EnvironmentMode.LIFT
 var position := Vector3.ZERO
 var attitude := Basis.IDENTITY
 var linear_velocity := Vector3.ZERO
@@ -85,7 +87,8 @@ func _integrate(command, dt: float) -> void:
 	var local := Vector3(command.translation.x, clampf(command.vertical, -1.0, 1.0), command.translation.z)
 	var has_thrust: bool = local.length_squared() > 0.0001 and not bool(command.brake)
 	# accel_scale: thrust and drag scale together under thrust -> twice the acceleration, same terminal speed.
-	var eff_drag: float = (config.linear_drag / maxf(command.speed_scale, 0.01)) * (command.accel_scale if has_thrust else config.coast_drag_scale)
+	var air_drag: float = 0.0 if environment_mode == EnvironmentMode.SPACE else config.linear_drag / maxf(command.speed_scale, 0.01)
+	var eff_drag: float = air_drag * (command.accel_scale if has_thrust else config.coast_drag_scale)
 	var push: Vector3 = cruise_heading * local
 	var wanted: Vector3 = push.limit_length(1.0) * (config.thrust_acceleration * boost * command.accel_scale)
 	if command.brake and linear_velocity.length_squared() > 0.0001:
@@ -94,11 +97,35 @@ func _integrate(command, dt: float) -> void:
 		var drag_now: float = linear_velocity.length() * eff_drag
 		var brake: float = maxf(maxf(config.thrust_acceleration * boost, config.brake_acceleration) - drag_now, 0.0)
 		# 12-11 user: in cruise, Ctrl decelerates exactly like holding the key opposite the motion (thrust + thrust-mode drag).
-		var reverse_total: float = config.thrust_acceleration * boost * command.accel_scale + linear_velocity.length() * config.linear_drag / maxf(command.speed_scale, 0.01) * command.accel_scale
+		var reverse_total: float = config.thrust_acceleration * boost * command.accel_scale + linear_velocity.length() * air_drag * command.accel_scale
 		brake = lerpf(brake, maxf(reverse_total - drag_now, 0.0), clampf(command.brake_as_reverse, 0.0, 1.0))
 		wanted = -linear_velocity.normalized() * minf(brake, linear_velocity.length() / 0.25) # fades over the last 0.25 s
 	thrust_acceleration = thrust_acceleration.move_toward(wanted, config.jerk * command.accel_scale * dt)
-	acceleration_world = thrust_acceleration
-	acceleration_world -= linear_velocity * eff_drag
+	acceleration_world = thrust_acceleration - linear_velocity * eff_drag
+	if environment_mode != EnvironmentMode.SPACE:
+		_apply_atmosphere(has_thrust, eff_drag, command.brake)
 	position += linear_velocity * dt + acceleration_world * (0.5 * dt * dt)
 	linear_velocity += acceleration_world * dt
+
+func _apply_atmosphere(powered: bool, drag: float, braking: bool) -> void:
+	var speed := linear_velocity.length()
+	if environment_mode == EnvironmentMode.BALLISTIC:
+		# Dismounted Gustav has no lift compensation, including at rest.
+		acceleration_world.y -= config.gravity
+	if speed < 0.001: return
+	var path := linear_velocity / speed
+	if environment_mode == EnvironmentMode.LIFT and not braking:
+		# Lift cancels gravity normal to the flight path. The component along
+		# the path changes kinetic energy without pulling level flight down.
+		var gravity: float = config.gravity * smoothstep(0.0, config.hover_blend_speed, speed)
+		if not powered:
+			# Restore altitude support on coast. A dive must still decay to hover
+			# instead of settling at a nonzero vertical terminal speed.
+			gravity = minf(gravity, 0.65 * drag * speed)
+		acceleration_world -= path * (gravity * path.y)
+	# Only thrust bending the velocity vector costs speed. A roll, looking
+	# around while coasting, or straight-line braking has no induced drag.
+	if speed > 120.0 and not braking:
+		var lateral := thrust_acceleration.slide(path).length()
+		var load_factor := smoothstep(30.0, 140.0, lateral)
+		acceleration_world -= linear_velocity * (config.turn_drag * smoothstep(120.0, 400.0, speed) * load_factor)

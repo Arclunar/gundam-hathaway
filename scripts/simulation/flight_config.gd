@@ -22,6 +22,10 @@ extends Resource
 ## thrust), drag is scaled by coast_drag_scale (~18 s time constant) for smoother inertia gliding.
 @export var linear_drag := 262.5 / 1500.0
 @export var coast_drag_scale := 0.32
+## Simulation units, independent of HUD speed scaling.
+@export var gravity := 9.81
+@export var hover_blend_speed := 15.0
+@export var turn_drag := 0.045 # additional drag /s at high speed and high lateral load
 @export var angular_acceleration := 3.0 # rad/s²
 @export var max_angular_rate := 1.4 # rad/s, input target rather than hard velocity cap
 @export var angular_damping := 4.0 # 1/s; rate servo response

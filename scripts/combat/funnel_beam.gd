@@ -22,6 +22,7 @@ static func pulse(container: Node, owner_body: FlightBody, from: Vector3, aim: V
 		beam.anchor=weakref(emitter);beam.anchor_offset=emitter.to_local(from)
 	container.add_child(beam)
 	beam.global_position=from
+	if is_instance_valid(owner_body): owner_body.suit_flash(from, tint, 0.78)
 	return beam
 
 static func remote_emitter(body: FlightBody, from: Vector3) -> Node3D:

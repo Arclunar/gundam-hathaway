@@ -140,7 +140,7 @@ func _rotate(bone: int, delta: Quaternion) -> void:
 		var compensation := parent_basis.inverse()*(global_pose.basis*_wrist_anchor-wanted*_wrist_anchor)
 		sk.set_bone_pose_position(hand,sk.get_bone_pose_position(hand)+compensation)
 	sk.set_bone_pose_rotation(bone,(parent_basis.inverse()*wanted).orthonormalized().get_rotation_quaternion())
-	sk.force_update_all_bone_transforms()
+	if not penelope: sk.force_update_all_bone_transforms()
 
 static func envelope(t: float) -> float:
 	if t < 0.0 or t > 0.45: return 0.0
@@ -173,7 +173,7 @@ func pulse_motion(advance:=0.0) -> Vector3:
 
 func _twist(bone: int, delta: Quaternion) -> void:
 	if bone < 0: return
-	sk.force_update_all_bone_transforms()
+	if not penelope: sk.force_update_all_bone_transforms()
 	var before := sk.get_bone_pose_rotation(bone)
 	if _twists.has(bone): before = _twists[bone][0] # stacked twists keep the original base
 	_rotate(bone, delta)
@@ -189,7 +189,11 @@ func evaluate(command, raised: float, target: Vector3, dt: float):
 	var result = Snapshot.new()
 	result.tick_id = command.tick_id
 	if not available: return result
-	host.model_anim.player.advance(dt)
+	# A held Penelope pose has no clip clock to advance. Its form, head,
+	# arm and recoil layers still need their normal fixed-step evaluation.
+	var mixer: AnimationPlayer = host.model_anim.player
+	if not penelope or mixer.is_playing():
+		mixer.advance(dt)
 	host._weld_form_bones()
 	host._sync_shoulder_armor()
 	_undo_twists()
@@ -222,12 +226,12 @@ func evaluate(command, raised: float, target: Vector3, dt: float):
 		head_look = next_head
 		if head_look.length() > 0.0005: _twist(head,Quaternion(by,head_look.x)*Quaternion(bx,head_look.y))
 	if slashing: return result # right-arm IK and gun grip yield to the slash clip
-	sk.force_update_all_bone_transforms()
+	if not penelope: sk.force_update_all_bone_transforms()
 	if penelope:
 		# Keep the articulated flight shell out of the Xi torso and recoil layers.
 		for bone in [upper,lower,hand]: sk.reset_bone_pose(bone)
 		for bone in _deployed_arm_parts: sk.reset_bone_pose(bone)
-		sk.force_update_all_bone_transforms()
+		# _world resolves each dirty ancestor on demand during the arm solve.
 	var shoulder := _world(upper).origin
 	var elbow := _world(lower).origin
 	var wrist := _world(hand).origin
@@ -281,7 +285,7 @@ func evaluate(command, raised: float, target: Vector3, dt: float):
 	wrist = _world(hand).origin
 	_rotate(lower,Quaternion((wrist-elbow).normalized(),(goal-elbow).normalized()))
 	host._sync_gun_grip()
-	sk.force_update_all_bone_transforms()
+	if not penelope: sk.force_update_all_bone_transforms()
 	var barrel := (_world(gun).basis*axis_local).normalized()
 	if penelope:
 		# Preserve the authored hand roll. Use the same final axis for the visible

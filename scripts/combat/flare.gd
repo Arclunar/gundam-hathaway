@@ -6,6 +6,7 @@ extends Node3D
 var velocity := Vector3.ZERO
 var lifetime := 4.0
 var _light: OmniLight3D
+var _burn: Sprite3D
 
 
 static func deploy_burst(container: Node, from: Vector3, base_velocity: Vector3, count := 6) -> Array[Flare]:
@@ -22,24 +23,16 @@ static func deploy_burst(container: Node, from: Vector3, base_velocity: Vector3,
 
 func _ready() -> void:
 	add_to_group("flares")
-	var mi := MeshInstance3D.new()
-	var sphere := SphereMesh.new()
-	sphere.radius = 1.6
-	sphere.height = 3.2
-	sphere.radial_segments = 8
-	sphere.rings = 4
-	var m := StandardMaterial3D.new()
-	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	m.albedo_color = Color(1.0, 0.95, 0.75)
-	m.emission_enabled = true
-	m.emission = Color(1.0, 0.8, 0.35)
-	m.emission_energy_multiplier = 8.0
-	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	sphere.material = m
-	mi.mesh = sphere
-	add_child(mi)
+	_burn = Sprite3D.new()
+	_burn.texture = preload("res://assets/vfx/missile/expl_glow.png")
+	_burn.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	_burn.shaded = false
+	_burn.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_burn.pixel_size = 7.0 / _burn.texture.get_width()
+	_burn.modulate = Color(2.8,1.65,0.58,1)
+	add_child(_burn)
 
-	_light = OmniLight3D.new()
+	_light = Settings.effect_light()
 	_light.light_color = Color(1.0, 0.85, 0.5)
 	_light.light_energy = 12.0
 	_light.omni_range = 90.0
@@ -54,5 +47,7 @@ func _physics_process(delta: float) -> void:
 	velocity += Vector3.DOWN * 14.0 * delta
 	velocity *= 1.0 - minf(1.8 * delta, 1.0)
 	global_position += velocity * delta
+	var glow := smoothstep(0.0,1.15,lifetime)
+	_burn.modulate = Color(2.8,0.65+glow,0.18+0.4*glow,glow)
 	if _light != null:
-		_light.light_energy = 12.0 * randf_range(0.6, 1.0)
+		_light.light_energy = 12.0 * randf_range(0.6, 1.0) * glow

@@ -11,8 +11,36 @@ var _saved_controls := false
 var _focus_player
 var brightness := 1.0
 var _main_geometry: Dictionary = {}
+var _layout_revision := 0
+
+func _fit_main() -> void:
+	var root := get_tree().root
+	# Native fullscreen and maximized windows already have OS-managed bounds.
+	if root.mode != Window.MODE_WINDOWED: return
+	if _main_geometry.is_empty():
+		_main_geometry = {"size":root.size,"position":root.position,"borderless":root.borderless}
+	var primary := DisplayServer.get_primary_screen()
+	root.borderless = true
+	root.position = DisplayServer.screen_get_position(primary)
+	root.size = DisplayServer.screen_get_size(primary)
+
+func _restore_window() -> void:
+	if _main_geometry.is_empty(): return
+	var root := get_tree().root
+	if root.mode == Window.MODE_WINDOWED:
+		root.borderless = _main_geometry.borderless
+		root.position = _main_geometry.position
+		root.size = _main_geometry.size
+	_main_geometry.clear()
+
+func _settle_single_screen(revision: int) -> void:
+	# Ignore late DPI/size events from a hidden secondary window.
+	for i in 3: await get_tree().process_frame
+	if revision != _layout_revision or active or not is_inside_tree(): return
+	_fit_main()
 var _layout := ""
 var _layout_timer := 0.0
+var _closeups_suspended := false
 var _saved_mouse_mode := Input.MOUSE_MODE_VISIBLE
 
 static func lower_screen() -> int:
@@ -34,15 +62,11 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 func set_enabled(enabled: bool) -> void:
+	_layout_revision += 1
 	active = enabled
 	_layout = _screen_layout()
 	if enabled:
-		var root := get_tree().root
-		if _main_geometry.is_empty(): _main_geometry = {"size":root.size,"position":root.position,"borderless":root.borderless}
-		root.borderless = true
-		var primary := DisplayServer.get_primary_screen()
-		root.position = DisplayServer.screen_get_position(primary)
-		root.size = DisplayServer.screen_get_size(primary)
+		_fit_main()
 		if not is_instance_valid(window): _build()
 		view.set_process(true)
 		view.queue_redraw()
@@ -53,17 +77,20 @@ func set_enabled(enabled: bool) -> void:
 		if is_instance_valid(view): view.set_process(false)
 		if is_instance_valid(view) and is_instance_valid(view.optic): view.optic.close()
 		_release_focus()
-		if not _main_geometry.is_empty():
-			get_tree().root.borderless = _main_geometry.borderless
-			get_tree().root.size = _main_geometry.size
-			get_tree().root.position = _main_geometry.position
-			_main_geometry.clear()
+		if Settings.automated and "--manual-display" not in OS.get_cmdline_user_args():
+			_restore_window()
+		elif not _main_geometry.is_empty():
+			# F9 closes the console only. Keep the primary at its native resolution.
+			_fit_main()
+			_settle_single_screen(_layout_revision)
 
 func _place_after_dpi_change() -> void:
+	var revision := _layout_revision
 	# Windows sends WM_DPICHANGED after the native window moves between mixed
 	# DPI monitors. Apply Godot's physical screen bounds after that event settles.
 	for i in 3: await get_tree().process_frame
-	if not active: return
+	if not active or revision != _layout_revision: return
+	_fit_main()
 	var screen := lower_screen()
 	window.current_screen=screen
 	window.size = DisplayServer.screen_get_size(screen)
@@ -72,12 +99,17 @@ func _place_after_dpi_change() -> void:
 	if not active: return
 	var root:=get_tree().root
 	print("TOUCH_BOUNDS ",_screen_layout()," primary=",DisplayServer.get_primary_screen())
-	print("TOUCH_WINDOW main ",root.position," ",root.size," screen=",root.current_screen," aux ",window.position," ",window.size," screen=",window.current_screen)
+	print("TOUCH_WINDOW main ",root.position," ",root.size," screen=",root.current_screen," aux ",window.position," ",window.size," screen=",window.current_screen," canvas=",window.get_texture().get_size())
 
 func _build() -> void:
 	window = Window.new()
 	window.title = hud.player.profile.display_name + " / Touch console — F9 single screen"
-	window.size = Vector2i(1920,1080)
+	# Desktop bounds may be virtualized at the primary monitor's DPI.
+	# Keep the console in its own 1080p viewport and let Window map input.
+	window.content_scale_size = Vector2i(1920,1080)
+	window.content_scale_mode = Window.CONTENT_SCALE_MODE_VIEWPORT
+	window.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_KEEP
+	window.size = window.content_scale_size
 	window.min_size = Vector2i(960,540)
 	window.unresizable = false
 	window.borderless = true
@@ -97,8 +129,7 @@ func _build() -> void:
 	# Separate canvas from the parent gameplay HUD's CanvasLayer. Native Window
 	# controls must be registered in their own canvas for GUI hit testing.
 	# V2-15: console v2 art (ART-003 version A) in a fixed 1920x1080 design space, scaled to the screen.
-	# The view node itself is scaled (not content_scale), so button global rects stay in window pixels
-	# for native touch hit testing and tools/cockpit_lab.gd GUI probes.
+	# Buttons and labels share the same viewport coordinates.
 	var content := CanvasLayer.new()
 	window.add_child(content)
 	var bg := ColorRect.new()
@@ -200,8 +231,12 @@ var _last_page := -1
 var _last_player := 0
 
 ## Fit the 1920x1080 design space into the window, keep aspect, centred.
+var _fitted_size := Vector2i.ZERO
 func _fit_view() -> void:
-	var ws := Vector2(window.size)
+	var canvas_size := window.content_scale_size
+	if _fitted_size == canvas_size: return
+	_fitted_size = canvas_size
+	var ws := Vector2(canvas_size)
 	var k := minf(ws.x / 1920.0, ws.y / 1080.0)
 	view.scale = Vector2(k, k)
 	view.fit_glass()
@@ -336,6 +371,12 @@ func _process(delta: float) -> void:
 	var store = p.get("targeting")
 	if not view.film or not p.alive or store == null or Game.phase != Game.Phase.FIGHT:
 		if is_instance_valid(view.optic): view.optic.close()
+	elif not Settings.contact_closeups:
+		if not _closeups_suspended and is_instance_valid(view.optic):
+			view.optic.close()
+			_refresh_tracks()
+			view.queue_redraw()
+		_closeups_suspended = true
 	elif live:
 		if not is_instance_valid(view.optic) and not store.visible.is_empty():
 			view.optic = preload("res://scripts/ui/xi_contact_optic.gd").new()
@@ -344,8 +385,11 @@ func _process(delta: float) -> void:
 			add_child(view.optic)
 		if is_instance_valid(view.optic):
 			var previous: int = view.optic.track_id
-			view.optic.update_feed(p, store, delta)
+			view.optic.update_feed(p, store, delta, _closeups_suspended)
+			_closeups_suspended = false
 			if previous != view.optic.track_id: _refresh_tracks()
+		else:
+			_closeups_suspended = false
 	elif is_instance_valid(view.optic):
 		view.optic.pause_feeds()
 	# Live page: full centre area for SUIT/TERRAIN; on RADAR the left part, contact list on the right.
@@ -385,6 +429,8 @@ func _process(delta: float) -> void:
 		view.spd_alt = "SPD %04d   ALT %05d" % [int(p.airspeed_kmh()*FlightHUD.SPEED_DISPLAY_SCALE),int(p.global_position.y*FlightHUD.ALT_DISPLAY_SCALE)]
 
 func _exit_tree() -> void:
+	_layout_revision += 1
+	_restore_window()
 	_release_focus()
 
 # The auxiliary display observes the same message queue. It never advances it.

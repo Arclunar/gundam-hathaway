@@ -189,7 +189,7 @@ func _init() -> void:
 			_meshes.append(mi)
 
 		# 喷口那盏灯（参考图里被烤亮的云）。
-		var lt := OmniLight3D.new()
+		var lt := Settings.effect_light()
 		lt.name = "NozzleLight" if n == 0 else "%s_Light" % nz_name
 		lt.light_color = Color(1.0, 0.72, 0.42)
 		lt.light_energy = 0.0

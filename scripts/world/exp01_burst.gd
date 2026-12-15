@@ -13,6 +13,15 @@ const HIT_LIFE := 12.0
 const BURST_LIFE := 24.0
 const WRECK_LIFE := 32.0
 var duration: float
+const RETIRE_FADE := 2.5
+var _retire_at := -1.0
+var _fade_duration := RETIRE_FADE
+
+func fade_before_retire(seconds := RETIRE_FADE) -> void:
+	_fade_duration = seconds
+	if _retire_at >= 0.0: return
+	_retire_at = age
+
 var smoke_only := false
 var reactor := false
 var age := 0.0
@@ -25,6 +34,47 @@ var lobes: Array[MeshInstance3D] = []
 var offsets: Array[Vector3] = []
 var seed_angle: float
 var fire_speed := 1.0
+const Wake = preload("res://scripts/world/smoke_wake.gd")
+const WAKE_A := [&"wake_a", &"wake_a2", &"wake_a3"]
+const WAKE_B := [&"wake_b", &"wake_b2", &"wake_b3"]
+const WAKE_TIME := [&"wake_time", &"wake_time2", &"wake_time3"]
+var _paths: Array = []
+var wake_sample: Array = []
+
+func push_beam_smoke(a: Vector3, b: Vector3, pink: bool) -> void:
+	if a.is_equal_approx(b) or lobes.is_empty() or not lobes[0]: return
+	var center := lobes[0].global_position
+	var nearest := Geometry3D.get_closest_point_to_segment(center,a,b)
+	var width := lobes[0].scale.x
+	if center.distance_squared_to(nearest) > width*width*0.25: return
+	Wake.touch(_paths,a-center,b-center,age,clampf(width*0.115,2.0,32.0),seed_angle/TAU,pink)
+	# Upload once after the cards move, even if several physics ticks hit this frame.
+
+func _update_cut() -> void:
+	var previous := wake_sample.size()
+	Wake.expire(_paths,age)
+	var center := lobes[0].global_position
+	wake_sample = []
+	for path: Array in _paths:
+		var a: Vector3 = path[0]+center
+		var b: Vector3 = path[1]+center
+		wake_sample.append(Vector4(a.x,a.y,a.z,path[6]))
+		wake_sample.append(Vector4(b.x,b.y,b.z,path[7]*Wake.opening(path,age)))
+		wake_sample.append(Vector2(age-path[2],age-path[3]))
+	for card in lobes:
+		if card: apply_wakes(card,wake_sample,0,previous)
+
+# The movie packs these triples after the four fields describing a smoke card.
+static func apply_wakes(card: MeshInstance3D, sample: Array, offset: int, previous: int) -> void:
+	var count := sample.size()-offset
+	for i in Wake.LIMIT:
+		var j := i*3
+		if j+2 > count:
+			if j < previous: card.set_instance_shader_parameter(WAKE_A[i],Vector4.ZERO)
+			continue
+		card.set_instance_shader_parameter(WAKE_A[i],sample[offset+j])
+		card.set_instance_shader_parameter(WAKE_B[i],sample[offset+j+1])
+		card.set_instance_shader_parameter(WAKE_TIME[i],sample[offset+j+2] if j+2<count else Vector2.ZERO)
 
 static func _mesh(shader: Shader, priority: int) -> QuadMesh:
 	var mat := ShaderMaterial.new()
@@ -65,6 +115,7 @@ func start(parent: Node, at: Vector3, kind: String, size: float, surface: bool, 
 	# Don't advance the global gameplay RNG.
 	seed_angle = fmod(float(get_instance_id() % 10007)*2.39996, TAU)
 	_add_lobe(Vector3.ZERO)
+	add_to_group(&"beam_smoke")
 	if detailed:
 		add_to_group(DETAIL_GROUP)
 		var count := 3 if reactor or kind == "wreck" or ground else (2 if kind == "air" else 1)
@@ -78,7 +129,7 @@ func start(parent: Node, at: Vector3, kind: String, size: float, surface: bool, 
 			wave = _card(wave_mesh)
 			wave.scale = Vector3.ONE * radius * 4.8
 	if get_tree().get_node_count_in_group(LIGHT_GROUP) < 2+quality*2+priority:
-		light = OmniLight3D.new()
+		light = Settings.effect_light()
 		light.omni_range = minf(radius * 7.5, 600.0)
 		light.omni_attenuation = 0.62
 		light.position.y = radius * (0.65 if ground else 0.1)
@@ -103,11 +154,14 @@ func _add_lobe(offset: Vector3) -> void:
 
 func _process(delta: float) -> void:
 	age += delta
-	if age >= duration:
+	var retiring := 1.0
+	if _retire_at >= 0.0:
+		retiring = 1.0-smoothstep(0.0,_fade_duration,age-_retire_at)
+	if age >= duration or retiring <= 0.0:
 		queue_free()
 		return
 	if light:
-		light.light_energy = gain * 32.0 * (0.35+0.65*smoothstep(0.0,0.055,age)) * pow(maxf(0.0,1.0-age),3)
+		light.light_energy = retiring * gain * 32.0 * (0.35+0.65*smoothstep(0.0,0.055,age)) * pow(maxf(0.0,1.0-age),3)
 		light.light_color = Color(1.0,0.85,0.56).lerp(Color(1.0,0.28,0.06),minf(age*1.8,1.0))
 		if age >= 1.0:
 			light.queue_free()
@@ -150,11 +204,11 @@ func _process(delta: float) -> void:
 			var rise := 1.0-exp(-smoke*3.2)
 			var wind := Vector3(0.85+0.16*sin(seed_angle),0.0,0.27)
 			drift = radius*(wind*smoke + Vector3.UP*rise*(0.94 if ground else 0.53))
-			opacity = (1.0-0.24*rise)*(1.0-smoothstep(0.54,1.0,smoke))
+			opacity = (1.0-0.24*rise)*(1.0-smoothstep(0.38,1.0,smoke))
 			frame = minf(frame,24.0)
 		var heat := 1.0-smoothstep(0.52,1.0,age*fire_speed)
 		var angle := sin(seed_angle + i*2.4)*0.24*(1.0-u)
-		card.set_instance_shader_parameter("phase",Vector4(frame,heat,opacity,angle))
+		card.set_instance_shader_parameter("phase",Vector4(frame,heat,opacity*retiring,angle))
 		var growth := 0.22 + 0.78*(1.0-exp(-t*12.0))
 		card.scale = Vector3.ONE * radius * growth * (3.25 if i==0 else 1.68) * (1.0+u*0.38)
 		card.position = drift + offsets[i]*growth + Vector3.UP*radius*((0.78 if ground else 0.15)*growth+u*1.1)
@@ -172,4 +226,5 @@ func _process(delta: float) -> void:
 				opacity *= 1.0-smoothstep(5.0,11.8,t)
 			card.position = Vector3.UP*radius*height + drift*0.40 + offsets[i]*(1.0-lift)*0.23
 			card.scale = Vector3.ONE*radius*growth*width
-			card.set_instance_shader_parameter("phase",Vector4(frame,heat,opacity,angle))
+			card.set_instance_shader_parameter("phase",Vector4(frame,heat,opacity*retiring,angle))
+	if not _paths.is_empty(): _update_cut()

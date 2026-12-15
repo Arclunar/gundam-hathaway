@@ -31,6 +31,17 @@ func admit(effect:Node3D,lifetime:float,explosion:=false)->bool:
 func retire(item:Dictionary)->void:
 	var node=item.node.get_ref()
 	if is_instance_valid(node) and not node.is_queued_for_deletion():
+		# Keep retiring smoke outside the active budget for a shorter tail under pressure.
+		if node.has_method("fade_before_retire") and node.is_inside_tree():
+			var group := &"retiring_smoke"
+			var busy := get_tree().get_node_count_in_group(group) >= maxi(8,limit()/5)
+			node.add_to_group(group)
+			if busy:
+				node.fade_before_retire(1.25)
+			else:
+				node.fade_before_retire()
+			retired += 1
+			return
 		if node is Node3D:node.hide()
 		node.queue_free();retired+=1
 func prune()->void:

@@ -12,10 +12,14 @@ var _leg_position_written := {}
 # The movie knee is on the rear-facing thigh fairing in flight. The source
 # locomotion knee is lower and farther forward. Offset in rig space, in
 # skeleton units, from the stock Shin pivot to the flight joint.
-const KNEE_OFFSET := Vector3(0.0,0.0373,0.1873)
+const KNEE_OFFSET := Vector3(0.0,0.0812,0.1975)
 # Imported ankle bones lie well above the deployed feet. Pivot the entire
 # boot (toe, instep and heel) about the visible cuff in shin rest space.
 const ANKLE_OFFSET := Vector3(0.0,0.1554,0.3646)
+var _leg_rest := {}
+var _leg_global_rest := {}
+var _forward_time := 0.0
+const THRUST_CONFIRM_S := 0.12
 var _leg_pitch := 0.0
 var _leg_speed := 0.0
 var _leg_accel := Vector3.ZERO
@@ -39,6 +43,9 @@ var _vertical_pitch := 0.0
 var _vertical_pitch_speed := 0.0
 var _clip: Animation
 var _channels: Array[Dictionary] = []
+var _rotation_tracks := PackedInt32Array()
+var _position_tracks := PackedInt32Array()
+var _scale_tracks := PackedInt32Array()
 var _rotation_indices := PackedInt32Array()
 var _position_indices := PackedInt32Array()
 var _scale_bones := PackedInt32Array()
@@ -58,7 +65,11 @@ static func bind(body) -> FormWeld:
 		var idx:int = result._skel.find_bone(joint)
 		if idx >= 0: result._fixed_head.append(idx)
 	for joint in ["Thigh.L","Thigh.R","Shin.L","Shin.R","Foot.L","Foot.R"]:
-		result._leg_bones.append(result._skel.find_bone(joint))
+		var bone: int = result._skel.find_bone(joint)
+		result._leg_bones.append(bone)
+		if bone >= 0:
+			result._leg_rest[bone] = result._skel.get_bone_rest(bone)
+			result._leg_global_rest[bone] = result._skel.get_bone_global_rest(bone).basis.orthonormalized()
 	result._tail = result._skel.find_bone("TailStab")
 	if result._tail >= 0:
 		result._tail_rest = result._skel.get_bone_rest(result._tail).basis.orthonormalized().get_rotation_quaternion()
@@ -83,16 +94,21 @@ static func bind(body) -> FormWeld:
 		var index: int = result._idx.find(channel["bone"])
 		if channel["type"] == Animation.TYPE_ROTATION_3D:
 			result._rotation_indices.append(index)
+			result._rotation_tracks.append(channel["track"])
 			result._normal[index] = result._clip.rotation_track_interpolate(channel["track"],0.0).normalized()
 			result._cruise[index] = result._clip.rotation_track_interpolate(channel["track"],result._clip.length).normalized()
 		elif channel["type"] == Animation.TYPE_POSITION_3D:
 			result._position_indices.append(index)
+			result._position_tracks.append(channel["track"])
 			result._normal_pos[index] = result._clip.position_track_interpolate(channel["track"],0.0)
 			result._cruise_pos[index] = result._clip.position_track_interpolate(channel["track"],result._clip.length)
 		elif channel["type"] == Animation.TYPE_SCALE_3D:
 			result._scale_bones.append(channel["bone"])
+			result._scale_tracks.append(channel["track"])
 			result._normal_scale.append(result._clip.scale_track_interpolate(channel["track"],0.0))
 			result._cruise_scale.append(result._clip.scale_track_interpolate(channel["track"],result._clip.length))
+	result._bind_cuffs()
+	result._bind_tail_seats()
 	result._segments=TailSegments.new()
 	result._segments.bind(body.model_root,result._skel,result._tail,result._clip)
 	return result
@@ -110,13 +126,15 @@ func weld(morph: float, _ancestors_ok := true) -> void:
 		for i in _scale_bones.size(): _skel.set_bone_pose_scale(_scale_bones[i],scales[i])
 	else:
 		var time := _morph*_clip.length
-		for channel: Dictionary in _channels:
-			match channel["type"]:
-				Animation.TYPE_ROTATION_3D: _skel.set_bone_pose_rotation(channel["bone"],_clip.rotation_track_interpolate(channel["track"],time).normalized())
-				Animation.TYPE_POSITION_3D: _skel.set_bone_pose_position(channel["bone"],_clip.position_track_interpolate(channel["track"],time))
-				Animation.TYPE_SCALE_3D: _skel.set_bone_pose_scale(channel["bone"],_clip.scale_track_interpolate(channel["track"],time))
+		for i in _rotation_tracks.size():
+			_skel.set_bone_pose_rotation(_idx[_rotation_indices[i]], _clip.rotation_track_interpolate(_rotation_tracks[i],time).normalized())
+		for i in _position_tracks.size():
+			_skel.set_bone_pose_position(_idx[_position_indices[i]], _clip.position_track_interpolate(_position_tracks[i],time))
+		for i in _scale_tracks.size():
+			_skel.set_bone_pose_scale(_scale_bones[i], _clip.scale_track_interpolate(_scale_tracks[i],time))
 
 	for joint in _fixed_head: _skel.reset_bone_pose(joint)
+	_seat_tail_panels()
 	_apply_tail()
 	_apply_legs()
 	if mega_cannon != null: mega_cannon.apply(_morph if _recess_model else 0.0) # 12-12 美术师: shoulder cannons aim after the mixer, like the tail
@@ -151,6 +169,7 @@ func step_motion(delta: float) -> void:
 		tail_angles += _tail_speed*h
 		remaining -= h
 	# Write after the mechanical form curves; repeated welds cannot accumulate.
+	_seat_tail_panels()
 	_apply_tail()
 
 # Simulation provides filtered local acceleration; Classic samples it here.
@@ -164,7 +183,13 @@ func step_legs(acceleration:Vector3, delta:float, alive:bool) -> void:
 	while dt > 0.0:
 		var h := minf(dt,1.0/120.0)
 		_leg_accel = _leg_accel.lerp(force,1.0-exp(-h/LEG_FILTER_S))
-		var goal := smoothstep(20.0,175.0,-_leg_accel.z)
+		# Ignore brief thrust taps before committing to the rearward stroke.
+		# Release through the same spring, never reset the displayed angle.
+		if force.z < -20.0:
+			_forward_time = minf(THRUST_CONFIRM_S, _forward_time+h)
+		elif force.z > -10.0:
+			_forward_time = 0.0
+		var goal := smoothstep(20.0,175.0,-_leg_accel.z) if _forward_time >= THRUST_CONFIRM_S else 0.0
 		goal -= 0.03*smoothstep(25.0,165.0,_leg_accel.z)
 		goal += 0.035*clampf(-_leg_accel.y/200.0,-1.0,1.0)
 		goal = clampf(goal,-0.1,1.0)
@@ -175,6 +200,32 @@ func step_legs(acceleration:Vector3, delta:float, alive:bool) -> void:
 		_leg_speed = clampf(_leg_speed,-LEG_MAX_RATE,LEG_MAX_RATE)
 		_leg_pitch += _leg_speed*h
 		dt -= h
+
+# The outer knee shell was split across Thigh and Shin in the source rig.
+# These panels are thigh children, but share their cut edges with the shin.
+# Keep the authored form tracks and copy only the added cruise knee rotation.
+const CUFF_PANELS := [[38, 92], [65, 73, 91, 160]]
+var _cuffs: Array[PackedInt32Array] = []
+
+func _bind_cuffs() -> void:
+	for side in 2:
+		var panels := PackedInt32Array()
+		for part in CUFF_PANELS[side]:
+			var bone := _skel.find_bone("Movie_tripo_part_%d" % part)
+			if bone < 0 or _skel.get_bone_parent(bone) != _leg_bones[side]: continue
+			# Both channels must be restored by weld() before each correction.
+			var index := _idx.find(bone)
+			if _position_indices.has(index) and _rotation_indices.has(index):
+				panels.append(bone)
+		_cuffs.append(panels)
+
+func _rotate_cuff(side: int, pivot: Vector3, delta_basis: Basis) -> void:
+	var rotation := delta_basis.get_rotation_quaternion()
+	for panel in _cuffs[side]:
+		var point := _skel.get_bone_pose_position(panel)
+		_skel.set_bone_pose_position(panel, pivot + delta_basis * (point - pivot))
+		_skel.set_bone_pose_rotation(panel, (rotation * _skel.get_bone_pose_rotation(panel)).normalized())
+
 
 func _apply_legs() -> void:
 	var weight := smoothstep(0.60,1.0,_morph)
@@ -199,7 +250,10 @@ func _apply_legs() -> void:
 		# The authored cruise mesh already has its shins folded aft in
 		# bind space. Drive absolute orientations so the locomotion clip
 		# cannot keep folding them as speed builds. Keep the ankle welded.
-		var target := _skel.get_bone_rest(bone).basis.orthonormalized()
+		var bind_pose:Transform3D = _leg_rest[bone]
+		var rest := bind_pose.basis.orthonormalized()
+		var global_rest:Basis = _leg_global_rest[bone]
+		var target := rest
 		if i < 4:
 			var swing := clampf(_leg_pitch,-0.1,1.0)
 			# The movie thigh is already swept aft at rest. Tuck the shin
@@ -207,26 +261,53 @@ func _apply_legs() -> void:
 			var pitch := lerpf(-4.5,6.0,swing) if i<2 else lerpf(100.0,14.0,swing)
 			var side := -1.0 if i%2==0 else 1.0
 			var turn := Basis(Vector3.BACK,deg_to_rad(5.0*side))*Basis(Vector3.UP,deg_to_rad(10.0*side))
-			var goal := turn*Basis(Vector3.RIGHT,deg_to_rad(pitch))*_skel.get_bone_global_rest(bone).basis.orthonormalized()
+			var goal := turn*Basis(Vector3.RIGHT,deg_to_rad(pitch))*global_rest
 			var parent := _skel.get_bone_parent(bone)
 			target = _skel.get_bone_global_pose(parent).basis.orthonormalized().inverse()*goal
 		else:
-			var ankle:=_skel.get_bone_global_rest(bone).basis.orthonormalized()
-			var axis:=ankle.inverse()*Vector3.RIGHT
+			var axis:=global_rest.inverse()*Vector3.RIGHT
 			var extension:=deg_to_rad(lerpf(-26.0,0.0,clampf(_leg_pitch,0.0,1.0)))
 			target=target*Basis(axis,extension)
 		var pose := base.slerp(target.get_rotation_quaternion(),weight).normalized()
 		if i>=2:
 			# Rotate around the visible hinge without stretching either shell.
 			# Compensate the actual interpolated angle, including transitions.
-			var rest := _skel.get_bone_rest(bone).basis.orthonormalized()
-			var offset := _skel.get_bone_global_rest(bone).basis.orthonormalized().inverse()*(KNEE_OFFSET if i<4 else ANKLE_OFFSET)
-			var origin:Vector3 = _leg_origin[bone]
-			var corrected := origin + rest.slerp(Basis(base),1.0-weight)*offset - Basis(pose)*offset
+			var offset := global_rest.inverse()*(KNEE_OFFSET if i<4 else ANKLE_OFFSET)
+			# A locomotion clip can also key translation. Anchor the hinge to
+			# the rig in cruise, blending back to the live clip during unfolding.
+			var origin:Vector3 = _leg_origin[bone].lerp(bind_pose.origin,weight)
+			var initial := rest.slerp(Basis(base), 1.0 - weight)
+			var pivot := origin + initial * offset
+			var corrected := pivot - Basis(pose) * offset
+			if i < 4:
+				_rotate_cuff(i - 2, pivot, Basis(pose) * initial.inverse())
 			_skel.set_bone_pose_position(bone,corrected)
 			_leg_position_written[bone]=corrected
 		_skel.set_bone_pose_rotation(bone,pose)
 		_leg_written[bone]=pose
+
+# Measured longitudinal offsets (metres) of the separate tail shells in
+# form_on. Keep their tracks, but seat them at one root before tail pitch.
+const TAIL_AFT_M := {0:4.577, 7:4.769, 37:4.258, 43:2.089, 81:2.259,
+	99:4.813, 113:2.257, 125:2.173, 150:4.905}
+var _tail_seats: Dictionary = {}
+
+func _bind_tail_seats() -> void:
+	if _tail < 0: return
+	var to_local := _skel.get_bone_global_rest(_tail).basis.inverse()
+	for part in TAIL_AFT_M:
+		var bone := _skel.find_bone("Movie_tripo_part_%d" % part)
+		if bone < 0 or _skel.get_bone_parent(bone) != _tail: continue
+		if not _position_indices.has(_idx.find(bone)): continue
+		_tail_seats[bone] = to_local * Vector3(0.0, -0.28, 1.18 - float(TAIL_AFT_M[part])) / 32.53
+
+func _seat_tail_panels() -> void:
+	# weld() has just restored the original keyed positions, including endpoints.
+	var weight := smoothstep(0.0, 1.0, _morph)
+	if weight == 0.0: return
+	for bone: int in _tail_seats:
+		var offset: Vector3 = _tail_seats[bone]
+		_skel.set_bone_pose_position(bone, _skel.get_bone_pose_position(bone) + offset * weight)
 
 func _apply_tail() -> void:
 	if _tail < 0 or not _skel_alive(): return

@@ -63,6 +63,79 @@ static func desired_px(camera: Camera3D, player) -> Vector2:
 	if camera.is_position_behind(player.desired_aim_point): return Vector2.INF
 	return camera.unproject_position(player.desired_aim_point)
 
+# Per HUD, in logical canvas pixels. Keep a slot relative to the moving
+# marker instead of smoothing in screen coordinates through another label.
+class LabelLayout:
+	var boxes: Array[Rect2] = []
+	var avoid: Array[Rect2] = []
+	var _slots := {}
+	var _previous := {}
+
+	func begin() -> void:
+		boxes.clear()
+		avoid.clear()
+		_previous = _slots
+		_slots = {}
+
+	func _clear(rect: Rect2, clearance := 0.0) -> bool:
+		var padded := rect.grow(clearance)
+		for used in boxes:
+			if padded.intersects(used): return false
+		for used in avoid:
+			if rect.intersects(used): return false
+		return true
+
+	func reserve(key: int, anchor: Vector2, preferred: Vector2, extent: Vector2, screen: Vector2) -> Rect2:
+		var size := extent.ceil() + Vector2(8,6)
+		var limit := screen - size - Vector2(3,3)
+		if limit.x < 3.0 or limit.y < 3.0: return Rect2()
+		var base := (preferred - Vector2(4,3)).clamp(Vector2(3,3),limit)
+		var left := clampf(2.0*anchor.x - preferred.x - size.x, 3.0, limit.x)
+		var prior: int = _previous.get(key,0)
+		# Release a displaced slot once the home row has extra clearance
+		# between labels. Never pin a callout more than two rows away.
+		if prior >= 10 or (prior != 0 and _clear(Rect2(base,size),size.y*0.45)):
+			prior = 0
+		var stride := size.y + 2.0
+		for attempt in range(-1, 4*(boxes.size()+avoid.size()+1)):
+			var slot := prior if attempt == -1 else attempt
+			if attempt >= 0 and slot == prior: continue
+			var row := floori((slot+2)/4.0) * (-1 if slot%4>=2 else 1)
+			var pos := Vector2(base.x if slot%2==0 else left,base.y+row*stride)
+			if pos.y < 3.0 or pos.y > limit.y: continue
+			var rect := Rect2(pos,size)
+			if _clear(rect):
+				boxes.append(rect)
+				_slots[key] = slot
+				return rect
+		# A very dense group near an edge may exhaust both adjacent columns.
+		for y in range(3,int(limit.y)+1,int(stride)):
+			for x in range(3,int(limit.x)+1,int(size.x)+2):
+				var rect := Rect2(Vector2(x,y),size)
+				if _clear(rect):
+					boxes.append(rect)
+					return rect
+		return Rect2()
+
+static func _label(h, key:int, anchor:Vector2, offset:Vector2, text:String, fs:int, color:Color, second:="") -> void:
+	var font:Font=h._font
+	var extent:=font.get_string_size(text,HORIZONTAL_ALIGNMENT_LEFT,-1,fs)
+	var line:=ceilf(maxf(extent.y,fs*1.2))
+	if not second.is_empty():
+		extent.x=maxf(extent.x,font.get_string_size(second,HORIZONTAL_ALIGNMENT_LEFT,-1,fs).x)
+		extent.y+=line
+	var ascent:=Vector2(0,font.get_ascent(fs))
+	var box:Rect2=h.marker_layout.reserve(key,anchor,anchor+offset-ascent,extent,h.size)
+	if not box.has_area(): return
+	var pos:=box.position+Vector2(4,3)+ascent
+	if (pos-anchor-offset).length_squared()>fs*fs:
+		var edge:=anchor.clamp(box.position,box.end)
+		var dir:=anchor.direction_to(edge)
+		if edge.distance_to(anchor)>fs:
+			h.draw_line(anchor+dir*fs,edge,Color(color,0.42),1.0,true)
+	h._text(pos,text,fs,color)
+	if not second.is_empty(): h._text(pos+Vector2(0,line),second,fs,Color(INK,0.85))
+
 ## hud._draw_target() for the Simulation player: every track gets a marker; the lock target adds frame + tag.
 static func targets(h) -> void:
 	var p = h.player
@@ -78,16 +151,36 @@ static func targets(h) -> void:
 	var reticle := desired_px(h.camera, p)
 	var hover = hovered(h.camera, p, reticle, f) if reticle.is_finite() else null
 	var fs := maxi(12, roundi(17.0 * f * 2.0))
+	var layout: LabelLayout = h.marker_layout
+	if not h.uses_third_person_hud() and h._compact_cockpit():
+		for panel: Rect2 in h._cockpit_readouts.readout_layout(h).values():
+			layout.avoid.append(panel.grow(3.0))
+	if reticle.is_finite():
+		var safe := Vector2.ONE * (60.0 * f)
+		layout.avoid.append(Rect2(reticle-safe, safe*2.0))
+	# Project once and reserve all triangle centres before laying out names.
+	var projected := []
+	var half := Vector2.ONE * MARKER_HALF_4K * f
+	var screen: Rect2 = Rect2(Vector2.ZERO, h.size)
 	if p.get("targeting") != null:
 		for key in p.targeting.tracks:
 			var tr: Dictionary = p.targeting.tracks[key]
 			var u = tr.unit.get_ref()
-			if u == null or not u.alive or u == tgt or not h._visible(u.global_position): continue
+			if u == null or not u.alive or not h._visible(u.global_position): continue
 			var at: Vector2 = h._project(u.global_position)
+			if not screen.has_point(at): continue
+			layout.avoid.append(Rect2(at-half, half*2.0))
+			if u == tgt: continue
 			put(h, "hover" if u == hover else "far", at, f)
-			var tid := int(tr.get("id", 0))
-			var label: String = ("MS-%02d" if tr.identified else "UNKNOWN-%02d") % tid
-			h._text(at + Vector2(25, 50) * f, "%s  %s" % [label, dist_text(tr.get("distance", 0.0))], fs, Color(LABEL, 0.9))
+			projected.append([tr,at])
+	_primary(h,p,tgt,locked,semi,assist_locked,f,fs)
+	for item in projected:
+		var tr: Dictionary = item[0]
+		var tid := int(tr.get("id", 0))
+		var label: String = ("MS-%02d" if tr.identified else "UNKNOWN-%02d") % tid
+		_label(h, tid, item[1], Vector2(58, 50) * f, "%s  %s" % [label, dist_text(tr.get("distance", 0.0))], fs, Color(LABEL, 0.9))
+
+static func _primary(h,p,tgt,locked:bool,semi:bool,assist_locked:bool,f:float,fs:int) -> void:
 	if tgt == null: return
 	var at:Vector2 = h._project(tgt.global_position) if h._visible(tgt.global_position) else Vector2.INF
 	if not Rect2(Vector2.ZERO,h.size).has_point(at):
@@ -104,7 +197,7 @@ static func targets(h) -> void:
 				break
 	var dist_str := dist_text(h.lock.range_to_target())
 	if not semi:
-		h._text(at + Vector2(55, 70) * f, "%s  %s" % [name, dist_str], fs, Color(LABEL, 0.95))
+		_label(h, -1, at, Vector2(55, 70) * f, "%s  %s" % [name, dist_str], fs, Color(LABEL, 0.95))
 		return
 	# Lock frame: 4x the marker (~89 px@4K) clamped to 400-920 px -> 400 px; locks in from 1.25x over 180 ms.
 	var k := 400.0 / 920.0
@@ -114,8 +207,7 @@ static func targets(h) -> void:
 	put(h, "frame_locked" if assist_locked else "frame_search", at, f, k)
 	var tag_at := at + Vector2(430.0 * k + 80.0, -460.0 * k + 60.0) * f  # diamond just outside the top-right corner
 	put(h, "tag", tag_at, f, 0.6)
-	h._text(tag_at + Vector2(150, 10) * f * 0.6, name, fs, Color(LABEL, 0.95))
-	h._text(tag_at + Vector2(150, 10) * f * 0.6 + Vector2(0, fs * 1.2), dist_str, fs, Color(INK, 0.85))
+	_label(h, -1, tag_at, Vector2(150, 10)*f*0.6, name, fs, Color(LABEL, 0.95), dist_str)
 
 ## 用户 12-10：不制导的直线弹（古斯塔夫火箭弹 / 腕部榴弹，target = null）也画三角框——
 ## 条件：敌方打的、正在接近、按当前直线航迹会从柯西 UNGUIDED_MISS_HULLS 个机体半径内穿过。打偏的不画。
@@ -201,11 +293,12 @@ static func missiles(h, threat_list: Array, sel) -> void:
 		var is_engaged: bool = engaged.has(m)
 		# 已有拦截弹咬着：三角框调暗 + 绿色 ICPT 标签，读作"这枚有人管了"
 		_missile_frame(h,mp,f,rot,is_tracked,ENGAGED_ALPHA if is_engaged else 1.0)
+		if not Rect2(Vector2.ZERO,h.size).has_point(mp): continue
 		if is_engaged:
-			h._text(mp + Vector2(-60, 70) * f, "ICPT", maxi(12, roundi(30.0 * f)), ENGAGED_COLOR)
+			_label(h, m.get_instance_id(), mp, Vector2(-60, 70) * f, "ICPT", maxi(12, roundi(30.0 * f)), ENGAGED_COLOR)
 		if is_tracked:
 			var d: float = h.player.global_position.distance_to(m.global_position)
-			h._text(mp + Vector2(80, -60) * f, "MSL  " + dist_text(d), maxi(12, roundi(34.0 * f)), Color(INK, 0.9))
+			_label(h, -m.get_instance_id(), mp, Vector2(80, -60) * f, "MSL  " + dist_text(d), maxi(12, roundi(34.0 * f)), Color(INK, 0.9))
 
 
 # One wing of each stepped chevron, traced in 1080p coordinates from

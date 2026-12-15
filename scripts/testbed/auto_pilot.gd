@@ -1,0 +1,157 @@
+extends RefCounted
+## Generates ordinary player commands. No transforms, ammo or damage writes.
+const Command = preload("res://scripts/simulation/control_command.gd")
+var state := "搜索"
+var target: FlightBody
+var _scan := 0.0
+var _time := 0.0
+var _side := 1.0
+var _dodge := 0.0
+var _flare := 0.0
+var _secondary := 0.0
+var _cooling := false
+var _travel := false
+var _clear := false
+var _avoid := Vector3.ZERO
+var _burst_wait := 0.0
+
+func _choose(p: PlayerController, sim: bool) -> void:
+	var best := -INF
+	var pick: FlightBody
+	var here := p.global_position
+	for candidate in Game.live_hostiles_of(p):
+		var unit := candidate as FlightBody
+		if not is_instance_valid(unit) or not unit.alive or unit.is_unlockable(): continue
+		var offset: Vector3 = unit.global_position - here
+		var score := 1.5 / (1.0 + offset.length() / 850.0)
+		score += 0.55 * p.forward().dot(offset.normalized())
+		if is_instance_valid(target) and unit == target: score += 0.55
+		if unit == p.lock.target: score += 0.22
+		if sim and p.targeting.visible.has(unit): score += 0.8
+		if unit.hp_ratio() < 0.28: score += 0.32
+		if score > best:
+			best = score
+			pick = unit
+	target = pick
+	_clear = false
+	_avoid = Vector3.ZERO
+	var space := p.get_world_3d().direct_space_state
+	if is_instance_valid(target):
+		if sim:
+			_clear = p.targeting.visible.has(target)
+		else:
+			var sight := PhysicsRayQueryParameters3D.create(here, target.global_position)
+			sight.exclude = [p.get_rid(), target.get_rid()]
+			_clear = space.intersect_ray(sight).is_empty()
+	var v := p.velocity
+	if v.length_squared() > 400.0:
+		var ahead := PhysicsRayQueryParameters3D.create(here, here + v * (0.65 + v.length() / 200.0), 1)
+		ahead.exclude = [p.get_rid()]
+		var hit := space.intersect_ray(ahead)
+		if not hit.is_empty(): _avoid = hit.normal
+
+func sample(p: PlayerController, dt: float, sim := true):
+	var cmd := Command.new()
+	cmd.tick_id = Engine.get_physics_frames()
+	if not is_instance_valid(p.lock): return cmd
+	_time += dt
+	_scan -= dt
+	_secondary -= dt
+	_flare -= dt
+	_dodge -= dt
+	_burst_wait -= dt
+	if _scan <= 0.0:
+		_scan = 0.15
+		_choose(p, sim)
+	var gustav := p.profile.id == SuitProfile.Id.GUSTAV00
+	var mounted := gustav and p.has_pedal()
+	var contacts := p.threats()
+	if not contacts.is_empty():
+		var urgency := float(contacts[0].get("tti", INF))
+		cmd.defend_held = true
+		if urgency < 1.6 and _dodge <= 0.0:
+			_side *= -1.0
+			_dodge = 1.2
+			if _flare <= 0.0:
+				cmd.flare_pressed = true
+				_flare = 2.5
+	var here := p.global_position
+	var v := p.velocity
+	var wanted := Vector3.ZERO
+	var face := p.forward()
+	var danger := _dodge > 0.0
+	var ground := FlightBody.map_has_ground()
+	var low := ground and here.y < 125.0 + pow(maxf(-v.y, 0.0), 2.0) / 150.0
+	if sim:
+		if p.combat.heat >= 0.78: _cooling = true
+		if p.combat.heat < 0.28: _cooling = false
+		cmd.reload_requested = p.combat.ammo == 0 or (not _clear and p.combat.ammo < p.combat.capacity / 3.0)
+	if is_instance_valid(target) and target.alive and not target.is_queued_for_deletion():
+		var offset := target.global_position - here
+		var distance := offset.length()
+		face = offset.normalized()
+		var lateral := face.cross(Vector3.UP).normalized()
+		var visible: bool = p.targeting.visible.has(target) if sim else _clear
+		if visible and target != p.lock.target:
+			if sim:
+				cmd.pilot_track = p.targeting.tracks.get(target.get_instance_id(), {}).get("id", 0)
+			else:
+				p.lock.select_target(target)
+		var recovering: bool = sim and (p.combat.reload_left > 0.0 or _cooling)
+		var spacing := 950.0 if recovering else (600.0 if gustav else 470.0)
+		var close := distance < spacing * 0.65
+		var far := distance > spacing * 1.65
+		state = "拉开距离" if close or recovering else ("追击" if far else "侧移")
+		wanted = face * clampf((distance - spacing) * 0.65, -200.0, 340.0)
+		wanted += target.velocity.limit_length(150.0) * 0.55
+		wanted += lateral * _side * (45.0 if far else 115.0)
+		wanted.y += 40.0 * sin(_time * 1.4)
+		if danger:
+			wanted += lateral * _side * 220.0 + Vector3.UP * 75.0
+			state = "规避"
+		if distance > 960.0: _travel = true
+		elif distance < 650.0: _travel = false
+		cmd.cruise = not gustav and (_travel or danger)
+		cmd.boost = danger or far or close
+		var aligned := p.forward().dot(face)
+		if visible and p.lock.target == target and not low and _avoid.is_zero_approx():
+			var good := aligned > (0.998 if mounted else 0.96)
+			cmd.primary_held = good and (mounted or not recovering)
+			if sim and not mounted:
+				if p.combat.mode == p.combat.Mode.BURST and cmd.primary_held and _burst_wait <= 0.0:
+					cmd.primary_pressed = true
+					_burst_wait = 0.72
+				if p.combat.mode == p.combat.Mode.CHARGE and p.combat.charge > 0.72 and good:
+					cmd.primary_held = false
+					cmd.primary_released = true
+			if aligned > 0.90 and _secondary <= 0.0 and p.lock.is_locked():
+				if mounted: cmd.missile_single = true
+				elif not gustav:
+					cmd.missile_salvo = not sim or p.salvo_charges > 0
+					cmd.funnel_pressed = not cmd.missile_salvo
+				_secondary = 3.5
+			if p.profile.id == SuitProfile.Id.PENELOPE:
+				cmd.shield_held = sim and good and recovering and p.mega_cd_left <= 0.0
+			else:
+				cmd.shield_held = danger and not mounted
+			cmd.vulcan_held = not mounted and aligned > 0.98 and distance < 240.0 and not danger
+	else:
+		state = "搜索"
+		face = p.forward().rotated(Vector3.UP, 0.4)
+		cmd.brake = v.length() > 30.0
+	if low or not _avoid.is_zero_approx():
+		state = "避障"
+		cmd.brake = false
+		cmd.boost = true
+		wanted = _avoid * 280.0 + Vector3.UP * 200.0
+		if low: wanted.y = maxf(200.0, wanted.y)
+		face = wanted.normalized()
+	var local := p.global_basis.inverse() * face
+	var up := p.global_basis.inverse() * Vector3.UP
+	var pitch := atan2(local.y, Vector2(local.x, local.z).length())
+	var yaw := atan2(-local.x, -local.z)
+	cmd.rotation = Vector3(pitch * 2.0, yaw * 2.0, -up.x * 0.6).limit_length(1.0)
+	var thrust := p.global_basis.inverse() * ((wanted - v) / 85.0 + wanted / 450.0).limit_length(1.0)
+	cmd.translation = Vector3(thrust.x, 0.0, thrust.z)
+	cmd.vertical = thrust.y
+	return cmd

@@ -3,18 +3,23 @@ var body
 
 func sample(tick_id: int, delta: float, maximum_rate: float):
 	var cmd=super.sample(tick_id,delta,maximum_rate)
+	constrain(cmd, delta)
+	return cmd
+
+func constrain(cmd, delta: float) -> void:
 	cmd.cruise=false
 	cmd.flak_pressed=false
 	cmd.intercept_pressed=false
 	cmd.intercept_held=false
 	cmd.missile_salvo=false
-	cmd.missile_single=false
+	if not cmd.pilot_deck: cmd.missile_single=false
 	cmd.missile_stream=false
 	cmd.funnel_pressed=false
 	cmd.funnel_held=false
 	cmd.saber_pressed=false
 	cmd.rifle_mode_step=0
 	if is_instance_valid(body) and body.has_pedal():
+		if cmd.pilot_deck: return
 		body.deck_trigger=cmd.primary_held or cmd.primary_pressed
 		body.deck_launch=body.deck_edge
 		body.deck_edge=false
@@ -28,4 +33,3 @@ func sample(tick_id: int, delta: float, maximum_rate: float):
 		cmd.boost=false
 	elif is_instance_valid(body) and body.map_has_atmosphere() and not cmd.brake and (cmd.translation!=Vector3.ZERO or cmd.vertical!=0):
 		body.thrust_left=maxf(0.0,body.thrust_left-delta)
-	return cmd

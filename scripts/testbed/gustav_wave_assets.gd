@@ -43,6 +43,7 @@ func prepare(host, count: int, policy: String) -> void:
 		ai.profile = _profile
 		ai.team = 1
 		ai.standby = true
+		ai.use_rig_nav_lights = not host.simulation_mode
 		ai.process_mode = Node.PROCESS_MODE_DISABLED
 		ai.collision_layer = 0
 		ai.collision_mask = 0

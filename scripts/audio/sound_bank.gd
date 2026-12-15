@@ -28,7 +28,7 @@ const SFX := {
 	"xi_beam_rifle": "res://assets/arts/sound/光束发射.wav",
 	"xi_missile_launch": "res://assets/arts/sound/导弹发射打雷声_1.wav", # 12-08 user thunder; played as the variants
 	# ---- 爆炸 ----
-	# 这三条**不是"三档大小"**，而是三种不同的用途（用户指定）：
+	# 近远场导弹、机体空爆和坠地殉爆各有独立录音。
 	#   boom_m = 远处导弹爆炸    boom_s = 近处导弹爆炸    boom_l = 机体爆炸
 	# M 与 S 是同一件事的两版录音（远场 / 近场），
 	# 所以要在播放前按"离镜头多远"二选一 —— 靠音量衰减糊不过去，
@@ -36,6 +36,7 @@ const SFX := {
 	"boom_s": "boom_s.mp3",   ## 近处导弹爆炸
 	"boom_m": "boom_m.mp3",   ## 远处导弹爆炸
 	"boom_l": "boom_l.mp3",   ## 机体爆炸（击坠）
+	"boom_cookoff": "boom_cookoff.mp3",  ## 坠地初爆与二次殉爆共用一条连续音轨
 	# ---- 警报（三种，用在不同的警报提示上，不只是"被锁定"）----
 	"alarm_lock": "alarm1.ogg",        ## 敌机锁定了你
 	"alarm_missile": "alarm2.ogg",     ## 有导弹在追你
@@ -419,6 +420,7 @@ const MAX_VOICES := {
 	"missile_3d": 4,
 	"boom_s": 4, # R7-H: 12 missiles hitting together held Master on the -1 dB limiter for 0.7 s
 	"boom_m": 4,
+	"boom_cookoff": 3,
 }
 
 static func max_voices(name: String) -> int:
@@ -468,6 +470,7 @@ const GAIN_DB := {
 	# salvo hitting together sat on the Master -1 dB limiter; -5 / -4 dB gives the stack headroom.
 	"boom_s": -5.0,
 	"boom_l": -4.0,
+	"boom_cookoff": -4.0,
 }
 
 ## 导弹爆炸"近 / 远"的分界距离（米）。

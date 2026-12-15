@@ -2441,7 +2441,7 @@ func _on_net_fire(kind: String, origin: Vector3, dir: Vector3) -> void:
 			if shooter.model_fsm!=null: shooter.model_fsm.interrupt_melee()
 			shooter.melee_hit_reaction.trigger_direction(shooter,dir)
 		"beam":
-			var shot := Projectile.beam(projectiles, origin, dir, shooter, 0.0,
+			var shot := Projectile.rifle_beam(projectiles, origin, dir, shooter, 0.0,
 				shooter.profile.beam_color(), SuitProfile.RIFLE_DEFAULT_RANGE,
 				shooter.profile.rifle_scale, shooter.profile.rifle_steady_speed)
 			shot.visual_only = true

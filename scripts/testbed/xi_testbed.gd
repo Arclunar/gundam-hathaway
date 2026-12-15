@@ -1,6 +1,6 @@
 extends Node3D
 ## XI-only playable fixture. Reuses production simulation, world, camera and HUD.
-## No Main, menu, campaign, opponent, or alternate suit is instantiated.
+## No Main, main menu, campaign, opponent, or alternate suit is instantiated.
 var world: WorldBuilder
 var player: PlayerController
 var chase: ChaseCamera
@@ -9,6 +9,8 @@ var hud: FlightHUD
 var projectiles: Node3D
 var units: Node3D
 var banner: Label
+var _manual_help := false
+var replay_free := false
 var build_id := "" # E10: git short hash (+"*" when the tree has local changes), shown on the banner
 
 ## E10: which build is running. git may be missing (exported build) -> "unknown".
@@ -39,6 +41,8 @@ var enemy_shots := 0
 var player_hits := 0
 var hit_reactions := 0
 var launch_settings: Dictionary = {}
+var launch_args := PackedStringArray()
+var _from_sortie := false
 var enemy_label := "古斯塔夫00"
 @export var alarm_range := 3000.0 # m, V2-01 auto alarm distance
 const ALARM_APPROACH_HOLD_S := 0.5 # s, enemy must keep closing inside alarm_range
@@ -58,6 +62,12 @@ var total_damage_dealt := 0.0
 var _session_elapsed := 0.0
 var _wave_respawn_left := -1.0
 var scoreboard_open := false
+const PausePage := preload("res://scripts/testbed/flight_pause_menu.gd")
+var _pause_menu: PausePage
+var _cel_post: MeshInstance3D
+var _pilot_status: Label
+var _previous_lights := Settings.EffectLighting.FULL
+var _previous_closeups := true
 var _scoreboard_root: Control
 var _scoreboard_body: Label
 const ENEMY_MIN_SEPARATION := 80.0 # m, Gustavs dogfight outside this (cockpit view stays clear)
@@ -75,8 +85,28 @@ const Replay := preload("res://scripts/testbed/replay.gd")
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	Settings.begin_isolated()
+	if (not Settings.automated or "--manual-display" in OS.get_cmdline_user_args()) and not Settings.fullscreen and "--resolution" not in OS.get_cmdline_args():
+		Settings.resolution_index = Settings.RESOLUTIONS.size()-1
+		Settings.apply_display()
+	# 测试与回放共用高画质预设，仅在隔离配置中生效。
+	Settings.set_quality_preset(2)
+	_previous_lights = Settings.effect_lighting
+	_previous_closeups = Settings.contact_closeups
+	Settings.effect_lighting = Settings.EffectLighting.OFF
+	Settings.contact_closeups = false
 	Settings.first_person = true
 	var args := OS.get_cmdline_user_args()
+	_from_sortie = "--sortie" in args
+	if _from_sortie:
+		set_process(false)
+		set_process_input(false)
+		var menu := preload("res://scripts/testbed/sortie_menu.gd").new()
+		add_child(menu)
+		args = await menu.depart
+		menu.queue_free()
+		set_process(true)
+		set_process_input(true)
+	launch_args = args
 	smoke = "--smoke" in args
 	focus_free = Settings.automated # R-NC: single source (Settings.is_automated_args)
 	simulation_mode = "--simulation" in args
@@ -94,9 +124,12 @@ func _ready() -> void:
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(out_dir))
 	DisplayServer.window_set_title(("GUSTAV 00 / " if _gustav_player() else "XI / ") + MapDef.by_id(launch_settings.map).name_cn)
 	Game.reset()
-	Replay.setup(self) # 12-11 --record / --replay <file>: seed + recorder / player node
+	Replay.setup(self) # 12-11 --record / --replay <file>: movie recorder / viewer
+	if Replay.mode == "play":
+		Settings.first_person = false
+		_manual_help = true
 	if enemies_enabled: Game.match_mode = Game.MatchMode.ENDLESS
-	if enemies_enabled and "--perf-no-warmup" not in args: preload("res://scripts/testbed/combat_warmup.gd").run() # 12-10 first-shot hitch
+	if Replay.mode != "play" and enemies_enabled and "--perf-no-warmup" not in args: preload("res://scripts/testbed/combat_warmup.gd").run() # 12-10 first-shot hitch
 	Game.active_suit = SuitProfile.Id.GUSTAV00 if _gustav_player() else SuitProfile.Id.XI
 	Game.active_map = MapDef.by_id(launch_settings.map)
 	Game.active_time_of_day = Game.active_map.time_of_day
@@ -115,11 +148,13 @@ func _ready() -> void:
 	if simulation_mode: projectiles.set_meta(&"simulation_flare_roll", true)
 	projectiles.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(projectiles)
-	if enemies_enabled and "--perf-no-warmup" not in args: preload("res://scripts/testbed/combat_warmup.gd").fx.call_deferred(projectiles) # after _ready: parent busy adding children before that
+	if Replay.mode != "play" and enemies_enabled and "--perf-no-warmup" not in args: preload("res://scripts/testbed/combat_warmup.gd").fx.call_deferred(projectiles) # after _ready: parent busy adding children before that
 	chase = preload("res://scripts/simulation/simulation_camera.gd").new()
 	chase.first_person = Settings.first_person
 	chase.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(chase)
+	Settings.changed.connect(_sync_cel_post)
+	_sync_cel_post()
 	var layer := CanvasLayer.new()
 	add_child(layer)
 	hud = FlightHUD.new()
@@ -136,11 +171,34 @@ func _ready() -> void:
 	help_layer.add_child(banner)
 	weapon_overlay = preload("res://scripts/simulation/weapon_hud.gd").new()
 	help_layer.add_child(weapon_overlay)
+	if Replay.mode == "play":
+		banner.hide()
+		weapon_overlay.show_status_text = false
 	var score_layer := CanvasLayer.new()
 	score_layer.layer = 120
 	add_child(score_layer)
 	_build_scoreboard(score_layer)
+	_pilot_status = Label.new()
+	_pilot_status.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_pilot_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_pilot_status.add_theme_color_override("font_color", Color("90e2ff"))
+	_pilot_status.add_theme_color_override("font_outline_color", Color.BLACK)
+	_pilot_status.add_theme_constant_override("outline_size", 5)
+	_pilot_status.add_theme_font_size_override("font_size", 19)
+	score_layer.add_child(_pilot_status)
+	_pilot_status.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_pilot_status.offset_left = -200
+	_pilot_status.offset_right = 200
+	_pilot_status.offset_top = 44
+	_pilot_status.hide()
+	_pause_menu = PausePage.new()
+	_pause_menu.pilot_requested.connect(_set_pilot)
+	score_layer.add_child(_pause_menu)
+	_pause_menu.resume_requested.connect(_set_pause_menu.bind(false))
+	if _from_sortie:
+		_pause_menu.enable_sortie_return(_return_to_sortie)
 	_spawn_player()
+	if Replay.mode == "play": Replay.current.begin_movie()
 	await _frames(10)
 	if not is_instance_valid(player) or not is_instance_valid(hud.player) or chase.target != player or (simulation_mode and not player.simulation_ready):
 		banner.text = "启动失败：玩家、相机或 HUD 初始化失败，请查看 Godot 日志。"
@@ -215,19 +273,30 @@ func _ready() -> void:
 		if simulation_mode: await _flight_smoke_run()
 		else: await _smoke_run()
 
+func _return_to_sortie() -> void:
+	if resetting: return
+	if Replay.mode == "record":
+		Replay.current.save()
+		if Replay.mode == "record": return
+	resetting = true
+	get_tree().paused = false
+	get_tree().reload_current_scene()
+
 func _gustav_player() -> bool:
-	return simulation_mode and "--player-gustav" in OS.get_cmdline_user_args()
+	return simulation_mode and "--player-gustav" in launch_args
 
 func _spawn_player() -> void:
-	player = preload("res://scripts/simulation/gustav_simulation_player.gd").new() if _gustav_player() else (preload("res://scripts/simulation/xi_simulation_player.gd").new() if simulation_mode else PlayerController.new())
+	player = preload("res://scripts/simulation/gustav_simulation_player.gd").new() if _gustav_player() else (preload("res://scripts/simulation/xi_simulation_player.gd").new() if simulation_mode else preload("res://scripts/testbed/classic_test_player.gd").new())
 	player.name = "GustavPlayer" if _gustav_player() else "XiPlayer"
-	player.profile = preload("res://scripts/simulation/gustav_simulation_player.gd").player_profile() if _gustav_player() else (SuitProfile.penelope() if "--penelope" in OS.get_cmdline_user_args() else SuitProfile.xi()) # independent fresh player instance
+	player.profile = preload("res://scripts/simulation/gustav_simulation_player.gd").player_profile() if _gustav_player() else (SuitProfile.penelope() if "--penelope" in launch_args else SuitProfile.xi()) # independent fresh player instance
 	if simulation_mode and player.profile.id == SuitProfile.Id.PENELOPE:
 		player.profile.model_path = preload("res://scripts/flight/penelope_movie_motion.gd").TEST_MODEL
 	player.team = 0
 	player.is_player = true
 	player.display_name = player.profile.display_name
 	player.projectile_container = projectiles
+	# Simulation models do not share the placeholder wing and backpack anchors.
+	player.use_rig_nav_lights = not simulation_mode
 	units.add_child(player)
 	player.global_position = Vector3(3000, 1800, 1500)
 	if launch_settings.map != MapDef.Id.PACIFIC:
@@ -250,6 +319,9 @@ func _spawn_player() -> void:
 	Game.register_lock(player, lock)
 	chase.set_target(player)
 	player.setup_refs(lock, chase)
+	if Replay.mode == "play":
+		player.set_process_input(false)
+		player.set_replay_observer(replay_free)
 	FlightHUD.classic_key_hints = not simulation_mode
 	hud.setup(player, chase, lock)
 	weapon_overlay.host = player
@@ -257,7 +329,7 @@ func _spawn_player() -> void:
 	Game.set_phase(Game.Phase.FIGHT)
 	if _gustav_player():
 		player.platform_enabled=launch_settings.get("player_pedal",true)
-		player.start_player_pedal()
+		if Replay.mode != "play": player.start_player_pedal()
 		player.show_prop(gustav_prop)
 	if enemies_enabled:
 		player.invincible = not _gustav_player() # hits still give feedback (flash, damaged signal) but never reduce hp
@@ -309,7 +381,11 @@ func _spawn_wave_staggered() -> void:
 		var paired := is_instance_valid(board) and board.riders.size() == 2
 		if paired and i % 2 == 0: continue
 		for step in (2 if paired else 1):
-			await get_tree().process_frame
+			if Replay.mode != "":
+				await get_tree().physics_frame
+				while get_tree().paused and epoch == wave_epoch: await get_tree().physics_frame
+			else:
+				await get_tree().process_frame
 			if epoch!=wave_epoch or resetting or not enemies_enabled: return
 
 var _wave_dir := Vector3.FORWARD # direction of the current wave (picked by its first enemy)
@@ -333,8 +409,8 @@ func _spawn_enemy(i: int) -> void:
 		if i == 0 and not upgraded and not suit.model_path.is_empty():
 			var model_path := preload("res://scripts/flight/low_texture_models.gd").resolve_model(suit.model_path)
 			if ResourceLoader.exists(model_path): _wave_model = load(model_path) as PackedScene
-		var use_board:bool=upgraded and launch_settings.get("enemy_pedal","PAIR")!="OFF" and (not focus_free or "--sfs-check" in OS.get_cmdline_user_args()) and not " ".join(OS.get_cmdline_user_args()).contains("-smoke")
-		var cooperative:bool=upgraded and launch_settings.count>=2 and launch_settings.get("gustav_team",false) and (not focus_free or "--gustav-team" in OS.get_cmdline_user_args() or "--sfs-check" in OS.get_cmdline_user_args())
+		var use_board:bool=Replay.mode != "play" and upgraded and launch_settings.get("enemy_pedal","PAIR")!="OFF" and (not focus_free or "--sfs-check" in OS.get_cmdline_user_args()) and not " ".join(OS.get_cmdline_user_args()).contains("-smoke")
+		var cooperative:bool=Replay.mode != "play" and upgraded and launch_settings.count>=2 and launch_settings.get("gustav_team",false) and (not focus_free or "--gustav-team" in OS.get_cmdline_user_args() or "--sfs-check" in OS.get_cmdline_user_args())
 		if cooperative and not is_instance_valid(gustav_team):
 			gustav_team=preload("res://scripts/testbed/gustav_team.gd").new()
 			gustav_team.process_physics_priority=-1
@@ -349,6 +425,7 @@ func _spawn_enemy(i: int) -> void:
 		ai.display_name = suit.display_name
 		ai.min_separation = ENEMY_MIN_SEPARATION if suit.id == SuitProfile.Id.GUSTAV00 and not upgraded else 0.0
 		ai.projectile_container = projectiles
+		ai.use_rig_nav_lights = not simulation_mode
 		if cooperative:
 			ai.set("flight_index",i)
 			gustav_team.members.append(ai)
@@ -370,7 +447,7 @@ func _spawn_enemy(i: int) -> void:
 				enemy_speed_mult = SIM_ENEMY_SPEED_SCALE
 			ai.set_enemy_speed_mult(enemy_speed_mult) # top speed (+ accel / brake, rederived)
 			ai.wreck_show = true # 12-09: airburst or burning fall (FX.wreck_*)
-			if ai.has_method("setup_loadout"): ai.setup_loadout(_gus_loadout()) # GUS-W1
+			if ai.has_method("setup_loadout"): ai.setup_loadout(0 if Replay.mode == "play" else _gus_loadout()) # GUS-W1
 		var lateral := (float(i) - float(launch_settings.count - 1) * 0.5) * 700.0
 		var spawn_dist := 2200.0 if focus_free else 5500.0
 		var pos: Vector3 = player.global_position + player.right()*lateral + Vector3.UP*(40.0*i) + player.forward()*spawn_dist
@@ -545,7 +622,8 @@ func _clear_enemies() -> void:
 	support_boards.clear()
 	if projectiles != null: # N / F7: enemy rounds go with their shooters
 		for p in projectiles.get_children():
-			if p.get("shooter") != null and p.get("shooter") in enemy_nodes: p.free()
+			var owner_unit = p.get("shooter")
+			if is_instance_valid(owner_unit) and owner_unit is BanditAI and owner_unit in enemy_nodes: p.free()
 	for ai in enemy_nodes:
 		if is_instance_valid(ai):
 			Game.forget_locks_of(ai)
@@ -559,27 +637,62 @@ func _clear_enemies() -> void:
 	enemy_nodes.clear()
 	enemy_locks.clear()
 	var wfx := projectiles.get_node_or_null("WreckFx") if projectiles != null else null
-	if wfx != null: wfx.free() # wreck show: no fire / smoke / pending airburst survives N or F7
+	if wfx != null and not _changing_wave: wfx.free() # wreck show: no fire / smoke / pending airburst survives N or F7
+
+# Wall-clock sampling includes rendering stalls that simulation delta can hide.
+# Keep this in the existing game log, without drawing another HUD layer.
+var _frame_last_us := 0
+var _frame_total_us := 0
+var _frame_count := 0
+var _frame_peak_us := 0
+var _frame_over_33 := 0
+
+func _sample_frame_time() -> void:
+	if get_tree().paused or resetting or scoreboard_open or not get_window().has_focus():
+		_frame_last_us = 0
+		return
+	var now := Time.get_ticks_usec()
+	var elapsed := now - _frame_last_us
+	var first := _frame_last_us == 0
+	_frame_last_us = now
+	if first: return
+	_frame_total_us += elapsed
+	_frame_count += 1
+	_frame_peak_us = maxi(_frame_peak_us,elapsed)
+	if elapsed > 33333: _frame_over_33 += 1
+	if _frame_total_us < 5000000: return
+	print("SIM_PERF fps=%.1f peak_ms=%.1f over33=%d frames=%d wave=%d screen=%s replay=%s" % [
+		_frame_count*1000000.0/_frame_total_us, _frame_peak_us*0.001, _frame_over_33,
+		_frame_count, wave_number, get_window().size, Replay.mode])
+	_frame_total_us = 0
+	_frame_count = 0
+	_frame_peak_us = 0
+	_frame_over_33 = 0
 
 func _process(delta: float) -> void:
+	if simulation_mode and not focus_free: _sample_frame_time()
+	if is_instance_valid(_pilot_status):
+		_pilot_status.visible = is_instance_valid(player) and player.alive and player.auto_pilot != null and not get_tree().paused
+		if _pilot_status.visible: _pilot_status.text = "AI 接管  ·  %s     [K] 手动" % player.auto_pilot.state
+	if pause_menu_open(): return
 	if not _retired_wrecks.is_empty() and (not enemies_enabled or enemy_nodes.size() >= int(launch_settings.count)):
 		var wreck: Node = _retired_wrecks.pop_back()
 		if is_instance_valid(wreck): wreck.free()
 	if not is_instance_valid(player): return
-	if not get_tree().paused:
+	if Replay.mode != "play" and not get_tree().paused:
 		_session_elapsed += delta
 		_tick_alarm_sensors(delta)
 		_tick_wave_respawn(delta)
 	Settings.set_alarm_threat(alarm_threat_active())
 	if not get_tree().paused:
-		if Input.is_action_just_pressed("toggle_fpv"): Settings.toggle_first_person()
-		if Settings.first_person and Input.is_action_just_pressed("cycle_dash_screen"): Settings.cycle_dash_screen()
+		if not replay_free and Input.is_action_just_pressed("toggle_fpv"): Settings.toggle_first_person()
+		if not replay_free and Settings.first_person and Input.is_action_just_pressed("cycle_dash_screen"): Settings.cycle_dash_screen()
 	chase.first_person = Settings.first_person
 	chase.roll_blend = Settings.cam_roll_blend()
 	chase.shake_scale = Settings.cam_shake_scale()
 	chase.motion_scale = Settings.cam_motion_scale()
 	chase.boost_amount = player.boost_intensity
-	player.set_model_visible((not Settings.first_person or (simulation_mode and player.input_adapter.cockpit_show_body)) and player.alive) # D9
+	_sync_player_visibility()
 	var rear_view := Input.is_action_pressed("look_back")
 	if simulation_mode:
 		# Simulation reserves V for the lens. Keep gamepad and remapped rear-view inputs.
@@ -590,7 +703,7 @@ func _process(delta: float) -> void:
 	chase.set_look_back(rear_view)
 	if simulation_mode:
 		var adapter = player.input_adapter
-		var can_capture: bool = adapter.mouse_flight and player.controls_enabled and not get_tree().paused and get_window().has_focus() and Settings.can_capture_mouse()
+		var can_capture: bool = Replay.mode != "play" and adapter.mouse_flight and player.controls_enabled and not get_tree().paused and get_window().has_focus() and Settings.can_capture_mouse()
 		# Automated runs never capture: capturing warps the OS cursor and the jump arrives as a real
 		# mouse-motion event that steers the hull (this was the V2-B-r1 window-only failure).
 		if not can_capture and Input.mouse_mode != Input.MOUSE_MODE_VISIBLE:
@@ -598,17 +711,18 @@ func _process(delta: float) -> void:
 		elif can_capture and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	var in_xi_cabin:bool=simulation_mode and preload("res://scripts/ui/cinema_route.gd").film(player) and chase.first_person
-	banner.visible=not in_xi_cabin or get_tree().paused or scoreboard_open or not player.alive or Game.phase!=Game.Phase.FIGHT
+	if not _manual_help:
+		banner.visible = not in_xi_cabin or get_tree().paused or scoreboard_open or not player.alive or Game.phase != Game.Phase.FIGHT
 	if not banner.visible: return
 	var telemetry := ""
 	var status := ""
-	var caption := "经典 | F6 切到模拟 | XI / 太平洋夜间 | F1 驾驶舱/外视角 | F7 重置 | F8 截图 | F9 双屏 | F10 退出\nW/S 俯仰 · A/D 滚转 · Q/E 偏航 · Shift 加速 · Ctrl 悬停 · 左键 步枪 · R 换弹 · Z 变形\nEsc 暂停/继续 | M 仪表页 | 按住中键 转头 | 局部损伤：不可用"
+	var caption := "经典 | F6 切到模拟 | XI / 太平洋夜间 | F1 驾驶舱/外视角 | F7 重置 | F8 截图 | F9 双屏 | F10 退出\nW/S 俯仰 · A/D 滚转 · Q/E 偏航 · Shift 加速 · Ctrl 悬停 · 左键 步枪 · R 换弹 · Z 变形\nEsc 暂停菜单 | M 仪表页 | 按住中键 转头 | 局部损伤：不可用"
 	if simulation_mode:
 		var adapter = player.input_adapter
 		caption = ("模拟操控 V0.2 | F6 切到经典 | F7 重置 | F1 视角 | F8 截图 | F9 双屏 | F12/End 结束计分 | F10 退出\n\n" +
-			"W/S/A/D/Q/E 推进（松开靠空气阻力减速）· Space+A/D 滚转 · 鼠标 = 目标姿态 · Z 巡航形态 %s\n\n" +
+			"W/S/A/D/Q/E 推进（%s）· Space+A/D 滚转 · 鼠标 = 目标姿态 · Z 巡航形态 %s\n\n" +
 			"Shift 加大推力 · Ctrl 制动 · X 干扰弹 · 1 霰弹 · 4 拦截弹 · F4 鼠标飞行 %s · 按住中键 转头 · F2 舱内显示机身 · F3 散布圈 · F11 舱内中控\n\n" +
-			"左键 步枪（滚轮切模式：%s）· 按住 2 自动拦截来袭实弹· 3 光束军刀（再按连击）· F 导弹（Space+F 单发/连发）") % ["开" if adapter.cruise else "关", "开" if adapter.mouse_flight else "关", player.combat.MODE_NAMES[player.combat.mode]]
+			"左键 步枪（滚轮切模式：%s）· 按住 2 自动拦截来袭实弹· 3 光束军刀（再按连击）· F 导弹（Space+F 单发/连发）") % ["俯冲增速，爬升减速" if player.map_has_atmosphere() else "太空惯性滑行", "开" if adapter.cruise else "关", "开" if adapter.mouse_flight else "关", player.combat.MODE_NAMES[player.combat.mode]]
 		telemetry = "Tab 切目标 · 后侧键 举盾 · 右键 瞄准 · 前侧键 按住火神炮· F5 瞄准 %s · C 火控锁定 %s · R 换弹 | %.1f m/s / %.2f rad/s" % [["混合","独立","完全跟随"][adapter.aim_mode], "开" if adapter.automatic_fire_control else "关", player.dynamics.linear_velocity.length(), player.dynamics.angular_velocity.length()]
 	if enemies_enabled:
 		var alive_count := 0
@@ -624,7 +738,7 @@ func _process(delta: float) -> void:
 	status += "\n环境：" + MapDef.by_id(launch_settings.map).name_cn
 	if get_tree().paused: status +="\n已暂停 — Esc 继续 / F7 重置 / F10 退出"
 	elif not player.alive: status += "\n机体被击毁 — F7 重置"
-	caption = "版本 %s | " % build_id + caption
+	caption = "版本 %s | 引号键 提示开关 | O 录制/停止 | " % build_id + caption
 	_update_banner(caption, telemetry, status.trim_prefix("\n"))
 
 
@@ -660,11 +774,109 @@ func _update_banner(caption: String, telemetry: String, status: String) -> void:
 	if _banner_status.text != status: _banner_status.text = status
 
 
+func _sync_player_visibility() -> void:
+	var exterior := replay_free or not Settings.first_person
+	player.set_model_visible(player.alive and (exterior or (simulation_mode and player.input_adapter.cockpit_show_body)))
+
+func _sync_cel_post() -> void:
+	if not Settings.cel_shading:
+		if is_instance_valid(_cel_post): _cel_post.hide()
+		return
+	# Both cameras share the 3D world. Keep one post pass on the active camera.
+	var camera := get_viewport().get_camera_3d()
+	if camera == null: camera = chase
+	if not is_instance_valid(_cel_post):
+		var plane := QuadMesh.new()
+		plane.size = Vector2(2, 2)
+		var mat := ShaderMaterial.new()
+		mat.shader = preload("res://shaders/cel_post.gdshader")
+		mat.render_priority = 100
+		_cel_post = MeshInstance3D.new()
+		_cel_post.name = "CelPost"
+		_cel_post.mesh = plane
+		_cel_post.material_override = mat
+		_cel_post.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_cel_post.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+		_cel_post.extra_cull_margin = 10000.0
+		_cel_post.position = Vector3.FORWARD
+		camera.add_child(_cel_post)
+	elif _cel_post.get_parent() != camera:
+		_cel_post.reparent(camera, false)
+	_cel_post.show()
+
+func set_replay_free(enabled: bool) -> void:
+	replay_free = enabled
+	_sync_cel_post()
+	# Keep the chase rig stepping for a seamless return. Remove the two gameplay
+	# layers only; Esc and the scoreboard retain their independent layer.
+	chase.set_head_look_active(false)
+	chase.set_process_input(not enabled)
+	hud.visible = not enabled
+	hud.get_parent().visible = not enabled
+	weapon_overlay.get_parent().visible = not enabled
+	if is_instance_valid(player):
+		player.set_replay_observer(enabled)
+		_sync_player_visibility()
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+func _pilot_available() -> bool:
+	return not resetting and not scoreboard_open and Replay.mode != "play" and is_instance_valid(player) and player.alive and player.controls_enabled
+
+func _set_pilot(enabled: bool) -> void:
+	if not _pilot_available() or enabled == (player.auto_pilot != null): return
+	if simulation_mode:
+		player.clear_simulation_input()
+		if not enabled and player.command != null:
+			player.input_adapter.cruise = player.command.cruise
+		player.dynamics.target_attitude = player.dynamics.attitude
+		if _gustav_player():
+			player.deck_edge = false
+			player.deck_launch = false
+			player.deck_trigger = false
+			if enabled and gustav_prop:
+				gustav_prop = false
+				player.show_prop(false)
+	chase.set_head_look_active(false)
+	player.auto_pilot = preload("res://scripts/testbed/auto_pilot.gd").new() if enabled else null
+	player.notice.emit("AI 已接管 · K 恢复手动" if enabled else "已恢复手动驾驶", 1.8)
+
+func pause_menu_open() -> bool:
+	return is_instance_valid(_pause_menu) and _pause_menu.visible
+
+func _set_pause_menu(open: bool) -> void:
+	if resetting or not is_instance_valid(_pause_menu): return
+	get_tree().paused = open
+	chase.set_head_look_active(false)
+	if simulation_mode and is_instance_valid(player): player.clear_simulation_input()
+	if open:
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		_pause_menu.open(is_instance_valid(player) and player.auto_pilot != null, _pilot_available())
+	else:
+		_pause_menu.hide()
+
 func _input(event: InputEvent) -> void:
 	if not event is InputEventKey or not event.pressed or event.echo: return
+	if pause_menu_open() and event.physical_keycode not in [KEY_ESCAPE, KEY_F7, KEY_F10, KEY_F12, KEY_END]:
+		return
 	match event.physical_keycode:
+		KEY_K:
+			if _pilot_available() and not get_tree().paused:
+				_set_pilot(player.auto_pilot == null)
+				get_viewport().set_input_as_handled()
+		KEY_O:
+			if Replay.mode != "play" and is_instance_valid(Replay.current):
+				Replay.current.toggle_recording()
+				get_viewport().set_input_as_handled()
+		KEY_APOSTROPHE, KEY_QUOTEDBL:
+			if not is_instance_valid(player): return
+			_manual_help = true
+			banner.visible = not banner.visible
+			weapon_overlay.show_status_text = banner.visible
+			weapon_overlay.queue_redraw()
+			get_viewport().set_input_as_handled()
 		KEY_B:
-			if _gustav_player() and not resetting and not get_tree().paused:
+			if Replay.mode == "play": return
+			if _gustav_player() and not resetting and not get_tree().paused and player.auto_pilot == null:
 				gustav_prop=not gustav_prop
 				player.show_prop(gustav_prop)
 				get_viewport().set_input_as_handled()
@@ -684,17 +896,19 @@ func _input(event: InputEvent) -> void:
 				_reset()
 			get_viewport().set_input_as_handled()
 		KEY_F7:
-			if Replay.mode == "play": return
-			Replay.event("reset")
+			if Replay.mode == "play":
+				Replay.current.request_restart()
+				get_viewport().set_input_as_handled()
+				return
 			if not resetting: _reset()
 			get_viewport().set_input_as_handled()
 		KEY_N: # Gustav owns N for its platform; original routes keep enemy respawn.
 			if _gustav_player():
-				if not resetting and not get_tree().paused: player.pedal_action()
+				if Replay.mode != "play" and not resetting and not get_tree().paused:
+					player.pedal_action()
 				get_viewport().set_input_as_handled()
 				return
 			if Replay.mode != "play" and enemies_enabled and not resetting and not get_tree().paused:
-				Replay.event("respawn")
 				_spawn_enemies()
 		KEY_F12, KEY_END:
 			if not resetting:
@@ -708,9 +922,7 @@ func _input(event: InputEvent) -> void:
 			if scoreboard_open:
 				_toggle_scoreboard(false)
 			else:
-				get_tree().paused = not get_tree().paused
-				chase.set_head_look_active(false)
-				if simulation_mode: player.clear_simulation_input()
+				_set_pause_menu(not pause_menu_open())
 			get_viewport().set_input_as_handled()
 
 func _reset() -> void:
@@ -759,10 +971,6 @@ func _tick_wave_respawn(delta: float) -> void:
 	if alive_count > 0:
 		_wave_respawn_left = -1.0
 		return
-	if Replay.mode == "play":
-		# Only the recorded wave event may activate the staged units.
-		_wave_assets.prepare(self, int(launch_settings.count), launch_settings.get("enemy_pedal","PAIR"))
-		return
 	if _wave_respawn_left < 0.0:
 		waves_cleared += 1
 		_wave_respawn_left = WAVE_RESPAWN_DELAY_S
@@ -774,7 +982,6 @@ func _tick_wave_respawn(delta: float) -> void:
 	if _wave_respawn_left <= 0.0:
 		_wave_respawn_left = -1.0
 		wave_number += 1
-		Replay.event("wave")
 		_spawn_wave_staggered()
 		Audio.play_self("ui_confirm", -4.0)
 		if is_instance_valid(hud):
@@ -835,9 +1042,14 @@ func _build_scoreboard(layer: CanvasLayer) -> void:
 	btn_row.add_child(btn_resume)
 
 	var btn_restart := Button.new()
-	btn_restart.text = "再来一局 (F7)"
+	btn_restart.text = "从头回放 (F7)" if Replay.mode == "play" else "再来一局 (F7)"
 	btn_restart.custom_minimum_size = Vector2(140, 40)
-	btn_restart.pressed.connect(func(): if not resetting: _reset())
+	btn_restart.pressed.connect(func():
+		if resetting: return
+		if Replay.mode == "play": Replay.current.request_restart()
+		else:
+
+			_reset())
 	btn_row.add_child(btn_restart)
 
 	var btn_quit := Button.new()
@@ -847,6 +1059,7 @@ func _build_scoreboard(layer: CanvasLayer) -> void:
 	btn_row.add_child(btn_quit)
 
 func _toggle_scoreboard(open: bool) -> void:
+	if pause_menu_open(): _pause_menu.hide()
 	scoreboard_open = open
 	if _scoreboard_root == null: return
 	_scoreboard_root.visible = open
@@ -1448,9 +1661,7 @@ func _combat2_smoke() -> void:
 	await _key(KEY_G, true)
 	await _key(KEY_G, false)
 	await _frames(3)
-	var own_lights := player._nav_lights.filter(func(it): return is_instance_valid(it["node"]) and it["node"].visible)
-	var foe_lights := a._nav_lights.filter(func(it): return is_instance_valid(it["node"]) and it["node"].visible)
-	_check(own_lights.is_empty() and not foe_lights.is_empty(), "R7-H: own nav lights hidden in Simulation, the enemy keeps its (%d own, %d enemy)" % [own_lights.size(), foe_lights.size()])
+	_check(player._nav_lights.is_empty() and enemy_nodes.all(func(unit): return unit._nav_lights.is_empty()), "Simulation: no placeholder navigation spheres on player or enemies")
 	_check(SoundBank.max_voices("boom_s") == 4 and SoundBank.max_voices("boom_m") == 4, "R7-H: explosion voices capped at 4")
 	_check(Audio.missile_plays["missile_self"] - h_snd0 == 1, "R7-H: an H pair (same frame) makes one thunder clap (%d)" % (Audio.missile_plays["missile_self"] - h_snd0))
 	mine = get_tree().get_nodes_in_group("missiles").filter(func(m): return m.shooter == player and m.kind == "funnel")
@@ -2279,4 +2490,6 @@ func _exit_tree() -> void:
 	_retired_wrecks.clear()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	get_tree().paused = false
+	Settings.effect_lighting = _previous_lights
+	Settings.contact_closeups = _previous_closeups
 	Settings.end_isolated()

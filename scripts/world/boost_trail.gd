@@ -64,6 +64,7 @@ func point_count() -> int:
 ## 每物理帧调一次。
 ## `tip` = 世界系的**尾喷口**位置；`active` = 本帧是否在冲刺/超级加速。
 func push(tip: Vector3, active: bool, delta: float) -> void:
+	if not active and _pts.is_empty(): return
 	for i in _ages.size():
 		_ages[i] += delta
 	if active:
@@ -91,7 +92,14 @@ func push(tip: Vector3, active: bool, delta: float) -> void:
 	while not _ages.is_empty() and _ages[0] > LIFE:
 		_pts.remove_at(0)
 		_ages.remove_at(0)
-	_rebuild()
+	# Retain every physics sample, build only the camera-facing geometry
+	# once after all catch-up steps. Offline callers still get a mesh now.
+	if Engine.is_in_physics_frame() and is_inside_tree():
+		var tree := get_tree()
+		if not tree.process_frame.is_connected(_rebuild):
+			tree.process_frame.connect(_rebuild, CONNECT_ONE_SHOT)
+	else:
+		_rebuild()
 
 
 func _rebuild() -> void:

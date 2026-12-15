@@ -58,21 +58,35 @@ func _motion_blend(action: String, blend: float) -> float:
 	else: blend = 0.22 if motion_suit == int(SuitProfile.Id.PENELOPE) else 0.18
 	# Freeze the evaluated pose, rather than letting the outgoing attack continue
 	# moving beneath the blend. This also works after a non-looping dash ends.
-	var snapshot := Animation.new()
-	snapshot.length = 0.1
-	snapshot.loop_mode = Animation.LOOP_LINEAR
-	var base := _track_base()
-	for bone in motion_skeleton.get_bone_count():
-		for type in [Animation.TYPE_ROTATION_3D,Animation.TYPE_POSITION_3D,Animation.TYPE_SCALE_3D]:
-			var tr := snapshot.add_track(type)
-			snapshot.track_set_path(tr,NodePath(base+":"+str(motion_skeleton.get_bone_name(bone))))
-			var value: Variant = motion_skeleton.get_bone_pose_rotation(bone)
-			if type == Animation.TYPE_POSITION_3D: value = motion_skeleton.get_bone_pose_position(bone)
-			elif type == Animation.TYPE_SCALE_3D: value = motion_skeleton.get_bone_pose_scale(bone)
-			snapshot.track_insert_key(tr,0.0,value)
+	# The library is instance-local. Keep the binding and replace only pose values.
 	var library := player.get_animation_library(DEFAULT_LIBRARY)
-	if library.has_animation("__ace_snapshot"): library.remove_animation("__ace_snapshot")
-	library.add_animation("__ace_snapshot",snapshot)
+	var snapshot := library.get_animation("__ace_snapshot") if library.has_animation("__ace_snapshot") else null
+	if snapshot == null:
+		snapshot = Animation.new()
+		snapshot.length = 0.1
+		snapshot.loop_mode = Animation.LOOP_LINEAR
+		var base := _track_base()
+		for bone in motion_skeleton.get_bone_count():
+			var path := NodePath(base + ":" + str(motion_skeleton.get_bone_name(bone)))
+			var tr := snapshot.add_track(Animation.TYPE_ROTATION_3D)
+			snapshot.track_set_path(tr, path)
+			snapshot.rotation_track_insert_key(tr, 0.0, motion_skeleton.get_bone_pose_rotation(bone))
+			tr = snapshot.add_track(Animation.TYPE_POSITION_3D)
+			snapshot.track_set_path(tr, path)
+			snapshot.position_track_insert_key(tr, 0.0, motion_skeleton.get_bone_pose_position(bone))
+			tr = snapshot.add_track(Animation.TYPE_SCALE_3D)
+			snapshot.track_set_path(tr, path)
+			snapshot.scale_track_insert_key(tr, 0.0, motion_skeleton.get_bone_pose_scale(bone))
+		library.add_animation("__ace_snapshot",snapshot)
+	else:
+		snapshot.set_block_signals(true)
+		for bone in motion_skeleton.get_bone_count():
+			var tr := bone * 3
+			snapshot.track_set_key_value(tr, 0, motion_skeleton.get_bone_pose_rotation(bone))
+			snapshot.track_set_key_value(tr + 1, 0, motion_skeleton.get_bone_pose_position(bone))
+			snapshot.track_set_key_value(tr + 2, 0, motion_skeleton.get_bone_pose_scale(bone))
+		snapshot.set_block_signals(false)
+		snapshot.emit_changed()
 	player.play("__ace_snapshot",0.0)
 	player.advance(0.0)
 	return blend

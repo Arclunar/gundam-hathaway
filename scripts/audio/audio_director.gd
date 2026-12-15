@@ -797,6 +797,8 @@ func get_stream_for(name: String) -> AudioStream:
 
 
 ## 界面音 / 玩家自己的声音。非定位。
+signal movie_sound(key: String, at, volume: float, pitch: float, distance: float)
+
 func play_self(name: String, vol_db := 0.0, pitch := 1.0) -> void:
 	var voice := name
 	if name in SoundBank.MISSILE_LAUNCH_NAMES:
@@ -825,6 +827,7 @@ func play_self(name: String, vol_db := 0.0, pitch := 1.0) -> void:
 	add_child(p)
 	_release_when_done(p, s)
 	_claim_voice(voice, p)
+	movie_sound.emit(name, null, p.volume_db, pitch, 0.0)
 	p.play()
 
 
@@ -982,6 +985,7 @@ func play_3d(name: String, pos: Vector3, vol_db := 0.0, pitch := 1.0, max_distan
 	p.global_position = pos
 	_release_when_done(p, s)
 	_claim_voice(voice, p)
+	movie_sound.emit(name, pos, p.volume_db, pitch, max_distance)
 	p.play()
 
 

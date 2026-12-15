@@ -1206,7 +1206,8 @@ static func _nozzle_dir(t: T, host: Node) -> void:
 	var still_z := 0
 	for i in items.size():
 		var axis: Vector3 = items[i].get("axis", Vector3.ZERO)
-		var effect: Node3D = items[i]["glow"]
+		t.eq(items[i]["glow"] == null, true, "佩涅罗佩腿前不生成喷口光斑")
+		var effect: Node3D = items[i]["fx"]
 		if axis.distance_to((effect.basis*dirs[i]).normalized()) < 1e-4:
 			wired += 1
 		if axis.distance_to(Vector3(0, 0, 1)) < 1e-4:

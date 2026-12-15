@@ -73,7 +73,7 @@ func _stop() -> void:
 	_refresh = 0.0
 	render_target_update_mode = SubViewport.UPDATE_DISABLED
 
-func update_feed(player: Node3D, store, dt: float) -> void:
+func update_feed(player: Node3D, store, dt: float, skip_existing := false) -> void:
 	if player.get_instance_id() != _owner_id:
 		close()
 		_shown.clear()
@@ -89,6 +89,7 @@ func update_feed(player: Node3D, store, dt: float) -> void:
 		var key: int = unit.get_instance_id()
 		if not store.tracks.has(key): continue
 		seen[key] = unit
+		if skip_existing: _shown[key] = store.tracks[key].id
 		if not _shown.has(key) and not _waiting.has(key):
 			_waiting.append(key)
 	for i in range(_waiting.size()-1, -1, -1):

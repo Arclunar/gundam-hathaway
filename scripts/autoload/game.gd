@@ -672,6 +672,7 @@ func register(unit: Node3D) -> void:
 
 func _on_unit_exiting(unit: Node3D) -> void:
 	units.erase(unit)
+	_locks.erase(unit.get_instance_id())
 
 
 func mark_player(unit: Node3D) -> void:

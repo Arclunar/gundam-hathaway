@@ -96,7 +96,7 @@ func record_damage(victim, source, hull: float, shield: float) -> void:
 	if effective <= 0.0 or not is_instance_valid(source) or not source is FlightBody or not source.is_hostile_to(victim): return
 	gain(victim, TAKEN_GAIN_PER_HIT)
 	var credit: float = DEALT_GAIN_PER_HIT
-	if source.profile.id == SuitProfile.Id.NU_GUNDAM:
+	if source.profile != null and source.profile.id == SuitProfile.Id.NU_GUNDAM:
 		if source.has_method("apply_state"): Net.send_resonance_credit(credit)
 		else: source.combat_buffs.gain(source, credit)
 func restore_motion(body) -> void:

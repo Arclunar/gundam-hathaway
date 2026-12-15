@@ -69,6 +69,7 @@ const BEAM_COLOR := Color(1.0, 0.42, 0.78, 0.96)
 ## 数值：旧 `BEAM_RADIUS` = 1.3 m ⇒ **1.6 m（+23%）**。
 ## 要更粗/更细，只改这一个数；想要"更容易命中"改 `BEAM_HIT_RADIUS`，别改它。
 const BEAM_VIS_RADIUS := 1.6
+const RIFLE_VISUAL_WIDTH := 0.25
 ## 光束弹体的**判定半径**（米，尺寸倍率 1.0 时）。
 ##
 ## 它刻意比视觉半径大：机体那根中轴胶囊只有 5 m 左右，而模型 28 m 高、
@@ -135,9 +136,17 @@ var steady_speed := 0.0
 var travelled := 0.0
 var _tracer: MeshInstance3D
 var _tracer_length := 0.0
+var _rose := false
+
+func _pass_smoke(tip: Vector3) -> void:
+	if damage_type != Damage.Type.BEAM: return
+	var tail := tip-direction*minf(travelled, maxf(_tracer_length,120.0))
+	get_tree().call_group(&"beam_smoke",&"push_beam_smoke",tail,tip,_rose)
 ## 本发弹自己的物理查询参数（批 10）：**建一次、每帧改字段**，
 ## 不再每帧 new 一个 `PhysicsShapeQueryParameters3D`。形状是共享的 `_sweep_shape`。
 var _pq: PhysicsShapeQueryParameters3D
+var _excluded_owner := RID()
+var _excluded_emitter := RID()
 
 static var _vulcan_mesh: BoxMesh
 static var _beam_mesh: CylinderMesh
@@ -194,6 +203,8 @@ static func spawn(container: Node, from: Vector3, dir: Vector3, shooter_unit: No
 	_ensure_assets()
 	var p := Projectile.new()
 	p.shooter = shooter_unit
+	if shooter_unit is FlightBody and damage_kind in [Damage.Type.BEAM, Damage.Type.VULCAN]:
+		shooter_unit.suit_flash(from, color, 0.9 if damage_kind == Damage.Type.BEAM else 0.24)
 	if damage_kind==Damage.Type.VULCAN and is_instance_valid(shooter_unit): p.defense_id=shooter_unit.get_meta("sim_defense_id",0)
 	p.direction = dir.normalized()
 	p.damage = damage_amount
@@ -233,6 +244,7 @@ static func spawn(container: Node, from: Vector3, dir: Vector3, shooter_unit: No
 		mi.scale = Vector3(p.size_mul, p.size_mul, axial)
 	p.add_child(mi)
 	if damage_kind==Damage.Type.BEAM: preload("res://scripts/world/beam_bounce.gd").register(mi,color,0.90)
+	p._rose = color.r > color.g
 	p._tracer=mi
 	p._tracer_length=(BEAM_LENGTH if damage_kind==Damage.Type.BEAM else 16.0)*axial
 	p._sync_tracer()
@@ -267,6 +279,14 @@ static func beam(container: Node, from: Vector3, dir: Vector3, shooter_unit: Nod
 		Damage.Type.BEAM, SuitProfile.RIFLE_LAUNCH_SPEED, 1.0, size_mul, traj_range_m,
 		steady)
 
+
+## Only scale the transverse axes. Other beam emitters share the cylinder mesh.
+static func rifle_beam(container: Node, from: Vector3, dir: Vector3, shooter_unit: Node3D,
+		damage_amount := 46.0, color := BEAM_COLOR, traj_range_m := 0.0,
+		size_mul := 1.0, steady := 0.0) -> Projectile:
+	var shot := beam(container, from, dir, shooter_unit, damage_amount, color, traj_range_m, size_mul, steady)
+	if shot != null: shot.set_beam_visual_width(RIFLE_VISUAL_WIDTH)
+	return shot
 
 ## 这一发弹丸的"判定粗细"（**半径**，米）。
 ##
@@ -305,6 +325,7 @@ func _exit_tree() -> void:
 		rifle_recorder.save_report()
 
 func _ready() -> void:
+	add_to_group(&"active_projectiles")
 	# 少量随机化，避免连发时完全重叠
 	lifetime += randf() * 0.2
 	if damage_type == Damage.Type.BEAM:
@@ -350,6 +371,7 @@ func _physics_process(delta: float) -> void:
 	var shot := _missile_in_path(from, to) if not visual_only else null
 	if shot != null:
 		var where := shot.global_position
+		_pass_smoke(where)
 		var fx_parent := get_parent()
 		if fx_parent != null:
 			if damage_type == Damage.Type.BEAM:
@@ -389,15 +411,19 @@ func _physics_process(delta: float) -> void:
 		_pq.collision_mask = WORLD_LAYER if visual_only or defense_id!=0 else WORLD_LAYER | UNIT_LAYER | FIN_HIT_LAYER
 	_pq.transform = Transform3D(Basis(), from)
 	_pq.motion = motion
-	if shooter != null and is_instance_valid(shooter):
-		_pq.exclude = [shooter.get_rid()]
-	else:
-		_pq.exclude = []
-	if is_instance_valid(emitter):
-		var excluded:=_pq.exclude
-		excluded.append(emitter.get_rid());_pq.exclude=excluded
+	# Avoid building and copying the RID array on every catch-up step.
+	var owner_id: RID = shooter.get_rid() if is_instance_valid(shooter) else RID()
+	var emitter_id: RID = emitter.get_rid() if is_instance_valid(emitter) else RID()
+	if owner_id != _excluded_owner or emitter_id != _excluded_emitter:
+		_excluded_owner = owner_id
+		_excluded_emitter = emitter_id
+		var excluded: Array[RID] = []
+		if owner_id.is_valid(): excluded.append(owner_id)
+		if emitter_id.is_valid(): excluded.append(emitter_id)
+		_pq.exclude = excluded
 	var cast := space.cast_motion(_pq)
 	if cast.size() < 2 or cast[1] >= 1.0:
+		_pass_smoke(to)
 		global_position = to
 		return
 	# ---- 接触点解析（1.3 批 M：`cast_motion()` 的比例**不再被无条件信任**）----
@@ -481,8 +507,10 @@ func _physics_process(delta: float) -> void:
 		point = found["point"]
 		hits = found["hits"]
 	if hits.is_empty():
+		_pass_smoke(to)
 		global_position = to
 		return
+	_pass_smoke(point)
 	# 优先取"能受伤的机体"，其次才是世界几何
 	var collider: Object = null
 	for h: Dictionary in hits:
@@ -549,6 +577,8 @@ func _physics_process(delta: float) -> void:
 			# 命中反馈目前只有视觉（命中特效）与镜头抖动；要听觉反馈需要再加一个音效素材。
 			if damage_type == Damage.Type.BEAM:
 				FX.beam_impact(fx_parent, point)
+				if victim is FlightBody:
+					preload("res://scripts/world/beam_contact.gd").spawn(fx_parent,point,direction,_rose)
 			else:
 				FX.hit_spark(fx_parent, point, 0.45)
 	if not is_unit:

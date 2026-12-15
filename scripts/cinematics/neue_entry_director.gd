@@ -16,6 +16,7 @@ func _create_stage()->Node3D:return preload("res://scripts/cinematics/neue_entry
 func _ready()->void:
  super._ready()
  origin=Vector3.ZERO;actor.flight_pitch_deg=0.0;actor.model_pivot.rotation_degrees.x=0.0
+ actor.add_to_group(&"beam_receivers")
  head_local=actor.rig_anchor("head")
  eye_local=head_local+Vector3(-.5,-1.0,-1.2)
  viewport.transparent_bg=true
@@ -41,6 +42,7 @@ func _ready()->void:
  overlay.material=overlay_material;layer.add_child(overlay);layer.move_child(overlay,2)
  trail=rods("CurvedEngineTrail",48,2.5,Color(.4,.68,1.0))
  beams=rods("CinematicBeamSalvo",20,1.1,Color(.4,1.0,.04))
+ preload("res://scripts/world/beam_bounce.gd").register(beams,Color(.4,1.0,.04),0.75)
  beam_core=rods("CinematicBeamCore",20,.24,Color(.95,1.0,.72))
  for player in Audio._bgm_players:saved_bgm_pauses[player]=player.stream_paused;player.stream_paused=true
  music=AudioStreamPlayer.new();music.name="MenOfDestiny";music.bus=Settings.BUS_BGM;music.process_mode=Node.PROCESS_MODE_PAUSABLE
