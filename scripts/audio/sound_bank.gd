@@ -18,15 +18,15 @@ const SFX := {
 	# ---- 武器 ----
 	"beam_rifle": "beam_rifle.mp3",
 	"beam_saber": "beam_saber.mp3",
-	"vulcan": "res://assets/arts/sound/火神炮.mp3", # 12-09 user
-	"funnel_fire": "res://assets/arts/sound/导弹发射打雷声_1.wav", # R7-H: played as the MISSILE_THUNDER variants (AudioDirector)
-	"missile_thunder_1": "res://assets/arts/sound/导弹发射打雷声_1.wav",
-	"missile_thunder_2": "res://assets/arts/sound/导弹发射打雷声_2.wav",
-	"missile_thunder_3": "res://assets/arts/sound/导弹发射打雷声_3.wav",
-	"missile_thunder_4": "res://assets/arts/sound/导弹发射打雷声_4.wav",
+	"vulcan": "res://assets/audio/sfx/火神炮.mp3", # 12-09 user
+	"funnel_fire": "res://assets/audio/sfx/导弹发射打雷声_1.wav", # R7-H: played as the MISSILE_THUNDER variants (AudioDirector)
+	"missile_thunder_1": "res://assets/audio/sfx/导弹发射打雷声_1.wav",
+	"missile_thunder_2": "res://assets/audio/sfx/导弹发射打雷声_2.wav",
+	"missile_thunder_3": "res://assets/audio/sfx/导弹发射打雷声_3.wav",
+	"missile_thunder_4": "res://assets/audio/sfx/导弹发射打雷声_4.wav",
 	# V2-13 Xi-only replacements (full res:// paths are allowed in this table)
-	"xi_beam_rifle": "res://assets/arts/sound/光束发射.wav",
-	"xi_missile_launch": "res://assets/arts/sound/导弹发射打雷声_1.wav", # 12-08 user thunder; played as the variants
+	"xi_beam_rifle": "res://assets/audio/sfx/光束发射.wav",
+	"xi_missile_launch": "res://assets/audio/sfx/导弹发射打雷声_1.wav", # 12-08 user thunder; played as the variants
 	# ---- 爆炸 ----
 	# 近远场导弹、机体空爆和坠地殉爆各有独立录音。
 	#   boom_m = 远处导弹爆炸    boom_s = 近处导弹爆炸    boom_l = 机体爆炸
