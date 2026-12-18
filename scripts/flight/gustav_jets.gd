@@ -71,6 +71,7 @@ func step(velocity: Vector3, frame: Basis, enabled: bool, dt: float, full: float
 	_previous = velocity
 	_rear = frame.z
 	if not enabled: _power = 0.0
+	if not _submitted and _power <= 0.012: return
 	# Physics may run several times before the next draw. Keep integrating
 	# inertia and recording each step, upload only the final visible state.
 	if Engine.is_in_physics_frame() and not _jets.is_empty() and is_instance_valid(_jets[0]) and _jets[0].is_inside_tree():

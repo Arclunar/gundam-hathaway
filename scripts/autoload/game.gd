@@ -446,6 +446,10 @@ func group_snapshot(tree: SceneTree, group: String) -> Array:
 	return _snaps[group]
 
 
+func invalidate_group_snapshot(group: String) -> void:
+	_snaps.erase(group)
+
+
 func _snapshot_node_removed(node: Node) -> void:
 	# The tree emits this before destruction. Only removals of cached members
 	# invalidate snapshots; unrelated HUD/particle churn keeps the hot path cached.

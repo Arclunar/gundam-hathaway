@@ -35,7 +35,7 @@ var aim_mode := 0 # AimController.Mode
 var heading_follows_body := true
 # D4: LMB (primary_*) is always the beam rifle; no weapon switching.
 var vulcan_held := false # manual side button; legacy recordings
-var defend_held := false # keyboard 2
+var defend_held := false # unbound since 12-18 (key 2 = flak; intercept aim mode replaces it)
 var saber_pressed := false # key 3 edge; presses inside the combo window chain the next stage
 var cycle_target := false # Tab edge
 var missile_salvo := false # F tap edge (R6: 12-missile full salvo)
@@ -44,7 +44,8 @@ var missile_stream := false # Space+F held: one at a time
 var flare_pressed := false # X edge (12-10 user)
 var intercept_pressed := false # 4 edge (12-10 user)
 var intercept_held := false
-var flak_pressed := false # 1 edge (12-10 user)
+var flak_pressed := false # 2 edge (12-18 user; was 1)
+var threat_mode_pressed := false # 1 edge (12-18 user): toggle intercept aim mode
 var funnel_pressed := false # H edge (R6: rear-skirt funnel missiles, one per side)
 var funnel_held := false # H held: pairs every 0.12 s
 var shield_held := false

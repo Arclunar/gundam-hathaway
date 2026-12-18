@@ -717,6 +717,9 @@ func show_rider_model(r: FlightBody) -> void:
 
 
 func remove_rider(r: FlightBody) -> void:
+	# break_off clears the list before notifying riders. A second refresh
+	# after the shell transfer would build a new model just to free it.
+	if not riders.has(r): return
 	riders.erase(r)
 	# 人少了 ⇒ 换模型（可能从"两台"变成"只剩一台"）。
 	refresh_state_visual()
@@ -914,11 +917,15 @@ func _apply_model_materials() -> void:
 				if shared: palette[src] = mat
 
 
+func _visual_asset_state(vis: int) -> int:
+	return vis
+
+
 func _build_visual() -> void:
 	if _visual_ready:
 		return
 	var vis := vis_state()
-	var ps := load(model_path_of(kind, vis))
+	var ps := load(model_path_of(kind, _visual_asset_state(vis)))
 	if ps is PackedScene:
 		_model = (ps as PackedScene).instantiate() as Node3D
 	if _model == null:
@@ -1363,6 +1370,10 @@ func is_ridden() -> bool:
 	return mode == Mode.RIDDEN
 
 
+# An empty list transfers the complete model to the wreck.
+func _wreck_parts() -> Array:
+	return []
+
 ## 爆掉：把**板上所有骑手**放下来。返回**被处理过的骑手列表**。
 ##
 ## ⚠️ 返回这个列表是必须的：被载机（板挂在领机身上）不一定在 `riders` 里，
@@ -1404,7 +1415,7 @@ func break_off(by_break := true) -> Array:
 		# Transfer only the empty exterior. The live board and targeting hull retire normally.
 		var drift := wreck_velocity()
 		var wreck := preload("res://scripts/world/pedal_wreck.gd").new()
-		wreck.start(FlightBody.wreck_container(_wreck_source),global_transform,_model,drift)
+		wreck.start(FlightBody.wreck_container(_wreck_source),global_transform,_model,drift,_wreck_parts())
 		_model = null
 	broken.emit(self, owner_rider)
 	for r: FlightBody in who:

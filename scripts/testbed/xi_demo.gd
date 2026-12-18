@@ -59,8 +59,10 @@ func run(testbed) -> void:
 	await _seg("驾驶舱 · 光束步枪 BURST", 0.3)
 	await _click(MOUSE_BUTTON_LEFT, 0.12, 2, 0.6)
 	await _wheel(1) # back to AUTO
-	await _seg("驾驶舱 · 火神炮（按住 2）", 0.2)
-	await _hold([KEY_2], 2.0)
+	await _seg("驾驶舱 · 火神炮（按住鼠标前侧键）", 0.2)
+	tb.player.input_adapter.side_held = true # 12-18: key 2 = flak
+	await _wait(2.0)
+	tb.player.input_adapter.side_held = false
 
 	await _seg("驾驶舱 · 导弹全弹（F）· 膝甲+肘端 12 发", 0.3)
 	await _tap(KEY_F)

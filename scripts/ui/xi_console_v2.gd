@@ -213,8 +213,7 @@ func show_notice(s: String) -> void:
 	queue_redraw()
 
 
-func key_state(k: Dictionary) -> String:
-	var now := Time.get_ticks_msec()
+func key_state(k: Dictionary, now: int = Time.get_ticks_msec()) -> String:
 	if k.disabled: return "disabled"
 	if k.b.button_pressed or k.b.get_draw_mode() == BaseButton.DRAW_PRESSED: return "pressed"
 	if now - k.armed_ms < 3000: return "armed"
@@ -231,8 +230,15 @@ func _process(_dt: float) -> void:
 		# The keys only depend on their visual state. Include timed flashes,
 		# physical pixel scale and the current font, not just button events.
 		var snapshot := [scale, text_scale, _font, alarm_muted]
-		for k in keys + [alarm,exit_key]:
-			if not k.is_empty(): snapshot.append([k.pos,k.label,k.sub,key_state(k)])
+		var now := Time.get_ticks_msec()
+		var count := keys.size()
+		for i in count + 2:
+			var k: Dictionary = keys[i] if i < count else (alarm if i == count else exit_key)
+			if k.is_empty(): continue
+			snapshot.append(k.pos)
+			snapshot.append(k.label)
+			snapshot.append(k.sub)
+			snapshot.append(key_state(k, now))
 		if snapshot != _key_snapshot:
 			_key_snapshot = snapshot
 			_keycaps.queue_redraw()

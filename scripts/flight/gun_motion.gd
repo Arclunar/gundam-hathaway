@@ -75,7 +75,13 @@ static func pca_tip(points: Array[Vector3]) -> Dictionary:
 		if (point - center).dot(axis) >= cutoff:
 			tip += point
 			count += 1
-	return {"axis":axis,"tip":tip / maxi(count,1)}
+	# The second principal axis follows the tall side of the receiver.
+	# Project away the barrel every iteration so length cannot bias roll.
+	var covariance := Basis(Vector3(xx,xy,xz), Vector3(xy,yy,yz), Vector3(xz,yz,zz))
+	var upright := Vector3.UP.slide(axis).normalized()
+	for k in 12:
+		upright = (covariance * upright).slide(axis).normalized()
+	return {"axis":axis,"tip":tip / maxi(count,1),"upright":upright}
 
 static func style(p: SuitProfile) -> Dictionary:
 	var duration := 0.42

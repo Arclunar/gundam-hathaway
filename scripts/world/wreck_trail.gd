@@ -15,6 +15,7 @@ var _source: WeakRef
 const Wake = preload("res://scripts/world/smoke_wake.gd")
 var cut: Array = []
 var _bounds := AABB()
+var _drift_dirty := false
 var _drift := PackedVector3Array()
 var _pending := false
 var _burning := false
@@ -25,6 +26,7 @@ func push_beam_smoke(a: Vector3, b: Vector3, _pink: bool) -> void:
 	if _path.is_empty() or a.is_equal_approx(b): return
 	var start_local := a-global_position
 	var end_local := b-global_position
+	_sync_drift()
 	if _bounds.grow(2.0*_radius).intersects_segment(start_local,end_local) == null: return
 	Wake.touch(cut,start_local,end_local,_clock,1.9*_radius,_radius*0.17,_pink)
 
@@ -91,16 +93,7 @@ func advance(pose: Transform3D, burning: bool, delta: float) -> bool:
 	while not _path.is_empty() and (_path.size() > LIMIT or _clock - _path[0].w >= LIFE):
 		_path.remove_at(0)
 	Wake.expire(cut,_clock)
-	# Keep exact smoke contact bounds on every physics sample. Only the
-	# final sample needs colours, displaced billboards and spark transforms.
-	for i in _path.size():
-		var point := _path[i]
-		var age := _clock - point.w
-		var seed := point.w * 137.5
-		var at := Vector3(point.x,point.y,point.z)
-		at += Vector3(sin(seed + age), 2.5 + age, cos(seed - age)) * age * 1.6
-		_drift[i] = at
-		_bounds = AABB(at,Vector3.ZERO) if i == 0 else _bounds.expand(at)
+	_drift_dirty = true
 	_pending = true
 	if _source == null or not Engine.is_in_physics_frame() or not is_inside_tree():
 		_submit()
@@ -109,7 +102,22 @@ func advance(pose: Transform3D, burning: bool, delta: float) -> bool:
 func _process(_delta: float) -> void:
 	if _pending: _submit()
 
+# Intermediate physics samples need drift only if a beam queries this
+# trail. Both contact tests and drawing read the same current positions.
+func _sync_drift() -> void:
+	if not _drift_dirty: return
+	_drift_dirty = false
+	for i in _path.size():
+		var point := _path[i]
+		var age := _clock - point.w
+		var seed := point.w * 137.5
+		var at := Vector3(point.x,point.y,point.z)
+		at += Vector3(sin(seed + age), 2.5 + age, cos(seed - age)) * age * 1.6
+		_drift[i] = at
+		_bounds = AABB(at,Vector3.ZERO) if i == 0 else _bounds.expand(at)
+
 func _submit() -> void:
+	_sync_drift()
 	_pending = false
 	if _burning:
 		var r := _radius
@@ -135,7 +143,8 @@ func _submit() -> void:
 		var t := age / LIFE
 		var seed := point.w * 137.5
 		var at := _drift[i]
-		var width := _radius * (1.13 + 1.7 * t + 0.18 * sin(seed))
+		var seed_sin := sin(seed)
+		var width := _radius * (1.13 + 1.7 * t + 0.18 * seed_sin)
 		for j in cut.size():
 			var path: Array = cut[j]
 			var force := strengths[j]
@@ -144,11 +153,11 @@ func _submit() -> void:
 			var reach: float = path[6]
 			if radial.length_squared() < reach*reach:
 				var axis: Vector3 = path[0].direction_to(path[1])
-				var outward := radial+axis.cross(Vector3(cos(seed),sin(seed),0.3))*0.25
+				var outward := radial+axis.cross(Vector3(cos(seed),seed_sin,0.3))*0.25
 				outward /= maxf(outward.length(),reach*0.06)
 				at += outward.rotated(axis,force*0.43)*reach*force*(1.0-smoothstep(0.0,reach,radial.length()))
 		_smoke.set_instance_transform(i, Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * width), at))
-		_smoke.set_instance_custom_data(i, Color(0.5 * sin(seed) + age * 0.18,t,fposmod(seed,1.0),0))
+		_smoke.set_instance_custom_data(i, Color(0.5 * seed_sin + age * 0.18,t,fposmod(seed,1.0),0))
 		var heat := exp(-age * 4.8)
 		var alpha := (0.38 + 0.45 * smoothstep(0.0,0.18,age)) * (1.0 - smoothstep(0.22,1.0,t))
 		_smoke.set_instance_color(i, Color(0.18 + 0.62*heat,0.145 + 0.18*heat,0.12,alpha))

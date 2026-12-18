@@ -326,6 +326,10 @@ func _exit_tree() -> void:
 
 func _ready() -> void:
 	add_to_group(&"active_projectiles")
+	if is_instance_valid(shooter):
+		var rounds_group := "rounds_%d" % shooter.get_instance_id()
+		add_to_group(rounds_group)
+		Game.invalidate_group_snapshot(rounds_group)
 	# 少量随机化，避免连发时完全重叠
 	lifetime += randf() * 0.2
 	if damage_type == Damage.Type.BEAM:

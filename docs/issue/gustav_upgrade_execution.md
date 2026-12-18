@@ -1,5 +1,13 @@
 # 古斯塔夫升级：施工与审核记录
 
+2026-12-13 GUS-SFS-POSE 已核对[双机后斜视图](../../work/gustav/GUS-SFS-POSE/GUS-SFS-POSE_after_0_back.png)、[玩家单席侧面](../../work/gustav/GUS-SFS-POSE/GUS-SFS-POSE_after_2_side.png)和[验证日志](../../work/gustav/GUS-SFS-POSE/GUS-SFS-POSE_final.log)。三个在板模型脚部零件相对原姿态位移为零，重建保留成员编号。接回检查加速了返航并手动补入第二名乘客，只验证姿态恢复。侧面可见原资产已有的细黑线。
+
+2026-12-13 SIM-DEF-002 已核对[柯西](../../work/gustav/SIM-DEF-002/SIM-DEF-002_xi.log)、[佩涅罗佩](../../work/gustav/SIM-DEF-002/SIM-DEF-002_penelope.log)及[古斯塔夫](../../work/gustav/SIM-DEF-002/SIM-DEF-002_gus.log)的无窗口输入场景。键盘 2 与前侧键分离。制导与无制导样本均响应，排除组触发 0 次，松开与手动输入通过。未逐款验证所有弹体或完整回放。
+
+2026-12-13 [GUS-SFS-001 踏板协同](gustav_sfs_001.md)单独验收。已检查三个 Custom 启动器的参数输出和太平洋 Vulkan 验证记录。双机共乘、自然离板、同一平台回收均有实测，回收人数取决于会合情况。
+
+2026-12-13 [GUS-003 团队协作分项](../design/gustav_team_ai_plan.md)已接入 Simulation 测试台。[双机与五机短测](../../work/gustav/GUS-003-TEAM/GUS-003-TEAM_final.log)和[共板进场](../../work/gustav/GUS-003-TEAM/GUS-003-TEAM_paired.log)均为 DONE 0。核对到一次遮挡交接、双机断视、同帧墙后换向不改变搜索意图、记忆过期、五机补位和清场。乘客和载机均未被团队导航接管。开启协作后未重跑两轮完整回收，城区、全数量、长期性能和胜率待验证。详见[交付记录](../../work/gustav/GUS-003-TEAM/GUS-003-TEAM_DELIVERY.md)。
+
 ## GUS-ART-001 建模师资产任务（2026-12-08 新授权）
 
 - 执行：Codex「建模师」`01a254f5-b4c1-7972-82e3-bc1a9d590fe5`；架构师审核，游戏程序员负责接入。与 TEST-LAUNCH-001 文件隔离并行。

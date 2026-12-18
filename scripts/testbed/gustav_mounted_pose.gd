@@ -22,6 +22,15 @@ static func apply(model:Node3D,riders:Array) -> void:
 		var slot:int=unit.pedal_slot
 		var group:=model.get_node_or_null("ParentNode_004" if slot==1 else "ParentNode_005")
 		if group==null or group.get_child_count()!=215: continue
+		# A returning pilot can occupy the other seat. Always pose from bind,
+		# never compound rotations on the previous pilot's pose.
+		if group.has_meta(&"seat_bind"):
+			var bind: Array = group.get_meta(&"seat_bind")
+			for i in bind.size(): (group.get_child(i) as Node3D).transform = bind[i]
+		else:
+			var rest: Array[Transform3D] = []
+			for child in group.get_children(): rest.append((child as Node3D).transform)
+			group.set_meta(&"seat_bind",rest)
 		var index:=8 if unit.is_player else str(unit.name).trim_prefix("Gustav").to_int()
 		ids.append(index)
 		if index%2==0:

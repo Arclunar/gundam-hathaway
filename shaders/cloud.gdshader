@@ -9,6 +9,7 @@ uniform vec3 light_color : source_color = vec3(1.0,0.90,0.78);
 uniform float sun_shade = 1.0;
 uniform float surface_detail = 1.0;
 uniform int cloud_quality = 2;
+uniform vec2 split_size = vec2(0.0);
 uniform vec3 air_color : source_color = vec3(0.52,0.61,0.68);
 uniform float air_density = 0.00001;
 // Offline hash lattice, linear data (not sRGB). Original analytic fallback is retained.
@@ -38,13 +39,16 @@ float noise3(vec3 p) {
  return mix(mix(mix(hash_cloud(i),hash_cloud(i+vec3(1,0,0)),f.x),mix(hash_cloud(i+vec3(0,1,0)),hash_cloud(i+vec3(1,1,0)),f.x),f.y),mix(mix(hash_cloud(i+vec3(0,0,1)),hash_cloud(i+vec3(1,0,1)),f.x),mix(hash_cloud(i+vec3(0,1,1)),hash_cloud(i+vec3(1,1,1)),f.x),f.y),f.z);
 }
 float body(vec3 p) {
- if(surface_detail<0.5){return 1.0-smoothstep(0.54,0.96,length(p));}
+ float radius=length(p);
+ if(radius>=1.0){return 0.0;}
+ if(surface_detail<0.5){return 1.0-smoothstep(0.54,0.96,radius);}
  float broad=noise3(p*3.2+seed);
+ float edge=radius+(0.5-broad)*0.36;
+ if(edge>=0.99){return 0.0;}
  float detail=broad;
  if(detail_weight>0.001){detail=mix(broad,noise3(p*8.5+seed*1.7),detail_weight);}
- float edge=length(p)+(0.5-broad)*0.36;
  float envelope=1.0-smoothstep(0.45,0.99,edge);
- return envelope*(1.0-smoothstep(0.88,1.0,length(p)))*smoothstep(0.10,0.80,broad*0.82+detail*0.18);
+ return envelope*(1.0-smoothstep(0.88,1.0,radius))*smoothstep(0.10,0.80,broad*0.82+detail*0.18);
 }
 float direct_light(vec3 p,vec3 light_axis,float cover){
  float b=dot(p,light_axis);
@@ -67,7 +71,8 @@ void fragment() {
 
  float root=sqrt(max(0.0,discriminant));
  float start=max(0.0,-b-root),end=-b+root;
- float depth=textureLod(scene_depth,SCREEN_UV,0.0).r;
+ bool buffer_pass=all(equal(VIEWPORT_SIZE,ceil(split_size*0.5)));
+ float depth=buffer_pass?0.0:textureLod(scene_depth,SCREEN_UV,0.0).r;
 #if CURRENT_RENDERER == RENDERER_COMPATIBILITY
  bool has_geometry=depth<0.999999;
  float clip_depth=depth*2.0-1.0;
@@ -75,6 +80,8 @@ void fragment() {
  bool has_geometry=depth>0.000001;
  float clip_depth=depth;
 #endif
+ bool split_pass=all(equal(VIEWPORT_SIZE,split_size));
+ if(split_pass && !has_geometry){discard;}
  if(has_geometry){
   vec4 view_point=INV_PROJECTION_MATRIX*vec4(SCREEN_UV*2.0-1.0,clip_depth,1.0);
   vec3 world_point=(INV_VIEW_MATRIX*vec4(view_point.xyz/view_point.w,1.0)).xyz;
@@ -91,9 +98,11 @@ void fragment() {
  vec3 last=(camera_local+ray*end)*2.0;
  vec4 even=vec4(0.0),odd=vec4(0.0);
  bool per_pixel=true;
+ // Outside the paired-derivative path, reject occluded samples before noise.
+ if((split_pass || (!buffer_pass && VIEWPORT_SIZE.x<3000.0)) && (discriminant<=0.0 || end<=start)){discard;}
  #if CURRENT_RENDERER == RENDERER_FORWARD_PLUS
  // Share smooth densities within a pixel pair only for continuous ray segments.
- if(use_noise_lut && VIEWPORT_SIZE.x>=3000.0){
+ if(!split_pass && use_noise_lut && (buffer_pass || VIEWPORT_SIZE.x>=3000.0)){
   float lane=mod(floor(FRAGCOORD.x),2.0);
   vec3 pair_dx=dFdxFine(first);
   vec3 pair_end_dx=dFdxFine(last);

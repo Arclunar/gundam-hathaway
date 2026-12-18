@@ -10,6 +10,7 @@ var hand := -1
 var gun := -1
 var tip_local := Vector3.ZERO
 var axis_local := Vector3.FORWARD
+var _xi_rifle_up := Vector3.ZERO
 var available := false
 var recoil := 0.0
 const ARM_RESPONSE := 14.0 # 1/s, arm/gun layer: slower than crosshair and head
@@ -51,6 +52,7 @@ var _deployed_arm_parts: Array[int] = []
 var aim_from_tip := false # fallback rig (no Weapon.R): direction = tip -> aim point
 func bind(body) -> void:
 	host = body
+	_xi_rifle_up = Vector3.ZERO
 	sk = body._model_skel
 	if sk == null or body.model_anim == null or not body.model_anim.ready: return
 	upper = sk.find_bone("UpperArm.R")
@@ -92,6 +94,8 @@ func bind(body) -> void:
 	var rest: Transform3D = body.global_transform.affine_inverse()*sk.global_transform*sk.get_bone_global_rest(gun)
 	tip_local = rest.affine_inverse() * geometry.tip
 	axis_local = (rest.basis.inverse()*geometry.axis).normalized()
+	if body.profile.id in [SuitProfile.Id.XI, SuitProfile.Id.XI_FINAL] and gun != hand:
+		_xi_rifle_up = (rest.basis.inverse()*geometry.upright).normalized()
 	var player: AnimationPlayer = body.model_anim.player
 	player.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
 	# Instance-private: replace implicit signal ordering with the explicit stages below.
@@ -298,7 +302,16 @@ func evaluate(command, raised: float, target: Vector3, dt: float):
 			if tip.distance_to(target)>10.0:
 				_rotate(hand,Quaternion(gun_direction,(target-tip).normalized()))
 	else:
-		_rotate(hand,Quaternion(barrel,gun_direction))
+		var aim := Quaternion(barrel,gun_direction)
+		if raised > 0.0 and not _xi_rifle_up.is_zero_approx():
+			# Roll the whole grip about the aimed barrel, in the suit's frame.
+			var rifle_up := (aim * (_world(gun).basis * _xi_rifle_up)).slide(gun_direction).normalized()
+			var body_up := by.slide(gun_direction).normalized()
+			if rifle_up.dot(body_up) < 0.0: rifle_up = -rifle_up
+			var roll := rifle_up.signed_angle_to(body_up, gun_direction)
+			var correction := clampf(roll * 0.8, -deg_to_rad(25.0), deg_to_rad(25.0))
+			aim = Quaternion(gun_direction, correction * smoothstep(0.0, 1.0, raised)) * aim
+		_rotate(hand,aim)
 	if penelope:
 		if absf(response.y)>0.0001: _rotate(hand,Quaternion(bx,deg_to_rad(5.5)*response.y))
 	elif recoil>0.0001: _rotate(hand,Quaternion(bx,deg_to_rad(4.0)*recoil))

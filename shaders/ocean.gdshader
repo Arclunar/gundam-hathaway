@@ -159,6 +159,37 @@ float _hash21(vec2 p) {
 	return fract(p.x * p.y);
 }
 
+// Half-cell forward differences share the four centre hashes. Only the
+// right/top neighbour pair can be new. Keep the original quintic and
+// X-then-Y interpolation order, including at negative coordinates.
+vec2 _ripple_slope(vec2 p) {
+	vec2 i = floor(p);
+	vec2 shifted = p + vec2(0.5);
+	vec2 jump = floor(shifted) - i;
+	vec4 f = fract(vec4(p, shifted));
+	vec4 u = f*f*f*(f*(f*6.0-15.0)+10.0);
+	float a = _hash21(i);
+	float b = _hash21(i + vec2(1.0,0.0));
+	float c = _hash21(i + vec2(0.0,1.0));
+	float d = _hash21(i + vec2(1.0,1.0));
+	float left = mix(a,b,u.x);
+	float right = mix(c,d,u.x);
+	float h = mix(left,right,u.y);
+	vec4 xcell = vec4(a,b,c,d);
+	vec2 top = vec2(c,d);
+	float bottom = left;
+	if (jump.x > 0.0) {
+		xcell = vec4(b,_hash21(i+vec2(2.0,0.0)),d,_hash21(i+vec2(2.0,1.0)));
+	}
+	if (jump.y > 0.0) {
+		bottom = right;
+		top = vec2(_hash21(i+vec2(0.0,2.0)),_hash21(i+vec2(1.0,2.0)));
+	}
+	float hx = mix(mix(xcell.x,xcell.y,u.z),mix(xcell.z,xcell.w,u.z),u.y);
+	float hy = mix(bottom,mix(top.x,top.y,u.x),u.w);
+	return vec2(h-hx,h-hy);
+}
+
 float _vnoise(vec2 p) {
 	vec2 i = floor(p);
 	vec2 f = fract(p);
@@ -302,16 +333,24 @@ vec3 fft_displacement(vec2 p, float cell) {
 	}
 	return d;
 }
-vec4 fft_surface(vec2 p, float footprint, float aerial) {
+// Use each warped coordinate for both normal and crest samples. The
+// displacement uses the original footprint even on high-altitude views.
+vec4 fft_surface(vec2 p, float footprint, float aerial, out float crest_height) {
+	crest_height = 0.0;
+	float crest_cell = max(footprint * 2.0, 2.0);
 	vec4 data = vec4(0.0);
 	footprint = max(footprint, aerial * 45.0);
 	for (int i=0; i<3; i++) {
 		float wl = i == 0 ? 4096.0 : (i == 1 ? 973.0 : 233.0);
 		float weight = i == 0 ? mix(1.0, 0.65, aerial) : (i == 1 ? mix(1.0, 0.25, aerial) : 1.0 - aerial);
+		vec3 uvw = vec3(fft_coords(p, wl, i), float(i * 2));
+		float crest_lod = log2(max(crest_cell * 256.0 / wl, 1.0));
+		crest_height += mix(textureLod(fft_displacements_a, uvw, crest_lod).y,
+			textureLod(fft_displacements_b, uvw, crest_lod).y, fft_b_weight) * 0.55;
 		if (weight < 0.001) continue;
 		float lod = log2(max(footprint * 256.0 / wl, 1.0));
-		vec4 a = textureLod(fft_normals_a, vec3(fft_coords(p, wl, i), float(i * 2)), lod);
-		vec4 b = textureLod(fft_normals_b, vec3(fft_coords(p, wl, i), float(i * 2)), lod);
+		vec4 a = textureLod(fft_normals_a, uvw, lod);
+		vec4 b = textureLod(fft_normals_b, uvw, lod);
 		vec4 v = mix(a, b, fft_b_weight);
 		data.xy += v.xy * 0.9 * weight;
 		data.z += mix(max(a.z - dot(a.xy,a.xy), 0.0), max(b.z - dot(b.xy,b.xy), 0.0), fft_b_weight) * 0.81 * weight * weight;
@@ -422,74 +461,79 @@ void fragment() {
 	float dist = length(CAMERA_POSITION_WORLD - world_pos);
 	float fade = 1.0 / (1.0 + dist * detail_fade);
 	float t = wave_time;
-	float h0 = ocean_height(world_pos.xz, t);
-	float hx = ocean_height(world_pos.xz + vec2(epsilon, 0.0), t);
-	float hz = ocean_height(world_pos.xz + vec2(0.0, epsilon), t);
+	// At full detail the physical normal replaces the legacy normal entirely.
+	// Only non-FFT crests still consume the centre height in that case.
+	float h0 = 0.0;
+	if (!fft_enabled || surface_detail < 1.0) h0 = ocean_height(world_pos.xz, t);
+	vec3 n = vec3(0.0, 1.0, 0.0);
+	if (surface_detail < 1.0) {
+		float hx = ocean_height(world_pos.xz + vec2(epsilon, 0.0), t);
+		float hz = ocean_height(world_pos.xz + vec2(0.0, epsilon), t);
 
-	float k = normal_strength * fade;
-	vec3 n = normalize(vec3(-(hx - h0) * k, 1.0, -(hz - h0) * k));
+		float k = normal_strength * fade;
+		n = normalize(vec3(-(hx - h0) * k, 1.0, -(hz - h0) * k));
 
-	// ---- 长涌浪的明暗（轮 1）----
-	// 高度场 `y = h(x,z)` 的法线是 `(-∂h/∂x, 1, -∂h/∂z)`，而 `_swell_grad` 返回的
-	// 是 `(∂h/∂x, ∂h/∂z)`（带负号：`h0 - hx ≈ -∂h/∂x · e`），所以法线偏移取同号。
-	// 增益的理由见 uniform 那一段（真实坡度只有 1°，必然不可见）。
-	if (wave_amp > 0.0) {
-		vec2 g = _swell_grad(world_pos.xz, t) * wave_amp * wave_normal;
-		n = normalize(n + vec3(g.x, 0.0, g.y));
-	}
-
-	// ---- 微波细节（批 H · 轮 3）----
-	// 只改**法线**、不改高度：短波的几何起伏只有几厘米（在屏幕上不可见），
-	// 但它对**明暗**的影响很大 —— 位移交给大波，明暗交给小波，这两件事要分开算。
-	//（海面是纯色 + 掠射角 ⇒ 只做位移不做法线时 A/B 会**逐位为零**，批 H 轮 1 实测过。）
-	if (ripple_amount > 0.0) {
-		float mpp = max(length(dFdx(world_pos.xz)), length(dFdy(world_pos.xz)));
-		// 淡出判据按**最细那一层**的波长走：粗层还在、细层已经碎了的时候，
-		// 屏幕上只剩"缓慢的涌"而不是噪点 —— 那正是该保留的状态。
-		float wl_min = ripple_len * RIPPLE_OCT_SCALE;
-		float keep = smoothstep(2.0, 4.0, wl_min / max(mpp, 0.0001));
-		if (keep > 0.0) {
-			// ---- ⚠️ **必须是两层**：单层 value noise 的晶格是"一格一个随机值" ----
-			//
-			// 实拍（`--seacam=60`）：单层版的前景是一张**棋盘** —— 14 m 的晶格
-			// 在 60 m 机位上放大成约 100 px 的方块，方格感比"没有细节"更假。
-			// 两层不同波长 + 不同相位把晶格错开，棋盘的边就没了。
-			//
-			// 差分步长取**半格**：与 `terrain._oct_slope` 同一个口径 ——
-			// 步长比波长小得多时差分趋近 0，"这层在法线里等于不存在"。
-			vec2 qa = world_pos.xz / ripple_len;
-			vec2 qb = world_pos.xz / (ripple_len * RIPPLE_OCT_SCALE) + vec2(23.7, 61.3);
-			float a0 = _vnoise(qa);
-			float ax = _vnoise(qa + vec2(0.5, 0.0));
-			float az = _vnoise(qa + vec2(0.0, 0.5));
-			float b0 = _vnoise(qb);
-			float bx = _vnoise(qb + vec2(0.5, 0.0));
-			float bz = _vnoise(qb + vec2(0.0, 0.5));
-			// 粗层权重 1.35 > 细层 1.0：粗层给"波"，细层只负责把粗层的方格揉碎。
-			vec2 gr = vec2(a0 - ax, a0 - az) * 1.35 + vec2(b0 - bx, b0 - bz);
-			n = normalize(n + vec3(gr.x, 0.0, gr.y) * ripple_amount * keep * ripple_normal);
+		// ---- 长涌浪的明暗（轮 1）----
+		// 高度场 `y = h(x,z)` 的法线是 `(-∂h/∂x, 1, -∂h/∂z)`，而 `_swell_grad` 返回的
+		// 是 `(∂h/∂x, ∂h/∂z)`（带负号：`h0 - hx ≈ -∂h/∂x · e`），所以法线偏移取同号。
+		// 增益的理由见 uniform 那一段（真实坡度只有 1°，必然不可见）。
+		if (wave_amp > 0.0) {
+			vec2 g = _swell_grad(world_pos.xz, t) * wave_amp * wave_normal;
+			n = normalize(n + vec3(g.x, 0.0, g.y));
 		}
-	}
 
+		// ---- 微波细节（批 H · 轮 3）----
+		// 只改**法线**、不改高度：短波的几何起伏只有几厘米（在屏幕上不可见），
+		// 但它对**明暗**的影响很大 —— 位移交给大波，明暗交给小波，这两件事要分开算。
+		//（海面是纯色 + 掠射角 ⇒ 只做位移不做法线时 A/B 会**逐位为零**，批 H 轮 1 实测过。）
+		if (ripple_amount > 0.0) {
+			float mpp = max(length(dFdx(world_pos.xz)), length(dFdy(world_pos.xz)));
+			// 淡出判据按**最细那一层**的波长走：粗层还在、细层已经碎了的时候，
+			// 屏幕上只剩"缓慢的涌"而不是噪点 —— 那正是该保留的状态。
+			float wl_min = ripple_len * RIPPLE_OCT_SCALE;
+			float keep = smoothstep(2.0, 4.0, wl_min / max(mpp, 0.0001));
+			if (keep > 0.0) {
+				// ---- ⚠️ **必须是两层**：单层 value noise 的晶格是"一格一个随机值" ----
+				//
+				// 实拍（`--seacam=60`）：单层版的前景是一张**棋盘** —— 14 m 的晶格
+				// 在 60 m 机位上放大成约 100 px 的方块，方格感比"没有细节"更假。
+				// 两层不同波长 + 不同相位把晶格错开，棋盘的边就没了。
+				//
+				// 差分步长取**半格**：与 `terrain._oct_slope` 同一个口径 ——
+				// 步长比波长小得多时差分趋近 0，"这层在法线里等于不存在"。
+				vec2 qa = world_pos.xz / ripple_len;
+				vec2 qb = world_pos.xz / (ripple_len * RIPPLE_OCT_SCALE) + vec2(23.7, 61.3);
+				vec2 gr = _ripple_slope(qa) * 1.35 + _ripple_slope(qb);
+				n = normalize(n + vec3(gr.x, 0.0, gr.y) * ripple_amount * keep * ripple_normal);
+			}
+		}
+
+	}
 	float aerial_detail = surface_detail * smoothstep(900.0, 3500.0, max(CAMERA_POSITION_WORLD.y, 0.0));
 	float water_detail = surface_detail * (1.0 - smoothstep(3000.0, 12000.0, dist));
 	water_detail *= 1.0 - aerial_detail * 0.75;
 	float mpp_water = max(length(dFdx(world_pos.xz)), length(dFdy(world_pos.xz)));
 	vec4 fft_sample = vec4(0.0);
-	if (fft_enabled) fft_sample = fft_surface(world_pos.xz, mpp_water, aerial_detail);
+	float fft_height = 0.0;
+	if (fft_enabled) fft_sample = fft_surface(world_pos.xz, mpp_water, aerial_detail, fft_height);
 	float wind_keep = smoothstep(2.0, 5.0, 72.0 / max(mpp_water, 0.001));
 	if (surface_detail > 0.0) {
-		vec2 spectrum = sea_gradient(world_pos.xz, t, mpp_water);
+		vec2 spectrum;
 		if (fft_enabled) spectrum = -fft_sample.xy / 2.2;
+		else spectrum = sea_gradient(world_pos.xz, t, mpp_water);
 
 		vec2 swell = _swell_grad(world_pos.xz, t) * wave_amp * 1.5;
 		vec3 physical_n = normalize(vec3(spectrum.x * 2.2 + swell.x, 1.0, spectrum.y * 2.2 + swell.y));
 		n = normalize(mix(n, physical_n, surface_detail));
 	}
 	float wh = wind_wave(world_pos.xz, t);
-	vec2 wg = vec2(wh - wind_wave(world_pos.xz + vec2(2.0, 0.0), t),
-		wh - wind_wave(world_pos.xz + vec2(0.0, 2.0), t)) / 2.0;
-	n = normalize(n + vec3(wg.x, 0.0, wg.y) * 2.4 * water_detail * wind_keep * (fft_enabled ? 0.0 : 1.0));
+	vec2 wg = vec2(0.0);
+	if (!fft_enabled && water_detail * wind_keep > 0.0) {
+		wg = vec2(wh - wind_wave(world_pos.xz + vec2(2.0, 0.0), t),
+			wh - wind_wave(world_pos.xz + vec2(0.0, 2.0), t)) / 2.0;
+	}
+	n = normalize(n + vec3(wg.x, 0.0, wg.y) * 2.4 * water_detail * wind_keep);
+
 	vec3 view_dir = normalize(CAMERA_POSITION_WORLD - world_pos);
 	float facing = clamp(dot(n, view_dir), 0.0, 1.0);
 	float fres = pow(1.0 - facing, 4.0);
@@ -497,7 +541,7 @@ void fragment() {
 
 	// 波峰提亮，让海面有起伏而不是一整块色
 	float crest = smoothstep(0.45, 1.30, h0);
-	if (fft_enabled) crest = smoothstep(0.35, 1.40, fft_displacement(world_pos.xz, max(mpp_water * 2.0, 2.0)).y);
+	if (fft_enabled) crest = smoothstep(0.35, 1.40, fft_height);
 	crest *= 1.0 - aerial_detail * 0.88;
 	vec3 base = mix(deep_color, crest_color, crest * 0.75 * fade);
 
@@ -531,9 +575,11 @@ void fragment() {
 	}
 
 	// ---- 云影 ----
+	float cloud_shadow = 0.0;
 	if (cloud_shade_strength > 0.0) {
 		vec2 shade_uv = (world_pos.xz - cloud_field_origin) / cloud_field_span;
-		base *= 1.0 - texture(cloud_shade_tex, shade_uv).r * cloud_shade_strength;
+		cloud_shadow = texture(cloud_shade_tex, shade_uv).r * cloud_shade_strength;
+		base *= 1.0 - cloud_shadow;
 	}
 
 	ALBEDO = mix(base, sky_color, fres * 0.70);
@@ -574,9 +620,12 @@ void fragment() {
 	// 必须压在**所有**对 ALBEDO 的写入之后（上面那一行泡沫是最后一处）。
 	// 详见 uniform 处那段：海面走输出乘法而不是逐个乘颜色 uniform。
 	// Sparse breaking crests, filtered by footprint. No fake shoreline in open sea.
-	float foam = smoothstep(0.73, 0.97, wh) * smoothstep(0.40, 0.70,
-		_vnoise(world_pos.xz / 31.0 + vec2(t * 0.13, -t * 0.06)));
-	foam *= water_detail * wind_keep * 0.22 * step(0.001, wave_amp);
+	float foam = 0.0;
+	if (!fft_enabled && wh > 0.73 && water_detail * wind_keep > 0.0) {
+		foam = smoothstep(0.73, 0.97, wh) * smoothstep(0.40, 0.70,
+			_vnoise(world_pos.xz / 31.0 + vec2(t * 0.13, -t * 0.06)));
+		foam *= water_detail * wind_keep * 0.22 * step(0.001, wave_amp);
+	}
 	if (fft_enabled) foam = fft_sample.w * 0.35 * (1.0 - aerial_detail);
 
 	ALBEDO = mix(ALBEDO, foam_color * 0.65, foam);
@@ -589,11 +638,7 @@ void fragment() {
 	vec3 reflected = reflect(-view_dir, n);
 	vec3 reflected_sky = mix(horizon_color, sky_color, pow(clamp(reflected.y, 0.0, 1.0), 0.55));
 	float sky_fresnel = 0.02 + 0.98 * pow(1.0 - facing, 5.0);
-	float shade_reflect = 1.0;
-	if (cloud_shade_strength > 0.0) {
-		vec2 cuv = (world_pos.xz - cloud_field_origin) / cloud_field_span;
-		shade_reflect -= texture(cloud_shade_tex, cuv).r * cloud_shade_strength * 0.35;
-	}
+	float shade_reflect = 1.0 - cloud_shadow * 0.35;
 	EMISSION = reflected_sky * sky_fresnel * surface_detail * scene_gain * 0.80 * shade_reflect;
 	// Low-level water scattering keeps the sea readable away from the moon's specular band.
 	vec3 water_scatter = mix(deep_color, crest_color, clamp(wh * 0.5 + 0.5, 0.0, 1.0));

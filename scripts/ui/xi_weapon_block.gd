@@ -78,16 +78,17 @@ static func draw(ci: CanvasItem, font: Font, o: Vector2, f: float, combat) -> vo
 	poly.call([Vector2(0, 0), Vector2(W - 20, 0), Vector2(W, 20), Vector2(W, H), Vector2(20, H), Vector2(0, H - 20)], Color(INK, 0.5), 2, Color(PLATE, 0.7))
 	txt.call(24, 40, "BEAM RIFLE", 22, Color(INK, 0.8))
 	var mode: int = combat.mode
-	var n: int = combat.MODE_NAMES.size() # 12-11: STREAM added (programmer) - the row keeps its old total width
+	var modes: Array = combat.WHEEL_MODES # 12-18 user: BURST / AUTO (the charge mode) / STREAM (programmer)
+	var n: int = modes.size()
 	var sx := 172.0 if n <= 3 else 140.0 # 12-11 user: 4 modes were too cramped -> row starts earlier, uses the panel width
 	var x0 := 230.0 if n <= 3 else 186.0 # clear of the "BEAM RIFLE" title (artist 12-11: BURST overlapped it)
 	for i in n:
 		var x := x0 + i * sx
-		var on := i == mode
+		var on: bool = modes[i] == mode
 		poly.call([Vector2(x + 14, 14), Vector2(x + sx - 22, 14), Vector2(x + sx - 8, 36), Vector2(x + sx - 22, 58), Vector2(x + 14, 58), Vector2(x, 36)],
 			Color(INK, 0.95) if on else Color(DIM, 0.6), 3 if on else 2, Color("#2A2E44", 0.85) if on else Color(PLATE, 0.85))
 		if on: ci.draw_line(P.call(x + 22, 52), P.call(x + sx - 30, 52), Color(PINK, 0.9), maxf(1.0, 4 * f))
-		txt.call(x + (sx - 8) * 0.5, 44, combat.MODE_NAMES[i], 20 if n > 3 else 22, Color(INK, 1.0 if on else 0.55), HORIZONTAL_ALIGNMENT_CENTER)
+		txt.call(x + (sx - 8) * 0.5, 44, combat.MODE_NAMES[modes[i]], 20 if n > 3 else 22, Color(INK, 1.0 if on else 0.55), HORIZONTAL_ALIGNMENT_CENTER)
 	# magazine: one slanted capsule per energy unit; while reloading fill left to right, the filling cell is half
 	var cap: int = combat.capacity
 	var reloading: bool = combat.state == combat.State.RELOADING

@@ -3,6 +3,8 @@ extends RefCounted
 ## All rotations below start from this frame's form_on samples.
 const Panels = preload("res://scripts/flight/xi_flight_panels.gd")
 const UNIT := 28.53067
+const SalvoRig = preload("res://scripts/flight/xi_salvo_rig.gd")
+var salvo_rig: SalvoRig
 var rig: Skeleton3D
 var front_plates: Array[Dictionary] = []
 var trim: Array[MeshInstance3D] = []
@@ -16,9 +18,12 @@ const WING_DROP_M := 1.85
 var last_opening := -1.0
 var links: Array[Dictionary] = []
 var last_weight := -1.0
+var last_fin_weight := -1.0
 
 func _init(player) -> void:
 	rig = player._model_skel
+	salvo_rig = SalvoRig.new(player)
+	salvo_rig.leg_fold_changed.connect(_refresh_fins)
 	_mount_shoulders(player)
 	for side in [1,-1]:
 		# Preserve the clip rotations. Only the vertical mounting offset changes.
@@ -33,7 +38,7 @@ func _init(player) -> void:
 		if m.name in [&"tripo_part_3",&"tripo_part_27"] and not stock.is_empty():
 			_bind_short_fin(m)
 			continue
-		if m.name in [&"tripo_part_2",&"tripo_part_35",&"tripo_part_82",&"tripo_part_46"]:
+		if m.name in [&"tripo_part_2",&"tripo_part_4",&"tripo_part_35",&"tripo_part_82",&"tripo_part_46"]:
 			_bind_leg(m)
 
 # The left leg was merged at import. Give its heel, sole and stabilizer
@@ -42,13 +47,16 @@ func _init(player) -> void:
 func _bind_leg(m: MeshInstance3D) -> void:
 	var left := m.name == &"tripo_part_2"
 	var side := 1 if left else -1
-	var surfaces := [3,14,4] if left else [0]
+	var has_cap := left or m.name == &"tripo_part_4"
+	var surfaces := [3,14,4] if left else ([] if has_cap else [0])
 	if not m.skin or not m.mesh or (left and m.mesh.get_surface_count() < 17): return
 	var skin := m.skin.duplicate() as Skin
-	var split := ArrayMesh.new() if left else null
+	var split := ArrayMesh.new() if has_cap else null
 	var joints: Array[Dictionary] = []
 	for surface in m.mesh.get_surface_count():
 		var data := m.mesh.surface_get_arrays(surface)
+		if surface == 0 and has_cap and m.mesh.surface_get_name(surface) == "Material_tripo_part_4":
+			salvo_rig.bind_knee(data, skin, left)
 		if surface in surfaces:
 			var fin := surface == 4 or m.name == &"tripo_part_46"
 			var bone := ("Thigh." if fin else "Shin.") + ("L" if left else "R")
@@ -72,13 +80,13 @@ func _bind_leg(m: MeshInstance3D) -> void:
 			var pivot := Vector3(0.925-side*5.96,-8.82,-1.71) if fin else Vector3(0.925-side*4.30,-12.31,-0.18)
 			if left: pivot += Vector3(0,0.16,0.08)
 			joints.append({"index":slot,"rest":rest,"axis":(frame.basis.inverse()*Vector3.RIGHT).normalized(),
-				"pivot":frame.affine_inverse()*pivot,"angle":deg_to_rad(150.0 if fin else -56.0)})
-		if left:
+				"pivot":frame.affine_inverse()*pivot,"angle":deg_to_rad(150.0 if fin else -56.0),"fin":fin})
+		if split:
 			split.add_surface_from_arrays(m.mesh.surface_get_primitive_type(surface),data)
 			split.surface_set_material(surface,m.mesh.surface_get_material(surface))
 			split.surface_set_name(surface,m.mesh.surface_get_name(surface))
 	links.append({"node":m,"original":m.skin,"mesh":m.mesh,"skin":skin,"joints":joints})
-	if left: m.mesh = split
+	if split: m.mesh = split
 	m.skin = skin
 
 func _thigh(side: int) -> Transform3D:
@@ -87,15 +95,23 @@ func _thigh(side: int) -> Transform3D:
 func _shin(side: int) -> Transform3D:
 	return Transform3D(Basis(Vector3(-27.06,1.297*side,-8.949*side),Vector3(-1.901*side,-28.421,1.627),Vector3(-8.84*side,2.14,27.042)),Vector3(0.365-2.438*side,-6.941,-3.661))
 
+func _refresh_fins() -> void:
+	if last_weight >= 0.0: _fold_legs(last_weight)
+
 func _fold_legs(weight: float) -> void:
-	if is_equal_approx(weight,last_weight): return
+	# The lateral blades pivot on the thighs. Retract them while the shin
+	# tucks behind the knee, without unfolding the heel or sole.
+	var fin_weight := weight * (1.0 - salvo_rig.weight.y)
+	if is_equal_approx(weight,last_weight) and is_equal_approx(fin_weight,last_fin_weight): return
 	last_weight = weight
+	last_fin_weight = fin_weight
 	for link in links:
 		for joint in link.joints:
-			if is_zero_approx(weight):
+			var w := fin_weight if joint.fin else weight
+			if is_zero_approx(w):
 				link.skin.set_bind_pose(joint.index,joint.rest)
 				continue
-			var basis := Basis(joint.axis,weight*joint.angle)
+			var basis := Basis(joint.axis,w*joint.angle)
 			var offset: Vector3 = joint.pivot - basis*joint.pivot
 			link.skin.set_bind_pose(joint.index,Transform3D(basis,offset)*joint.rest)
 
@@ -118,15 +134,15 @@ func _attach(joint:String,mesh:ArrayMesh,offset:Transform3D) -> void:
 	socket.add_child(part)
 	trim.append(part)
 
-func apply(morph:float) -> void:
+func apply(morph:float, recorded_bones := false) -> void:
 	var weight:=smoothstep(0.28,1.0,morph)
 	_fold_legs(smoothstep(0.0,1.0,morph))
 	for part in trim:
 		part.visible=weight>0.001
 		if part.visible:
 			part.transparency=1.0-weight
-	if weight<=0:
-		_shoulder_pose(0.0)
+	if weight<=0 or recorded_bones:
+		_shoulder_pose(morph if recorded_bones else 0.0, recorded_bones)
 		return
 	for plate in front_plates:
 		var pose:=rig.get_bone_global_pose(plate.id)
@@ -137,6 +153,7 @@ func apply(morph:float) -> void:
 	_shoulder_pose(morph)
 
 func detach() -> void:
+	salvo_rig.detach()
 	for panel in shoulders:
 		if is_instance_valid(panel.mesh): panel.mesh.queue_free()
 	for entry in stock:
@@ -187,10 +204,10 @@ func _mount_shoulders(player) -> void:
 		rig.add_child(shell)
 		shoulders.append({"mesh":shell,"bone":rig.find_bone("Movie_tripo_part_"+str(id)),"offset":frame.affine_inverse()*target})
 
-func _shoulder_pose(morph: float) -> void:
+func _shoulder_pose(morph: float, recorded_bones := false) -> void:
 	# form_on writes both pivot positions again before every weld.
 	var drop := WING_DROP_M*smoothstep(0.44,0.82,morph)/UNIT
-	if drop > 0.0:
+	if not recorded_bones and drop > 0.0:
 		for pivot in wing_pivots:
 			var parent := rig.get_bone_parent(pivot)
 			var local_down := rig.get_bone_global_pose(parent).basis.inverse()*Vector3.DOWN

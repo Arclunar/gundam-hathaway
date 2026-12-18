@@ -1291,11 +1291,14 @@ func _tick_model_flash(delta: float) -> void:
 	# 正确做法：用 `1 - t*5` 在头 0.2 秒里从"原样"过渡到"纯白"，之后一直保持白，
 	# 最后由 `_end_model_flash()` 一次性摘掉 override（那一瞬被光球盖住）。
 	var a := clampf(1.0 - t * 5.0, 0.0, 1.0)
+	# The last 80% only holds the outline. Publish zero once at the boundary.
+	if _model_flash <= 0.0:
+		_end_model_flash()
+		return
+	if _model_flash + delta <= MODEL_FLASH_TIME * 0.8: return
 	for mi: MeshInstance3D in _flash_nodes:
 		if is_instance_valid(mi):
 			mi.transparency = a
-	if _model_flash <= 0.0:
-		_end_model_flash()
 
 
 ## 收尾：把材质 override 与透明度都还原。**必须还原** ——
@@ -1760,6 +1763,17 @@ func _rebuild_plumes() -> void:
 			model_anim.player.mixer_applied.connect(_sync_xi_plumes)
 
 func _sync_xi_plumes() -> void:
+	if _plume_fx.is_empty(): return
+	if Engine.is_in_physics_frame() and is_inside_tree() and preload("res://scripts/testbed/replay.gd").mode.is_empty():
+		var tree := get_tree()
+		if not tree.process_frame.is_connected(_submit_plume_transforms):
+			tree.process_frame.connect(_submit_plume_transforms, CONNECT_ONE_SHOT)
+		return
+	_submit_plume_transforms()
+
+
+func _submit_plume_transforms() -> void:
+	if not is_inside_tree() or not alive: return
 	for item: Dictionary in _plume_fx:
 		XiPlume.sync(self,item)
 		PlumeMotion.sync(self,item)
@@ -1842,6 +1856,18 @@ func _setup_model_anim(inst: Node3D) -> void:
 	_anchor_probe_cache.clear()
 
 
+func _sync_attachment_pose(bone: int, local: Transform3D) -> void:
+	# Compare the live pose since the mixer may have overwritten individual tracks.
+	var rotation_q := local.basis.orthonormalized().get_rotation_quaternion()
+	var pose_scale := local.basis.get_scale()
+	if _model_skel.get_bone_pose_position(bone) != local.origin:
+		_model_skel.set_bone_pose_position(bone, local.origin)
+	if _model_skel.get_bone_pose_rotation(bone) != rotation_q:
+		_model_skel.set_bone_pose_rotation(bone, rotation_q)
+	if _model_skel.get_bone_pose_scale(bone) != pose_scale:
+		_model_skel.set_bone_pose_scale(bone, pose_scale)
+
+
 func _sync_gun_grip() -> void:
 	if _model_skel == null or _gun_grip_bind.is_empty(): return
 	var hand := _model_skel.get_bone_global_pose(_bone_index("Hand.R"))
@@ -1849,15 +1875,13 @@ func _sync_gun_grip() -> void:
 		var wanted: Transform3D = hand * _gun_grip_bind[bone]
 		var parent := _model_skel.get_bone_parent(bone)
 		var local := _model_skel.get_bone_global_pose(parent).affine_inverse() * wanted
-		_model_skel.set_bone_pose_position(bone,local.origin)
-		_model_skel.set_bone_pose_rotation(bone,local.basis.orthonormalized().get_rotation_quaternion())
-		_model_skel.set_bone_pose_scale(bone,local.basis.get_scale())
+		_sync_attachment_pose(bone, local)
 
 
 func _setup_shoulder_armor() -> void:
 	if profile == null or profile.id != SuitProfile.Id.GUSTAV00 or _model_skel == null:
 		return
-	var shoulder := _model_skel.find_bone("Shoulder.L")
+	var shoulder := _bone_index("Shoulder.L")
 	if shoulder < 0: return
 	var shoulder_rest := _model_skel.get_bone_global_rest(shoulder)
 	for name in ["Shield.L", "shield_L"]:
@@ -1871,15 +1895,13 @@ func _setup_shoulder_armor() -> void:
 
 func _sync_shoulder_armor() -> void:
 	if _model_skel == null or _shoulder_armor_bind.is_empty(): return
-	var shoulder := _model_skel.find_bone("Shoulder.L")
+	var shoulder := _bone_index("Shoulder.L")
 	var shoulder_pose := _model_skel.get_bone_global_pose(shoulder)
 	for bone: int in _shoulder_armor_bind:
 		var wanted: Transform3D = shoulder_pose * _shoulder_armor_bind[bone]
 		var parent := _model_skel.get_bone_parent(bone)
 		var local := _model_skel.get_bone_global_pose(parent).affine_inverse() * wanted
-		_model_skel.set_bone_pose_position(bone,local.origin)
-		_model_skel.set_bone_pose_rotation(bone,local.basis.orthonormalized().get_rotation_quaternion())
-		_model_skel.set_bone_pose_scale(bone,local.basis.get_scale())
+		_sync_attachment_pose(bone, local)
 
 
 ## 清掉引用。**必须在 `model_pivot.free()` 之前调** —— 否则 `_model_skel`
@@ -1927,6 +1949,7 @@ func _release_model_anim() -> void:
 	# 重建视觉会换掉 `model_root` ⇒ 形态网格要重扫（`_collect_morph_nodes()` 的理由）。
 	_morph_nodes.clear()
 	_morph_collected = false
+	_published_morph = -1.0
 
 
 ## 建「巡航形态层」并挂到骨架的求值链上（`cruise_on` 的骨骼版）。
@@ -2880,6 +2903,9 @@ var _engine_age := 0.0
 ## 改完之后音源只有**一个真源**（档案字段）：要改哪台机的引擎音，改那台机的档案，
 ## 不用回来动这里。也正因为只有一个真源，"档案里写了什么"与"屏幕上放了什么"
 ## 才不可能再分叉 —— 分叉的那段时间里，两边看着都是对的。
+func _shot_audio_range() -> float:
+	return Audio.PENELOPE_SHOT_RANGE if profile != null and profile.id == SuitProfile.Id.PENELOPE else 4500.0
+
 func _build_engine_audio() -> void:
 	var sound := ENGINE_SOUND_DEFAULT
 	if profile != null and profile.engine_sound != "":
@@ -2891,7 +2917,8 @@ func _build_engine_audio() -> void:
 		push_warning("[FlightBody] engine_sound = %s 不在 SoundBank.LOOPING 里，退回 %s"
 			% [sound, ENGINE_SOUND_DEFAULT])
 		sound = ENGINE_SOUND_DEFAULT
-	_engine = Audio.make_loop_3d(sound, 3200.0, not is_player)
+	var reach := Audio.PENELOPE_DRIVE_RANGE if not is_player and profile != null and profile.id == SuitProfile.Id.PENELOPE else 3200.0
+	_engine = Audio.make_loop_3d(sound, reach, not is_player)
 	add_child(_engine)
 	# ⚠️ 归零必须在 `play()` **之前**：起播与"计时起点"要是同一个时刻，
 	# 否则第一次调 `_update_engine_audio()` 时 `_engine_age` 已经不为 0 ⇒
@@ -2941,6 +2968,16 @@ func _update_engine_audio(delta := 0.0) -> void:
 	if _engine == null:
 		return
 	_engine_age += delta
+	if Engine.is_in_physics_frame() and is_inside_tree() and preload("res://scripts/testbed/replay.gd").mode.is_empty():
+		var tree := get_tree()
+		if not tree.process_frame.is_connected(_submit_engine_gain):
+			tree.process_frame.connect(_submit_engine_gain, CONNECT_ONE_SHOT)
+		return
+	_submit_engine_gain()
+
+
+func _submit_engine_gain() -> void:
+	if not is_instance_valid(_engine) or not alive: return
 	var top := maxf(fm.max_reachable_speed(), 1.0)
 	var gain := engine_gain(fm.speed, top)
 	var want_db := linear_to_db(maxf(gain, 0.001))
@@ -3756,6 +3793,7 @@ var _morph_nodes: Array[MeshInstance3D] = []
 ## `_tick_cruise_morph()` 就得**每帧**遍历 203 个 `MeshInstance3D` 去确认"还是没有"。
 ## 一场战斗 60 fps × 几分钟，这是白烧的。
 var _morph_collected := false
+var _published_morph := -1.0
 
 
 ## 收集带 blend shape 的网格（柯西那块模型只有一个，但写成循环更耐改）。
@@ -3765,6 +3803,7 @@ var _morph_collected := false
 func _collect_morph_nodes() -> void:
 	_morph_nodes.clear()
 	_morph_collected = false
+	_published_morph = -1.0
 	if profile == null or not profile.cruise_morph or model_root == null \
 			or not is_instance_valid(model_root):
 		return
@@ -3836,6 +3875,8 @@ func _tick_cruise_morph(delta: float) -> void:
 	# ---- 输出①：blend shape（老资产）----
 	if not _morph_collected:
 		_collect_morph_nodes()
+	if _published_morph == cruise_morph: return
+	if _morph_collected: _published_morph = cruise_morph
 	for mi: MeshInstance3D in _morph_nodes:
 		if not is_instance_valid(mi):
 			continue
@@ -4031,13 +4072,14 @@ func _tick_effects(delta: float) -> void:
 	var super_dash := super_dashing()
 	var dashing := assist_dash or super_dash
 	if _boost_trail != null and profile != null:
-		var tip := global_position - forward() * (model_bounds.size.z * 0.42)
 		var trail_on := false
 		if translate_mode:
 			trail_on = assist_dash and fm.speed > profile.player_top_speed() * 0.35
 		elif super_dash:
 			trail_on = true
-		_boost_trail.push(tip, trail_on and own_propulsion_enabled(), delta)
+		if trail_on or _boost_trail.point_count() > 0:
+			var tip := global_position - forward() * (model_bounds.size.z * 0.42)
+			_boost_trail.push(tip, trail_on and own_propulsion_enabled(), delta)
 	# ---- 尾焰**形态二选一**（2026-09-25，用户要求"两种形态要做区分"）----
 	#
 	# | 什么时候 | 走哪一形 |
@@ -4083,31 +4125,33 @@ func _tick_effects(delta: float) -> void:
 	var env := 1.0
 	if assist_dash:
 		env = 1.0 if _qb_timer > QB_TIME - QB_BURST_TIME else 0.6
-	if _dash_fx != null and is_instance_valid(_dash_fx):
-		_dash_fx.amount_ratio = env
-		# 爆冲段的粒子也飞得更快 —— 与速度包络同向，读数才对得上。
-		_dash_fx.speed_scale = 1.25 if env >= 1.0 else 1.0
-	if _dash_rings != null and is_instance_valid(_dash_rings):
-		_dash_rings.amount_ratio = 1.0 if env >= 1.0 else 0.55
-	if _afterburner_fx != null:
-		# 形态 A 恒满量（它是"一直在烧"的常态）。
-		_afterburner_fx.amount_ratio = 1.0
-	# ---- 尾焰的**横风形变**（轮 17）----
-	#
-	# 用户原话：「在向着不同方向冲刺的时候尾焰能不能别那么直，来点物理形变」。
-	# 一份 `_plume_bend` 分给**所有**尾焰发射器 —— 与包络 `env` 同一个道理：
-	# 分处各算一遍就是"改一处漏一处"（其中一处会一直用旧值，而断言只盯了另一处）。
-	# 逐步推导见 `_tick_plume_bend()`，几何见 `FX.plume_bend_vector()`。
-	_tick_plume_bend(delta)
-	# 机尾那一路（`engine_plumes` 为空：阿利宙斯常态、占位机、其它机体）。
-	var single_bend := _plume_bend
-	if _plume_fx.is_empty() and model_pivot != null:
-		single_bend = model_pivot.basis.inverse()*single_bend
-	FX.set_plume_bend(_afterburner_fx, single_bend)
-	FX.set_plume_bend(_dash_fx, single_bend)
-	# ⚠️ 环**不能**跟束拿同一个数：环的轴向速度只有束的 0.46 倍，
-	# 同一个加速度下会被吹歪 4.7 倍 ⇒ 飞出束外。系数推导见 `FX.PLUME_RING_BEND_RATIO`。
-	FX.set_plume_bend(_dash_rings, single_bend * FX.PLUME_RING_BEND_RATIO)
+	# Dedicated twin jets integrate their own inertia. Skip legacy particle material uploads.
+	if _gustav_jets == null or not _plume_fx.is_empty():
+		if _dash_fx != null and is_instance_valid(_dash_fx):
+			_dash_fx.amount_ratio = env
+			# 爆冲段的粒子也飞得更快 —— 与速度包络同向，读数才对得上。
+			_dash_fx.speed_scale = 1.25 if env >= 1.0 else 1.0
+		if _dash_rings != null and is_instance_valid(_dash_rings):
+			_dash_rings.amount_ratio = 1.0 if env >= 1.0 else 0.55
+		if _afterburner_fx != null:
+			# 形态 A 恒满量（它是"一直在烧"的常态）。
+			_afterburner_fx.amount_ratio = 1.0
+		# ---- 尾焰的**横风形变**（轮 17）----
+		#
+		# 用户原话：「在向着不同方向冲刺的时候尾焰能不能别那么直，来点物理形变」。
+		# 一份 `_plume_bend` 分给**所有**尾焰发射器 —— 与包络 `env` 同一个道理：
+		# 分处各算一遍就是"改一处漏一处"（其中一处会一直用旧值，而断言只盯了另一处）。
+		# 逐步推导见 `_tick_plume_bend()`，几何见 `FX.plume_bend_vector()`。
+		_tick_plume_bend(delta)
+		# 机尾那一路（`engine_plumes` 为空：阿利宙斯常态、占位机、其它机体）。
+		var single_bend := _plume_bend
+		if _plume_fx.is_empty() and model_pivot != null:
+			single_bend = model_pivot.basis.inverse()*single_bend
+		FX.set_plume_bend(_afterburner_fx, single_bend)
+		FX.set_plume_bend(_dash_fx, single_bend)
+		# ⚠️ 环**不能**跟束拿同一个数：环的轴向速度只有束的 0.46 倍，
+		# 同一个加速度下会被吹歪 4.7 倍 ⇒ 飞出束外。系数推导见 `FX.PLUME_RING_BEND_RATIO`。
+		FX.set_plume_bend(_dash_rings, single_bend * FX.PLUME_RING_BEND_RATIO)
 	# ---- 多喷口（阿利宙斯巡航态 16 个；柯西 / 佩涅罗佩各 2 个）----
 	#
 	# 尾焰：**只要在推进就喷**（不是只在加速时）。用户要的是"喷射轨迹"，
@@ -4336,7 +4380,7 @@ func _fire_vulcan_round(target: Node3D = null) -> void:
 	if is_player:
 		Audio.play_self("vulcan", -10.0, randf_range(0.94, 1.08))
 	else:
-		Audio.play_3d("vulcan", global_position, -10.0, randf_range(0.94, 1.08))
+		Audio.play_3d("vulcan", global_position, -10.0, randf_range(0.94, 1.08), _shot_audio_range())
 	if is_player:
 		Game.shots_fired += 1
 		Game.gun_shots += 1
@@ -4593,7 +4637,7 @@ func fire_beam(trigger: bool, target: Node3D = null, lead := false) -> bool:
 	if is_player:
 		Audio.play_self("beam_rifle", -4.0)
 	else:
-		Audio.play_3d("beam_rifle", global_position, -2.0)
+		Audio.play_3d("beam_rifle", global_position, -2.0, 1.0, _shot_audio_range())
 	beam_fired.emit()
 	_auto_reload_empty_weapons()
 	return true
@@ -4699,7 +4743,7 @@ func fire_cannon(target: Node3D = null) -> bool:
 	if is_player:
 		Audio.play_self("beam_rifle", 0.0)
 	else:
-		Audio.play_3d("beam_rifle", global_position, 2.0)
+		Audio.play_3d("beam_rifle", global_position, 2.0, 1.0, _shot_audio_range())
 	# ⚠️ 镜头抖动**不在这里** —— `camera` 是 `PlayerController` 的东西，
 	# `FlightBody` 上没有这个标识符（写上去是整个类编译不过，不是运行时报错）。
 	# 走 `_on_funnel_launch()` 那一套钩子（`PlayerController` 覆写、AI 不覆写 ⇒ 天然不抖）。
@@ -4872,7 +4916,7 @@ func fire_funnel(target: Node3D, salvo_cooldown := -1.0) -> bool:
 		Audio.play_self(funnel_launch_sound, -3.0)
 		Game.funnels_fired += 1
 	else:
-		Audio.play_3d("funnel_fire", global_position, -2.0)
+		Audio.play_3d("funnel_fire", global_position, -2.0, 1.0, _shot_audio_range())
 	funnel_fired.emit()
 	# 批 14：弹夹可能刚好打空（总量无限的世界里，"打空"只意味着"该换弹了"）
 	_funnel_check_reload()
@@ -5103,7 +5147,7 @@ func try_saber(target: Node3D) -> bool:
 	if is_player:
 		Audio.play_self("beam_saber", -3.0, 1.0)
 	else:
-		Audio.play_3d("beam_saber", global_position, -2.0)
+		Audio.play_3d("beam_saber", global_position, -2.0, 1.0, _shot_audio_range())
 	_net_report_fire("saber_rush",global_position,fm.velocity.normalized() if fm.velocity.length_squared()>1.0 else forward())
 	_show_blade()
 	return true

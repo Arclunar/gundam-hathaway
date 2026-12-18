@@ -9,11 +9,23 @@ var _wrecks := {}
 var _tracks := {}
 var _effects := Visuals.new()
 var _frames := []
+
+# Keep one block in flight. Only immutable serialized bytes leave the main thread.
+class Compression extends RefCounted:
+	var bytes: PackedByteArray
+	var result: PackedByteArray
+	var task := -1
+
+	func run() -> void:
+		result = bytes.compress(FileAccess.COMPRESSION_ZSTD)
+
+var _pending: Compression
 var _loaded := -1
 var _sounds := []
 var _voices: Node3D
 var _mount: Node3D
 var _observer := false
+var _shot_range := 3200.0
 var _hum: AudioStreamPlayer3D
 
 # play_self events have no coordinates. Only physical sounds belong on the hull.
@@ -24,12 +36,18 @@ func _on_hull(key: String) -> bool:
 func set_observer(enabled: bool) -> void:
 	if enabled == _observer: return
 	_observer = enabled
+	# Only recorded cockpit cues use non-spatial players under _voices.
+	if enabled and is_instance_valid(_voices):
+		for cue in _voices.get_children():
+			if cue is AudioStreamPlayer:
+				cue.stop()
+				cue.queue_free()
 	if is_instance_valid(_mount):
 		for voice in _mount.get_children():
-			Audio.set_player_observer(voice, enabled)
+			Audio.set_player_observer(voice, enabled, _shot_range)
 
 func _attach(voice: AudioStreamPlayer3D) -> void:
-	Audio.set_player_observer(voice, _observer)
+	Audio.set_player_observer(voice, _observer, _shot_range)
 	voice.max_db = voice.volume_db
 	_mount.add_child(voice)
 
@@ -55,10 +73,12 @@ func remember_sound(key: String, at, volume: float, pitch: float, distance: floa
 	_sounds.append([key,at,volume,pitch,distance])
 
 func _sound(event: Array) -> void:
+	var mounted := event[1] == null and _on_hull(event[0])
+	if _observer and event[1] == null and not mounted: return
 	var stream := Audio.get_stream_for(event[0])
 	if stream == null: return
+	var level: float = event[2] + SoundBank.launch_trim_db(event[0])
 	var voice
-	var mounted := event[1] == null and _on_hull(event[0])
 	if mounted:
 		voice = AudioStreamPlayer3D.new()
 	elif event[1] == null:
@@ -67,10 +87,10 @@ func _sound(event: Array) -> void:
 		voice = AudioStreamPlayer3D.new()
 		voice.max_distance = event[4]
 		voice.unit_size = event[4] * 0.22
-		voice.max_db = event[2]
+		voice.max_db = level
 	voice.bus = Audio._bus_for(event[0])
 	voice.stream = stream
-	voice.volume_db = event[2]
+	voice.volume_db = level
 	voice.pitch_scale = event[3]
 	if mounted:
 		_attach(voice)
@@ -143,13 +163,24 @@ func capture(tb, clip: Dictionary) -> void:
 		"fov":tb.chase.fov,"prop":tb.gustav_prop,"actors":actors,"stats":stats,"hud":hud,"fx":fx})
 	_sounds = []
 	clip.frame_count += 1
-	if _frames.size() == BLOCK: flush(clip)
+	if _frames.size() == BLOCK: _queue_block(clip)
+
+func _queue_block(clip: Dictionary) -> void:
+	finish_block(clip)
+	_pending = Compression.new()
+	_pending.bytes = var_to_bytes(_frames)
+	_frames.clear()
+	_pending.task = WorkerThreadPool.add_task(_pending.run, false, "Movie block")
+
+func finish_block(clip: Dictionary) -> void:
+	if _pending == null: return
+	WorkerThreadPool.wait_for_task_completion(_pending.task)
+	clip.blocks.append([_pending.bytes.size(), _pending.result])
+	_pending = null
 
 func flush(clip: Dictionary) -> void:
-	if _frames.is_empty(): return
-	var raw := var_to_bytes(_frames)
-	clip.blocks.append([raw.size(),raw.compress(FileAccess.COMPRESSION_ZSTD)])
-	_frames.clear()
+	if not _frames.is_empty(): _queue_block(clip)
+	finish_block(clip)
 
 func recover_tail(clip: Dictionary) -> void:
 	var entry: Array = clip.blocks.pop_back()
@@ -206,6 +237,7 @@ func _show_wreck(slot: int, unit, sample, dt: float) -> void:
 
 func freeze(tb) -> void:
 	# No flight, AI, animation clocks, collisions or active ordnance in the viewer.
+	_shot_range = Audio.PENELOPE_SHOT_RANGE if tb.player.profile.id == SuitProfile.Id.PENELOPE else 3200.0
 	_voices = Node3D.new()
 	_voices.process_mode = Node.PROCESS_MODE_PAUSABLE
 	tb.add_child(_voices)

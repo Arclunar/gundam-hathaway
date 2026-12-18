@@ -16,7 +16,10 @@ var request_left := 0.0
 var reload_pending := false
 # D7: wheel-selected rifle modes sharing one energy magazine (ammo/capacity).
 enum Mode { BURST, AUTO, CHARGE, STREAM }
-const MODE_NAMES := ["BURST", "AUTO", "CHARGE", "STREAM"]
+const MODE_NAMES := ["BURST", "RAPID", "AUTO", "STREAM"]
+## 12-18 user: the old AUTO (hold = repeat) is gone from the wheel and the charge mode is now called AUTO.
+## Mode.AUTO stays as an internal mode (Gustav's rifle, smoke tests); the player only reaches these:
+const WHEEL_MODES := [Mode.BURST, Mode.CHARGE, Mode.STREAM]
 const STREAM_HEAT_TIME := 4.0 # 12-11 user: continuous beam; s of firing until overheat -> forced reload
 const BURST_ROUNDS := 3
 const BURST_GAP := 0.09 # s between rounds inside a burst
@@ -24,7 +27,7 @@ const HEAT_PER_SHOT := 0.2 # AUTO: 5 back-to-back shots overheat
 const HEAT_COOL := 0.5 # /s while the trigger is not held in AUTO
 const CHARGE_TIME := 1.5 # s to full charge
 const CHARGE_EXTRA_COST := 2 # full charge costs 1 + 2 energy
-var mode := Mode.AUTO # AUTO = the pre-D7 behaviour (tap fires once, hold repeats)
+var mode := Mode.CHARGE # shown as "AUTO" (12-18 user); Mode.AUTO = the pre-D7 repeat behaviour, internal only
 var heat := 0.0 # 0..1, AUTO only
 var overheated := false # forced reload running because heat hit 1
 var charge := 0.0 # 0..1, CHARGE only; frozen at authorize, reset on commit
@@ -44,7 +47,8 @@ func prepare(command, dt: float) -> void:
 	cooldown = maxf(0.0,cooldown-dt)
 	request_left = maxf(0.0,request_left-dt)
 	if command.rifle_mode_step != 0:
-		mode = clampi(mode + command.rifle_mode_step, Mode.BURST, Mode.STREAM) as Mode # 12-10 user: no wrap; wheel up -> BURST end, down -> CHARGE end
+		var at := WHEEL_MODES.find(mode) if mode != Mode.AUTO else WHEEL_MODES.find(Mode.CHARGE)
+		mode = WHEEL_MODES[clampi(at + command.rifle_mode_step, 0, WHEEL_MODES.size() - 1)] # 12-10 user: no wrap
 		charge = 0.0
 		burst_left = 0
 		_charge_release = false
@@ -76,7 +80,6 @@ func prepare(command, dt: float) -> void:
 			if command.primary_released: _charge_release = true
 			wants_fire = _charge_release
 		Mode.STREAM: wants_fire = command.primary_held
-	wants_fire = wants_fire and not command.head_look
 	var aiming: bool = command.fps_aim or wants_fire or (mode == Mode.CHARGE and command.primary_held)
 	if aiming: hold_left = 0.7
 	else: hold_left = maxf(0.0,hold_left-dt)

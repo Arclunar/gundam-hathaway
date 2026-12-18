@@ -3,6 +3,14 @@ extends ColorRect
 signal resume_requested
 signal pilot_requested(enabled: bool)
 var _pilot: Button
+var _resolution: OptionButton
+var _quality: OptionButton
+var _original_size: Vector2i
+var _original_mode: Window.ContentScaleMode
+var _original_aspect: Window.ContentScaleAspect
+const DISPLAY_PREF := "user://flight_display.cfg"
+const SIZES := [Vector2i.ZERO, Vector2i(1280,720), Vector2i(1600,900), Vector2i(1920,1080),
+	Vector2i(2560,1440), Vector2i(3200,1800), Vector2i(3840,2019), Vector2i(3840,2160)]
 
 var _resume: Button
 var _lighting: Button
@@ -20,6 +28,8 @@ func _ready() -> void:
 	var center := CenterContainer.new()
 	add_child(center)
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	center.resized.connect(_fit_menu.bind(center))
+	_fit_menu(center)
 	var panel := PanelContainer.new()
 	center.add_child(panel)
 	panel.custom_minimum_size.x = 538
@@ -33,6 +43,12 @@ func _ready() -> void:
 	items.add_child(_label("FLIGHT TEST    /    试飞设置", 15, ICE))
 	items.add_child(_label("已暂停", 32, Color.WHITE))
 	items.add_child(HSeparator.new())
+	_build_resolution(items)
+	_quality = _option_row(items, "画质档位", "调整 3D 渲染比例、阴影与特效，仅本局生效")
+	for title in ["性能优先 · 动态", "平衡 · 85%", "高画质 · 100%"]:
+		_quality.add_item(title)
+	_quality.select(Settings.quality_preset)
+	_quality.item_selected.connect(Settings.set_quality_preset)
 	_lighting = _row(items, "动态光照", "仅自身时，玩家和敌机各自只照亮自己的机体")
 	_lighting.pressed.connect(_cycle_lighting)
 	_cel = _row(items, "三渲二", "为 3D 画面添加轮廓线和分层明暗")
@@ -53,6 +69,67 @@ func _ready() -> void:
 	var hint := _label("F7  重置本局          F12  计分板          F10  退出", 15, MUTED)
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	items.add_child(hint)
+
+func _fit_menu(center: CenterContainer) -> void:
+	# A fixed viewport uses render pixels as UI units, including on 4K displays.
+	center.pivot_offset = center.size * 0.5
+	center.scale = Vector2.ONE * minf(center.size.x / 1600.0, center.size.y / 900.0)
+
+func _option_row(items: VBoxContainer, title: String, hint: String) -> OptionButton:
+	var row := HBoxContainer.new()
+	items.add_child(row)
+	var text := VBoxContainer.new()
+	text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(text)
+	text.add_child(_label(title, 21, Color.WHITE))
+	text.add_child(_label(hint, 15, MUTED))
+	var option := OptionButton.new()
+	option.custom_minimum_size = Vector2(190, 42)
+	option.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	option.add_theme_font_size_override("font_size", 17)
+	option.add_theme_stylebox_override("normal", _style(Color("151e31"), Color("45516a")))
+	option.add_theme_stylebox_override("hover", _style(Color("23314c"), ICE))
+	row.add_child(option)
+	return option
+
+func _build_resolution(items: VBoxContainer) -> void:
+	var main := get_tree().root
+	_original_size = main.content_scale_size
+	_original_mode = main.content_scale_mode
+	_original_aspect = main.content_scale_aspect
+	_resolution = _option_row(items, "主屏分辨率", "固定档位在最大化和全屏时保持不变")
+	for size: Vector2i in SIZES:
+		_resolution.add_item("跟随窗口" if size == Vector2i.ZERO else "%d × %d" % [size.x, size.y])
+	_resolution.item_selected.connect(_select_resolution)
+	var cfg := ConfigFile.new()
+	if not Settings.automated and cfg.load(DISPLAY_PREF) == OK:
+		var index := SIZES.find(cfg.get_value("display", "size", Vector2i.ZERO))
+		if index > 0:
+			_resolution.select(index)
+			_apply_resolution(main, SIZES[index])
+
+func _select_resolution(index: int) -> void:
+	var size: Vector2i = SIZES[index]
+	_apply_resolution(get_tree().root, size)
+	if Settings.automated: return
+	var cfg := ConfigFile.new()
+	cfg.set_value("display", "size", size)
+	if cfg.save(DISPLAY_PREF) != OK: push_warning("无法保存试飞分辨率")
+
+func _apply_resolution(main: Window, size: Vector2i) -> void:
+	# Scale the completed main viewport, never the native window or the F9 console.
+	if size == Vector2i.ZERO:
+		main.content_scale_mode = _original_mode
+		main.content_scale_aspect = _original_aspect
+		main.content_scale_size = _original_size
+	else:
+		main.content_scale_size = size
+		main.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_KEEP
+		main.content_scale_mode = Window.CONTENT_SCALE_MODE_VIEWPORT
+
+func _exit_tree() -> void:
+	if is_instance_valid(_resolution):
+		_apply_resolution(get_tree().root, Vector2i.ZERO)
 
 func enable_sortie_return(callback: Callable) -> void:
 	var back := Button.new()
@@ -76,6 +153,7 @@ func _refresh_lighting() -> void:
 	_lighting.text = ["关闭", "仅自身", "完整"][Settings.effect_lighting]
 
 func open(piloting := false, available := true) -> void:
+	_quality.select(Settings.quality_preset)
 	_pilot.disabled = not available
 	_pilot.set_pressed_no_signal(piloting)
 	_pilot.text = "开启" if piloting else "关闭"

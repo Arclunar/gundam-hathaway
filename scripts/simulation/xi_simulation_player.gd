@@ -79,6 +79,8 @@ func spread_dir(dir: Vector3) -> Vector3:
 ## boresight), not the hull nose; spread is added by _spread() afterwards.
 func aim_point(origin: Vector3, target: Node3D, lead: bool, projectile_speed: float, beam_model := false, assist := false) -> Vector3:
 	if is_instance_valid(defense_target) and target==defense_target: return target.global_position
+	if threat_mode and target != null and target == threat_lock: # 12-18: lead the round like a flak solution
+		return Ballistics.intercept_point(origin, target.global_position, -target.global_basis.z * float(target.get("speed")), maxf(projectile_speed, 1.0))
 	if not simulation_ready or desired_aim_point == Vector3.ZERO: return super.aim_point(origin, target, lead, projectile_speed, beam_model, assist)
 	return desired_aim_point
 
@@ -125,6 +127,8 @@ func initialize_simulation() -> void:
 	# Penelope has no knee/arm fold. Preserve ripple timing and live anchors.
 	salvo_pose = null if profile.id == SuitProfile.Id.PENELOPE else MissileSalvoModifier.setup(_model_skel)
 	if salvo_pose != null:
+		if _form_weld is XiMovieMotion and _form_weld._flight_form != null:
+			salvo_pose.movie = _form_weld._flight_form.salvo_rig
 		_model_skel.add_child(salvo_pose)
 		salvo_first_shot_s = MissileSalvoModifier.FIRST_SHOT_S
 	if salvo_pose != null or profile.id == SuitProfile.Id.PENELOPE:
@@ -215,10 +219,10 @@ func _physics_process(delta: float) -> void:
 	command = intent
 	var view_direction := -global_basis.z
 	if is_instance_valid(camera):
-		var view := camera.global_transform
+		var view: Transform3D = camera.firing_view() if camera.has_method("firing_view") else camera.global_transform
 		command.aim_ray_origin = view.origin
 		command.aim_ray_direction = -global_basis.z
-		view_direction = -view.basis.z
+		if not command.head_look: view_direction = -view.basis.z
 	# Independent ADS view/aim: world-frame aim; body assist only writes turn_request.
 	if command.fps_aim and not aim.active:
 		aim.begin(view_direction)
@@ -244,7 +248,8 @@ func _physics_process(delta: float) -> void:
 	if command.flak_pressed: fire_flak() # 1
 	if flak_pose != null and flak_pose.advance(delta): _launch_flak()
 	melee_guard.tick(self, delta) # R7-H: FlightBody ticks it in the _physics_process this one replaces (guard card froze at 2.0 s)
-	targeting.update(self, command.cycle_target)
+	_tick_threat_mode()
+	targeting.update(self, command.cycle_target and not threat_mode)
 	if command.pilot_track > 0: targeting.select(self, command.pilot_track)
 	# R3: Simulation skips PlayerController._think, so refresh the incoming-missile table here (intercept, HUD).
 	_refresh_threats()
@@ -289,8 +294,9 @@ func _physics_process(delta: float) -> void:
 		lock_tones += 1
 		Audio.play_self("ui_confirm", -6.0) # D8 lock tone
 	_was_assist_locked = assist_locked
-	if not command.fps_aim and command.automatic_fire_control and is_instance_valid(lock) and is_instance_valid(lock.target):
-		aim_target = lock.target.global_position # D8 semi-auto: snap the aim point to the target
+	var snap: Node3D = _weapon_target() if threat_mode else (lock.target if is_instance_valid(lock) and is_instance_valid(lock.target) else null)
+	if not command.fps_aim and command.automatic_fire_control and snap != null:
+		aim_target = snap.global_position # D8 semi-auto: snap the aim point to the target (key 1 mode: the threat)
 		assist_snapped = true
 	desired_aim_point = aim_target
 	_tick_fire_control_lock(delta)
@@ -358,16 +364,20 @@ func _tick_stream(delta: float) -> void:
 	var fresh: bool = not is_instance_valid(_stream_beam) or _stream_beam.age >= XiBeam.HOLD or _stream_dir == Vector3.ZERO
 	if fresh:
 		_stream_dir = muzzle_snapshot.forward
-		_stream_target = fc_target if fc_locked() else (lock.target if is_instance_valid(lock) and is_instance_valid(lock.target) and lock.target.alive else null)
+		_stream_target = fc_target if fc_locked() else _weapon_target()
 		_stream_had_target = _stream_target != null
 	var goal := Vector3.ZERO
-	if is_instance_valid(_stream_target) and _stream_target.alive: goal = _stream_target.global_position
+	if _target_live(_stream_target): goal = _stream_target.global_position
 	elif not _stream_had_target and desired_aim_point != Vector3.ZERO: goal = desired_aim_point
 	var want: Vector3 = (goal - origin).normalized() if goal != Vector3.ZERO else _stream_dir
 	var ang := _stream_dir.angle_to(want)
 	if ang > 0.0001: _stream_dir = _stream_dir.slerp(want, minf(1.0, STREAM_TRACK_RAD_S * delta / ang)).normalized()
 	var dir: Vector3 = _stream_dir
 	var result := XiBeam.hitscan(self, origin, dir, XiBeam.RANGE)
+	var downed: Missile = _beam_missile(origin, result["point"]) if threat_mode else null
+	if downed != null: # 12-18: key 1 mode
+		downed.shot_down()
+		result = {"point": downed.global_position, "collider": null}
 	var victim = result["collider"]
 	if victim != null and victim != self and (not victim.has_method("is_hostile_to") or victim.is_hostile_to(self)):
 		var hp_max: float = float(victim.get("max_hp")) if victim.get("max_hp") != null else 500.0
@@ -456,7 +466,7 @@ func fc_locked() -> bool:
 
 func _tick_fire_control_lock(delta: float) -> void:
 	var t: FlightBody = null
-	if fire_control_lock and command.automatic_fire_control and not command.fps_aim and is_instance_valid(lock) and lock.target is FlightBody and lock.target.alive:
+	if fire_control_lock and not threat_mode and command.automatic_fire_control and not command.fps_aim and is_instance_valid(lock) and lock.target is FlightBody and lock.target.alive:
 		t = lock.target
 	if t != fc_target:
 		fc_target = t
@@ -511,7 +521,15 @@ func _release_beam() -> void:
 		dir = to_t.normalized()
 		result = {"point": origin + dir * maxf(to_t.length() - fc_target.hull_radius(), 0.0), "collider": fc_target}
 	else:
+		if threat_mode and command.automatic_fire_control and _target_live(threat_lock):
+			var to_m: Vector3 = threat_lock.global_position - origin
+			if to_m.length() < beam_range_m and dir.angle_to(to_m) < deg_to_rad(THREAT_BEAM_ASSIST_DEG): dir = to_m.normalized()
 		result = XiBeam.hitscan(self, origin, dir, beam_range_m)
+	var downed: Missile = _beam_missile(origin, result["point"]) if threat_mode else null
+	if downed != null: # 12-18: key 1 mode, the beam shoots the round down
+		downed.shot_down()
+		result = {"point": downed.global_position, "collider": null}
+		last_hit_msec = Time.get_ticks_msec()
 	var victim = result["collider"]
 	if victim != null and victim != self and (not victim.has_method("is_hostile_to") or victim.is_hostile_to(self)):
 		victim.take_damage(SIM_RIFLE_DAMAGE*damage_mult*(1.0 + CHARGE_DAMAGE_GAIN*charged), self, Damage.Type.BEAM)
@@ -520,7 +538,7 @@ func _release_beam() -> void:
 		last_hit_msec = Time.get_ticks_msec()
 		last_hit_tick = command.tick_id
 	else: victim = null
-	XiBeam.spawn(projectile_container, self, origin, dir, result["point"], victim != null, 1.0 + CHARGE_WIDTH_GAIN*charged, profile.id == SuitProfile.Id.PENELOPE)
+	XiBeam.spawn(projectile_container, self, origin, dir, result["point"], victim != null or downed != null, 1.0 + CHARGE_WIDTH_GAIN*charged, profile.id == SuitProfile.Id.PENELOPE)
 	last_beam = {"tick": command.tick_id, "origin": origin, "point": result["point"], "collider": victim, "charge": charged, "mode": combat.mode, "kill": kill}
 	combat.committed(muzzle_snapshot)
 	if infinite_ammo and combat.ammo <= 0: combat.ammo = combat.capacity # R9: refill the instant it runs dry (heat / charge / R stay)
@@ -532,7 +550,7 @@ func _release_beam() -> void:
 
 ## V2-08 / D4: rifle = LMB, vulcan = hold 2 (with LMB too), saber = 3 (combo), missiles (F), shield (back side button).
 func _tick_secondary_weapons(delta: float) -> void:
-	var target: Node3D = lock.target if is_instance_valid(lock) and is_instance_valid(lock.target) and lock.target.alive else null
+	var target: Node3D = _weapon_target()
 	# Vulcan: no arm motion; may fire in cruise and together with the rifle.
 	if command.vulcan_held and slash_left <= 0.0 and not salvoing():
 		fire_gun(true, target)
@@ -791,10 +809,15 @@ func _tick_missiles(delta: float, target: Node3D) -> void:
 			while not salvo_queue.is_empty() and _salvo_clock >= 0.0:
 				var shot: Array = salvo_queue.pop_front()
 				var aim_at: Node3D = target
-				if not picks.is_empty():
+				if not _salvo_threat_picks.is_empty(): # 12-18: key 1 mode, one round per threat
+					aim_at = _salvo_threat_picks[_salvo_pick_i % _salvo_threat_picks.size()]
+					_salvo_pick_i += 1
+					if not _target_live(aim_at): aim_at = target
+				elif not picks.is_empty():
 					aim_at = picks[_salvo_pick_i % picks.size()]
 					_salvo_pick_i += 1
-				_launch_one(shot[0], shot[1], aim_at)
+				var launched := _launch_one(shot[0], shot[1], aim_at)
+				if _target_live(aim_at) and aim_at is Missile: launched.arm_intercept(aim_at)
 				_salvo_clock -= SALVO_RIPPLE_S
 			if salvo_queue.is_empty() and salvo_charges < SALVO_MAX_CHARGES and salvo_cooldown_left <= 0.0:
 				salvo_cooldown_left = SALVO_COOLDOWN_S
@@ -813,22 +836,32 @@ func _tick_missiles(delta: float, target: Node3D) -> void:
 			var keep: String = _single_pending if _single_pending != "" else (_pick_single() if command.missile_stream else "")
 			if keep != "" and salvo_pose != null: salvo_pose.single(keep.begins_with("msl_knee_"))
 			if _single_pending != "" and (salvo_pose == null or salvo_pose.single_ready()):
-				_launch_single(_single_pending, target)
+				var single := _launch_single(_single_pending, target)
+				if threat_mode and single != null: single.arm_intercept(target) # 12-18: key 1 mode
 				_single_pending = ""
 	if ready_ and (command.funnel_pressed or (command.funnel_held and _funnel_timer <= 0.0)) and skirt_funnels_left > 0:
 		_funnel_timer = FUNNEL_INTERVAL_S
-		for slot in ["funnel_L", "funnel_R"]:
-			if skirt_funnels_left > 0: _launch_one(slot, 0, target, "funnel")
+		var spread: Array = _threat_spread(2) if threat_mode else [target, target]
+		for k in 2:
+			if skirt_funnels_left > 0 and k < spread.size():
+				var fm_ := _launch_one(["funnel_L", "funnel_R"][k], 0, spread[k], "funnel")
+				if threat_mode: fm_.arm_intercept(spread[k]) # 12-18: 1:1 over the threats
 	missiles_left = missile_ammo_total()
 	funnel_count = missiles_left
 
 var _salvo_pick_i := 0
+var _salvo_threat_picks: Array = [] # 12-18: key 1 mode targets of the running salvo, 1:1
 func _start_salvo() -> void:
 	var was_empty := salvo_queue.is_empty()
 	var added := 0
+	var cap := 1 << 20
+	if was_empty: _salvo_threat_picks = []
+	if threat_mode:
+		_salvo_threat_picks = _threat_spread(SALVO_TUBES_PER_LAUNCHER * SALVO_ORDER.size()) if was_empty else _salvo_threat_picks
+		cap = _salvo_threat_picks.size() - (salvo_queue.size() if not was_empty else 0)
 	for t in SALVO_TUBES_PER_LAUNCHER:
 		for l in SALVO_ORDER:
-			if t < missile_ammo[l]:
+			if t < missile_ammo[l] and added < cap:
 				salvo_queue.append([l, t])
 				added += 1
 	if added == 0: return
@@ -847,13 +880,14 @@ func _pick_single() -> String:
 			if missile_ammo[l] > 0: return l
 	return ""
 
-func _launch_single(l: String, target: Node3D) -> void:
-	if missile_ammo[l] <= 0: return
+func _launch_single(l: String, target: Node3D) -> Missile:
+	if missile_ammo[l] <= 0: return null
 	var side := l.right(1)
 	_single_side = 0 if side == "R" else 1 # next round starts from the other side
 	_single_timer = SINGLE_INTERVAL_S
-	_launch_one(l, (LAUNCHER_ROUNDS - missile_ammo[l]) % 3, target)
+	var m := _launch_one(l, (LAUNCHER_ROUNDS - missile_ammo[l]) % 3, target)
 	if salvo_pose != null and l.begins_with("msl_knee_"): salvo_pose.kick("Thigh." + side, global_basis.z)
+	return m
 
 ## One round out of `slot` (a launcher, or funnel_L/R for kind "funnel"); no lock -> straight ahead.
 func _launch_one(slot: String, tube: int, target: Node3D, body_kind := "micro") -> Missile:
@@ -914,6 +948,9 @@ func _tick_defense() -> void:
 	defense_target=null
 
 func _next_threat(defense_only:=false) -> Node3D:
+	return Interceptor.pick_available(Interceptor.rank_threats(self, _incoming(defense_only), true), Interceptor.engaged_targets(self))
+
+func _incoming(defense_only:=false) -> Array:
 	var incoming: Array = []
 	for m in get_tree().get_nodes_in_group("missiles"):
 		if not is_instance_valid(m) or m.is_queued_for_deletion() or m.get("shooter") == self: continue
@@ -921,7 +958,81 @@ func _next_threat(defense_only:=false) -> Node3D:
 			if not m is Missile or not is_instance_valid(m.shooter) or not m.shooter is FlightBody or not is_hostile_to(m.shooter): continue
 			if m.speed<=0 or (-m.global_basis.z*m.speed+m.launch_vel*m.inherit_factor(m._age)-velocity).dot(global_position-m.global_position)<=0: continue
 		if m.get("target") == self or (m.get("target") == null and XiAimMarkersLib._unguided_threat(self, m)): incoming.append(m)
-	return Interceptor.pick_available(Interceptor.rank_threats(self, incoming, true), Interceptor.engaged_targets(self))
+	return incoming
+
+## 12-18 user: key 1 = intercept aim mode. Aiming works as on a suit, but the aim object is an incoming
+## missile / rocket / grenade; Tab cycles it. Rifle, vulcan and missiles engage it; launches of several rounds
+## (F salvo, G funnels) go 1:1 to different threats, the current one first. Nothing to intercept -> key 1 does
+## nothing; when the last threat is gone the mode drops back to suit aiming.
+var threat_mode := false
+var threat_lock: Node3D
+signal threat_mode_changed(on: bool)
+signal threat_mode_refused # key 1 with nothing to intercept
+const THREAT_BEAM_ASSIST_DEG := 2.0 # rifle shot this close to the threat snaps onto it (like the suit snap)
+
+## Incoming rounds, most urgent first (HUD / Tab order).
+func threat_candidates() -> Array:
+	var out := []
+	for e in Interceptor.rank_threats(self, _incoming(), true):
+		var m = e.get("missile")
+		if _target_live(m): out.append(m)
+	return out
+
+func _target_live(n) -> bool:
+	if not is_instance_valid(n) or n.is_queued_for_deletion(): return false
+	return n is Missile or bool(n.get("alive"))
+
+## The object weapons aim at: the intercept target in key 1 mode, else the locked suit.
+func _weapon_target() -> Node3D:
+	if threat_mode: return threat_lock if _target_live(threat_lock) else null
+	return lock.target if is_instance_valid(lock) and is_instance_valid(lock.target) and lock.target.alive else null
+
+func _set_threat_mode(on: bool) -> void:
+	if not on: threat_lock = null
+	if on == threat_mode: return
+	threat_mode = on
+	threat_mode_changed.emit(on)
+	Audio.play_self("ui_confirm", -6.0)
+
+func _tick_threat_mode() -> void:
+	if not command.threat_mode_pressed and not threat_mode: return
+	var c := threat_candidates()
+	if command.threat_mode_pressed:
+		if threat_mode: _set_threat_mode(false)
+		elif c.is_empty(): threat_mode_refused.emit()
+		else:
+			threat_lock = c[0]
+			_set_threat_mode(true)
+		return
+	if not c.has(threat_lock): threat_lock = c[0] if not c.is_empty() else null
+	elif command.cycle_target and c.size() > 1: threat_lock = c[(c.find(threat_lock) + 1) % c.size()]
+	if threat_lock == null: _set_threat_mode(false)
+
+## `n` different threats for a multi-round launch: the current one, then unengaged ones by urgency, then the rest.
+func _threat_spread(n: int) -> Array:
+	var engaged := Interceptor.engaged_targets(self)
+	var out := [threat_lock] if _target_live(threat_lock) else []
+	for pass_engaged in [false, true]:
+		for m in threat_candidates():
+			if m != threat_lock and engaged.has(m) == pass_engaged: out.append(m)
+	return out.slice(0, n)
+
+## Hostile round the beam segment passes through (nearest the muzzle), for the rifle in key 1 mode.
+func _beam_missile(from: Vector3, to: Vector3) -> Missile:
+	var reach := Projectile.BEAM_HIT_RADIUS + Projectile.MISSILE_HIT_RADIUS
+	var best: Missile = null
+	var best_d := INF
+	for n in preload("res://scripts/combat/missile_spatial_index.gd").query(get_tree(), from, to, reach):
+		var m := n as Missile
+		if m == null or not _target_live(m) or m.shooter == self: continue
+		if is_instance_valid(m.shooter) and m.shooter.has_method("is_hostile_to") and not is_hostile_to(m.shooter): continue
+		var a: Vector3 = m._prev_pos if m._prev_pos != Vector3.ZERO else m.global_position
+		if Ballistics.segment_distance(from, to, a, m.global_position) > reach: continue
+		var d := from.distance_squared_to(m.global_position)
+		if d < best_d:
+			best_d = d
+			best = m
+	return best
 
 func _fire_intercept() -> bool:
 	var l := _pick_single()
@@ -1071,7 +1182,12 @@ func _cache_launcher_offsets() -> void:
 		if bi < 0 or dec.is_empty() or dec[0] != LAUNCHER_BONE[l]: continue
 		var t: Transform3D = dec[1]
 		var n := t.basis.y.normalized() # Decal projects along -Y: +Y is the port's outward normal
-		if salvo_pose != null: salvo_pose.watch.append(bi)
+		if salvo_pose != null:
+			salvo_pose.watch.append(bi)
+			if salvo_pose.movie != null and l in salvo_pose.movie.ELBOW_PORTS:
+				t.origin = salvo_pose.movie.ELBOW_PORTS[l]
+				n = salvo_pose.movie.ELBOW_NORMAL
+				if l.ends_with("_R"): n.x = -n.x
 		_launcher_normal[l] = n
 		_launcher_local[l] = t.origin + n * (MUZZLE_OUT_M / maxf(skel_scale, 0.0001))
 

@@ -4,6 +4,7 @@ extends Node3D
 ## Flight-unit feedback, shared by the two movie rigs. No changes to source materials.
 const DRIVE = preload("res://assets/audio/sfx/penelope_mf_drive.res")
 const SURGE = preload("res://assets/audio/sfx/penelope_mf_surge.res")
+const COCKPIT_GAIN_DB := -6.0
 # Shoulder insets, wingtip vanes and lower flight surfaces on the two imported rigs.
 const INSETS := [16,42,31,36,148,153,
 	89,95,149,151,5,10,87,96,140,163,144,172,28,9,32,39,40,58,72,135,155,
@@ -25,7 +26,7 @@ func set_observer(enabled: bool) -> void:
 	if not body.is_player or enabled == _observer: return
 	_observer = enabled
 	for voice in [loop_voice,pass_voice]:
-		Audio.set_player_observer(voice, enabled)
+		Audio.set_player_observer(voice, enabled, Audio.PENELOPE_DRIVE_RANGE)
 
 func movie_state() -> Vector3:
 	return Vector3(intensity,phase,_surge_id)
@@ -92,7 +93,7 @@ func _voice(stream:AudioStream) -> AudioStreamPlayer3D:
 	voice.bus=Settings.BUS_ENGINE
 	voice.unit_size=480
 	# max_distance still culls a voice with attenuation disabled.
-	voice.max_distance=0.0 if body.is_player else 3200.0
+	voice.max_distance=0.0 if body.is_player else Audio.PENELOPE_DRIVE_RANGE
 	if body.is_player: voice.panning_strength=0.0
 	voice.attenuation_model=AudioStreamPlayer3D.ATTENUATION_DISABLED if body.is_player else AudioStreamPlayer3D.ATTENUATION_INVERSE_DISTANCE
 	voice.volume_db=-70.0
@@ -132,8 +133,9 @@ func _apply_feedback() -> void:
 	var power:=lerpf(0.015+0.105*intensity,0.13+1.02*intensity,breath)
 	for panel in panels: panel.set_shader_parameter("power",power)
 	var external_gain:=Settings.ext_engine_volume*0.65
+	var cabin_db := COCKPIT_GAIN_DB if body.is_player and Settings.first_person and not _observer else 0.0
 	loop_voice.pitch_scale=0.88+0.19*intensity
-	loop_voice.volume_db=linear_to_db(maxf(0.0001,intensity*(0.98 if body.is_player else external_gain*0.49)))
-	pass_voice.volume_db=linear_to_db(maxf(0.0001,1.14 if body.is_player else external_gain*0.72))
+	loop_voice.volume_db=linear_to_db(maxf(0.0001,intensity*(0.98 if body.is_player else external_gain*0.49))) + cabin_db
+	pass_voice.volume_db=linear_to_db(maxf(0.0001,1.14 if body.is_player else external_gain*0.72)) + cabin_db
 	loop_voice.max_db=loop_voice.volume_db
 	pass_voice.max_db=pass_voice.volume_db

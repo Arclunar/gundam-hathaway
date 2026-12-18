@@ -64,7 +64,7 @@ func _initialize() -> void:
 	var settings = root.get_node("Settings")
 	settings.first_person = true
 	await _frames(30)
-	check(player.combat.mode == player.combat.Mode.AUTO, "default mode AUTO")
+	check(player.combat.mode == player.combat.Mode.CHARGE, "default mode = charge, shown as AUTO (12-18)")
 	# Semi-auto (D8): stage both Gustav ahead, C on -> search frame, then lock -> locked frame, Y hidden.
 	var hostiles: Array = root.get_node("Game").live_hostiles_of(player)
 	var fwd: Vector3 = -player.global_basis.z

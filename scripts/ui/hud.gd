@@ -964,6 +964,16 @@ var camera: ChaseCamera
 var lock: LockOnSystem
 
 var _font: Font
+var _width_cache := {}
+
+func _text_width(s: String, fs: int) -> float:
+	if not _width_cache.has(fs): _width_cache[fs] = {}
+	var widths: Dictionary = _width_cache[fs]
+	if not widths.has(s):
+		if widths.size() >= 256: widths.clear()
+		widths[s] = _font.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+	return widths[s]
+
 var _notices: Array = []
 ## V2-09: top-right slide-in cards (Simulation Xi); legacy centre notices stay for Classic.
 var notify = preload("res://scripts/ui/notify_stack.gd").new()
@@ -1032,6 +1042,7 @@ func _ready() -> void:
 	# size 依旧是 0，HUD 会全部挤在左上角。
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_width_cache.clear()
 	_font = get_theme_default_font()
 	if _font == null:
 		_font = ThemeDB.fallback_font
@@ -1199,6 +1210,11 @@ func setup(p: PlayerController, cam: ChaseCamera, l: LockOnSystem) -> void:
 		p.missile_refused.connect(_on_missile_refused)
 	if p != null and p.has_signal("missile_no_target") and not p.missile_no_target.is_connected(_on_missile_no_target):
 		p.missile_no_target.connect(_on_missile_no_target)
+	# 12-18: key 1 intercept aim mode (xi_simulation_player.threat_mode_*)
+	if p != null and p.has_signal("threat_mode_changed") and not p.threat_mode_changed.is_connected(_on_threat_mode_changed):
+		p.threat_mode_changed.connect(_on_threat_mode_changed)
+	if p != null and p.has_signal("threat_mode_refused") and not p.threat_mode_refused.is_connected(_on_threat_mode_refused):
+		p.threat_mode_refused.connect(_on_threat_mode_refused)
 	# 开局也抓一次快照：INTRO 画面要显示机体名，那会儿还没结算。
 	# 这也是"快照而不是实时读"的好处 —— 两个阶段共用同一份数据，不会有一处忘了取。
 	capture_result()
@@ -1214,6 +1230,15 @@ func _on_missile_refused(left: float) -> void:
 
 func _on_missile_no_target() -> void:
 	notify.push("msl_nolock", notify.Kind.HIT, "MISSILE: REFUSED — NO TARGET", "未锁定敌人，无法发射导弹")
+
+
+func _on_threat_mode_changed(on: bool) -> void:
+	if on: notify.push("threat_mode", notify.Kind.INFO, "INTERCEPT MODE", "拦截模式：瞄准来袭弹 · Tab 切换 · 1 退出", 2.0)
+	else: notify.push("threat_mode", notify.Kind.INFO, "INTERCEPT MODE: OFF", "回到机体瞄准", 1.2)
+
+
+func _on_threat_mode_refused() -> void:
+	notify.push("threat_mode", notify.Kind.HIT, "INTERCEPT: REFUSED — NO THREAT", "无可拦截的来袭弹", 1.2)
 
 
 func push_notice(text: String, seconds := 1.4) -> void:
@@ -6952,12 +6977,12 @@ func _text(pos: Vector2, s: String, fs: int, col: Color, weight := -1) -> void:
 ## 修法就是先把字符串量出来，再自己往左挪 —— 和 `MainMenu._text_right` 同一套写法
 ## （菜单那边一直是对的，所以"主菜单齐、战斗界面不齐"这个现象才对得上）。
 func _text_right(pos: Vector2, s: String, fs: int, col: Color, weight := -1) -> void:
-	var w := _font.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+	var w := _text_width(s, fs)
 	_text(pos - Vector2(w, 0.0), s, fs, col, weight)
 
 
 func _text_center(pos: Vector2, s: String, fs: int, col: Color, weight := -1) -> void:
-	var w := _font.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+	var w := _text_width(s, fs)
 	var at := pos - Vector2(w * 0.5, 0)
 	_magnifier_text_rect(at, s, fs)
 	if _tq_depth > 0:

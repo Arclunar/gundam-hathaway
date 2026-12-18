@@ -29,10 +29,13 @@ static func scale_limits(size:Vector2i,selected:float,low:bool) -> Vector2:
 func _process(delta: float) -> void:
  var vp:=get_viewport()
  var low:=Settings.low_spec_mode()
- var window_size:=get_window().size
- var limits:=scale_limits(window_size,Settings.render_scale(),low)
+ # The fixed main viewport can differ from the OS window in fullscreen.
+ var window_size:=Vector2i(vp.get_visible_rect().size) if get_window().content_scale_mode==Window.CONTENT_SCALE_MODE_VIEWPORT else get_window().size
  var config:Array=[Settings.low_end_60,Settings.render_scale_index,Settings.dynamic_resolution,low,window_size]
- if config!=last_config:
+ var changed:=config!=last_config
+ if not changed and not previous_mode:return
+ var limits:=scale_limits(window_size,Settings.render_scale(),low)
+ if changed:
   last_config=config
   previous_mode=Settings.dynamic_resolution
   sample_time=0.0;sample_frames=0;gpu_time=0.0;slow_windows=0;fast_windows=0

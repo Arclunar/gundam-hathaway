@@ -1,0 +1,2859 @@
+{
+  "schema": "hathaway-ue5-pilot-inventory-1",
+  "snapshot_date": "2026-12-16",
+  "base_git_head": "05ea98aa35e2e88c8047a31dd4172626d80a84ef",
+  "source": "working_tree_with_local_changes",
+  "coverage": "selected_reference_files_only",
+  "path_base": "Godot repository root",
+  "baseline": {
+    "tag": "combined16",
+    "engine": "Godot 4.7.1 Forward+ Vulkan",
+    "main_render": [
+      3840,
+      2160
+    ],
+    "main_window": [
+      3840,
+      2019
+    ],
+    "secondary_canvas": [
+      1920,
+      1080
+    ],
+    "secondary_window": [
+      3072,
+      1728
+    ],
+    "quality_preset": 2,
+    "scale": 1,
+    "profiling": true,
+    "audio": "Dummy",
+    "waves_cleared": 2,
+    "exclude_first_row": true,
+    "percentile": "sorted_ms[floor(n*p)]",
+    "all": {
+      "frames": 3978,
+      "mean_fps": 57.88,
+      "mean_ms": 17.276,
+      "p95_ms": 31.832,
+      "p99_ms": 46.901,
+      "peak_ms": 83.125,
+      "over_60hz_budget": 2140,
+      "over_50ms": 29
+    },
+    "alive_8": {
+      "frames": 336,
+      "mean_fps": 42.25,
+      "mean_ms": 23.668,
+      "p95_ms": 43.783,
+      "p99_ms": 50.329,
+      "peak_ms": 59.074,
+      "over_60hz_budget": 336,
+      "over_50ms": 6
+    },
+    "alive_6_or_more": {
+      "frames": 789,
+      "mean_fps": 38.18,
+      "mean_ms": 26.194,
+      "p95_ms": 40.642,
+      "p99_ms": 57.661,
+      "peak_ms": 66.779,
+      "over_60hz_budget": 789,
+      "over_50ms": 17
+    },
+    "over_50ms_with_3plus_ticks": 26,
+    "local_evidence": [
+      {
+        "path": "work/testbed/AIPERF1215/AIPERF1215_combined16.csv",
+        "bytes": 1098209,
+        "sha256": "4c67f12a81cb57d24b2832adc0299763aeacd6cad2d219dae7b78b8a649a231c"
+      },
+      {
+        "path": "work/testbed/AIPERF1215/AIPERF1215_combined16.log",
+        "bytes": 67525,
+        "sha256": "71b13d41414ab8d52097bce15820821ca6c34b709c95a55b575fc5351c837b8a"
+      },
+      {
+        "path": "work/testbed/AIPERF1215/AIPERF1215_live_cpu_combined.gd",
+        "bytes": 24541,
+        "sha256": "7570d6040bbb9d116e790468d4d028ad35baa458f75564032bc4283a45dcaff6"
+      }
+    ]
+  },
+  "groups": {
+    "penelope_reference_and_source": [
+      {
+        "path": "assets/models/penelope_movie/penelope_recess_test.scn",
+        "bytes": 42457720,
+        "sha256": "c23d545979c76fde812d5da304c06da98e985347d2ef94874c1f0661398f58c2"
+      },
+      {
+        "path": "assets/models/penelope_movie/penelope_movie_rigged.scn",
+        "bytes": 42763935,
+        "sha256": "cf1ef5ad19439ee92954e9fe49d9f98e6544c40c1891454be1d2fffd2de9b621"
+      },
+      {
+        "path": "assets/models/penelope_movie/authoring_hidden/penelope_movie_rigged.glb",
+        "bytes": 108932792,
+        "sha256": "eff3b14abc407d6270e3f040d45ca6393edffcafa947e84fb367d5225aaf032c",
+        "source_glb": {
+          "meshes": 176,
+          "primitives": 176,
+          "indexed_triangles": 1949750,
+          "used_materials": 176,
+          "embedded_images": 176,
+          "joints_per_skin": [
+            215
+          ],
+          "clips": [
+            "fly",
+            "cruise_idle",
+            "form_on",
+            "form_off",
+            "cruise_on"
+          ]
+        }
+      },
+      {
+        "path": "assets/models/penelope_movie/part_bindings.json",
+        "bytes": 16890,
+        "sha256": "f39af5ac67e89b3f786f51a007e52e9c4ca073c964701e124193a32d77f47dd2"
+      },
+      {
+        "path": "assets/models/penelope_movie/authoring_hidden/penelope_movie_mapping.json",
+        "bytes": 16890,
+        "sha256": "f39af5ac67e89b3f786f51a007e52e9c4ca073c964701e124193a32d77f47dd2"
+      },
+      {
+        "path": "assets/models/penelope_movie/manifest.json",
+        "bytes": 470,
+        "sha256": "8c2c275a2ee2cfd42283dabfe90f0c985048dc01c9638878839e60fec720d1ab"
+      }
+    ],
+    "gustav_source": [
+      {
+        "path": "assets/models/gustav_upgrade/gustav_faceted.glb",
+        "bytes": 12778116,
+        "sha256": "a37949253366d3ba6e8d211763eea69a686f78246dcfd8aaa02336ad5b77634e",
+        "source_glb": {
+          "meshes": 216,
+          "primitives": 217,
+          "indexed_triangles": 49516,
+          "used_materials": 217,
+          "embedded_images": 216,
+          "joints_per_skin": [
+            46
+          ],
+          "clips": [
+            "fly"
+          ]
+        }
+      },
+      {
+        "path": "assets/models/gustav_upgrade/gustav_upgrade.glb",
+        "bytes": 12018684,
+        "sha256": "b0511db10e6831560683d905d77c271f84d23e0a71437e54fcfc0b2bef6c7056",
+        "source_glb": {
+          "meshes": 216,
+          "primitives": 216,
+          "indexed_triangles": 48819,
+          "used_materials": 216,
+          "embedded_images": 216,
+          "joints_per_skin": [
+            46
+          ],
+          "clips": [
+            "fly"
+          ]
+        }
+      }
+    ],
+    "gustav_clips": [
+      {
+        "path": "assets/models/gustav/anim/gustav_dash_b.glb",
+        "bytes": 81368,
+        "sha256": "f1ec9c6195143f9f2ffbb6494d597ad1f7ae5401b0640290e8de3e1c70e846c8",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            46
+          ],
+          "clips": [
+            "dash_b"
+          ]
+        },
+        "target_count": 46,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/gustav/anim/gustav_dash_bl.glb",
+        "bytes": 81368,
+        "sha256": "7a06a62d22297a23664eaf16c0918447b40c3ca03c66117dc1add6895750b9eb",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            46
+          ],
+          "clips": [
+            "dash_bl"
+          ]
+        },
+        "target_count": 46,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/gustav/anim/gustav_dash_br.glb",
+        "bytes": 81368,
+        "sha256": "b3d3ed39b84207d711ed730433dc00982b19589f7ebe8b4c3b63e0e93d30d8b6",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            46
+          ],
+          "clips": [
+            "dash_br"
+          ]
+        },
+        "target_count": 46,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/gustav/anim/gustav_dash_f.glb",
+        "bytes": 81368,
+        "sha256": "f40b0260893ef160cf1905fbdab629a03b616b12e896d9ae34151480b8dbd7db",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            46
+          ],
+          "clips": [
+            "dash_f"
+          ]
+        },
+        "target_count": 46,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/gustav/anim/gustav_dash_fl.glb",
+        "bytes": 81368,
+        "sha256": "0748448be04f2be9e113a7b8afb257bb16fb5a750e6c17a0da3431e236d0554e",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            46
+          ],
+          "clips": [
+            "dash_fl"
+          ]
+        },
+        "target_count": 46,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/gustav/anim/gustav_dash_fr.glb",
+        "bytes": 81368,
+        "sha256": "75e22d4b76b13a16bbd557035bebdedc870385d71d5d26619e472abfae24c8db",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            46
+          ],
+          "clips": [
+            "dash_fr"
+          ]
+        },
+        "target_count": 46,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/gustav/anim/gustav_dash_l.glb",
+        "bytes": 81368,
+        "sha256": "b426554d81edd98228859ee6164ca2ce8640d7473ec79b1139d90da1b1030ba8",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            46
+          ],
+          "clips": [
+            "dash_l"
+          ]
+        },
+        "target_count": 46,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/gustav/anim/gustav_dash_r.glb",
+        "bytes": 81368,
+        "sha256": "a56c7d19fc6fcb26c1c4772039eef3ada7a8f38f53a64cde864cbe9866fa44eb",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            46
+          ],
+          "clips": [
+            "dash_r"
+          ]
+        },
+        "target_count": 46,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/gustav/anim/gustav_fly_b.glb",
+        "bytes": 267276,
+        "sha256": "961675b82ce6fb9a5acfcd92e7a5d2cabd0d04d67e486c87ecea06feca2e6b85",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            46
+          ],
+          "clips": [
+            "fly_b"
+          ]
+        },
+        "target_count": 46,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/gustav/anim/gustav_fly_bl.glb",
+        "bytes": 267280,
+        "sha256": "6e8ea0ad57fe441e2eddd9e195f6071c28ae994468d2a467524db034c90a749f",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            46
+          ],
+          "clips": [
+            "fly_bl"
+          ]
+        },
+        "target_count": 46,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/gustav/anim/gustav_fly_br.glb",
+        "bytes": 267280,
+        "sha256": "bf3246ba5981aab65d78faddcec9fafeaa8d991350b13dfe29b0ba16a25c03b2",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            46
+          ],
+          "clips": [
+            "fly_br"
+          ]
+        },
+        "target_count": 46,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/gustav/anim/gustav_fly_f.glb",
+        "bytes": 267276,
+        "sha256": "c9768c41f8809bfc4fea2219c80c1bef7788e32878c3754b06ae400f3386c804",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            46
+          ],
+          "clips": [
+            "fly_f"
+          ]
+        },
+        "target_count": 46,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/gustav/anim/gustav_fly_fl.glb",
+        "bytes": 267280,
+        "sha256": "058a8192232857aeafdd799ce91bd5f03fe26af6103845f9661b53e24ee4b29c",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            46
+          ],
+          "clips": [
+            "fly_fl"
+          ]
+        },
+        "target_count": 46,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/gustav/anim/gustav_fly_fr.glb",
+        "bytes": 267280,
+        "sha256": "d07fc33ad695add7301ad6fac47270a21f2024d052b634f0d1d4a3429c3a9a61",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            46
+          ],
+          "clips": [
+            "fly_fr"
+          ]
+        },
+        "target_count": 46,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/gustav/anim/gustav_fly_l.glb",
+        "bytes": 267276,
+        "sha256": "60113e42f5f7b10ba7533931b1bfd61eb500828f4fb0cc25097241fd5cdd32b9",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            46
+          ],
+          "clips": [
+            "fly_l"
+          ]
+        },
+        "target_count": 46,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/gustav/anim/gustav_fly_r.glb",
+        "bytes": 267276,
+        "sha256": "81d605df0a5138ce5eb7eca275477a9772174232e6d75834d9fc3699c6bc6cd8",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            46
+          ],
+          "clips": [
+            "fly_r"
+          ]
+        },
+        "target_count": 46,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/gustav/anim/gustav_shield.glb",
+        "bytes": 251820,
+        "sha256": "f8e29780a434e00299928b837eec18c383b23bbfedad01181e83a854df5f2422",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            46
+          ],
+          "clips": [
+            "shield"
+          ]
+        },
+        "target_count": 46,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/gustav/anim/gustav_shoot.glb",
+        "bytes": 81364,
+        "sha256": "ec3d762b6e0582bef73c308e4728af7cb8e9f43b47ee82850c133812d2335f30",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            46
+          ],
+          "clips": [
+            "shoot"
+          ]
+        },
+        "target_count": 46,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/gustav/anim/gustav_slash.glb",
+        "bytes": 209244,
+        "sha256": "e8e9de39b543034935fb56f3e1e37714e16ae9dc1fc733347175bbc33ec6e05d",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            46
+          ],
+          "clips": [
+            "slash"
+          ]
+        },
+        "target_count": 46,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/gustav/anim/gustav_trans_fly_to_slash.glb",
+        "bytes": 65916,
+        "sha256": "5be7c427a642379ac55be1b6ce1a0ec134c80e999e0cb2bc936a5cc54bc46e7b",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            46
+          ],
+          "clips": [
+            "trans_fly_to_slash"
+          ]
+        },
+        "target_count": 46,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/gustav/anim/gustav_trans_slash_to_fly.glb",
+        "bytes": 73656,
+        "sha256": "8ab5e9699acef907e33690268b402bd55a5778ef041ab09abf9af6a46849d314",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            46
+          ],
+          "clips": [
+            "trans_slash_to_fly"
+          ]
+        },
+        "target_count": 46,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/gustav/anim/gustav_turn_pitch_down.glb",
+        "bytes": 174428,
+        "sha256": "417cc03045bb4410d76341fc3a004b32749c08e8f3501b12f91c28c293fe4248",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            46
+          ],
+          "clips": [
+            "turn_pitch_down"
+          ]
+        },
+        "target_count": 46,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/gustav/anim/gustav_turn_pitch_up.glb",
+        "bytes": 174428,
+        "sha256": "30c99c68064409d17a8f8d30bcd72c8647ce954a6e3b27bc7a59141fe8af3a02",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            46
+          ],
+          "clips": [
+            "turn_pitch_up"
+          ]
+        },
+        "target_count": 46,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/gustav/anim/gustav_turn_roll_L.glb",
+        "bytes": 174424,
+        "sha256": "0041e1e98180662cb10f8a3f2df80f697fd9b901ebbf1dc8670470111dfd856a",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            46
+          ],
+          "clips": [
+            "turn_roll_L"
+          ]
+        },
+        "target_count": 46,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/gustav/anim/gustav_turn_roll_R.glb",
+        "bytes": 174424,
+        "sha256": "f3aaa158a9acd99744b63d7cc03fe67235ad42729f857557a528620dee875171",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            46
+          ],
+          "clips": [
+            "turn_roll_R"
+          ]
+        },
+        "target_count": 46,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/gustav/anim/gustav_turn_yaw_L.glb",
+        "bytes": 174424,
+        "sha256": "7e9a159be1b33a97e3e48118457657049c25063e54ed6ad5dc3579989478bd59",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            46
+          ],
+          "clips": [
+            "turn_yaw_L"
+          ]
+        },
+        "target_count": 46,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/gustav/anim/gustav_turn_yaw_R.glb",
+        "bytes": 174424,
+        "sha256": "b1ecda41bf2336f95dac06d2fe77b543a13dabd028a9762b13fadb9898f9a236",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            46
+          ],
+          "clips": [
+            "turn_yaw_R"
+          ]
+        },
+        "target_count": 46,
+        "unmatched_joint_names": []
+      }
+    ],
+    "kilce_variants": [
+      {
+        "path": "assets/models/pedal_states/kilce_both.glb",
+        "bytes": 20002184,
+        "sha256": "76111f6f2270e2842c155d067e81b713a22e2d5a22e25fbb8b2a5be3a71bf62c",
+        "source_glb": {
+          "meshes": 666,
+          "primitives": 666,
+          "indexed_triangles": 142703,
+          "used_materials": 447,
+          "embedded_images": 444,
+          "joints_per_skin": [],
+          "clips": []
+        }
+      },
+      {
+        "path": "assets/models/pedal_states/kilce_empty.glb",
+        "bytes": 13327012,
+        "sha256": "f6106119e4aebc28cc087c394978020732b0bc723ec08f997cb7aeecee90a84e",
+        "source_glb": {
+          "meshes": 233,
+          "primitives": 233,
+          "indexed_triangles": 50986,
+          "used_materials": 229,
+          "embedded_images": 226,
+          "joints_per_skin": [],
+          "clips": []
+        }
+      },
+      {
+        "path": "assets/models/pedal_states/kilce_left.glb",
+        "bytes": 17708552,
+        "sha256": "ba99765138bf4f92bc6681cbd5444dcb6b4f3f81dca4d05f2249330fb0bcdb5f",
+        "source_glb": {
+          "meshes": 451,
+          "primitives": 451,
+          "indexed_triangles": 96884,
+          "used_materials": 447,
+          "embedded_images": 444,
+          "joints_per_skin": [],
+          "clips": []
+        }
+      },
+      {
+        "path": "assets/models/pedal_states/kilce_right.glb",
+        "bytes": 17709468,
+        "sha256": "743bbad83c7bd7658a135b616d42a81d6cdb75dbf54d33580c937befb6af759e",
+        "source_glb": {
+          "meshes": 452,
+          "primitives": 452,
+          "indexed_triangles": 96885,
+          "used_materials": 447,
+          "embedded_images": 444,
+          "joints_per_skin": [],
+          "clips": []
+        }
+      }
+    ],
+    "xi_reference_and_source": [
+      {
+        "path": "assets/models/xi_movie/authoring_hidden/xi_movie_rigged.glb",
+        "bytes": 244931200,
+        "sha256": "a3781e91929754e2cfa65c26d8a8e28f0c9174bcba732a8839daae5a341ca81a",
+        "source_glb": {
+          "meshes": 118,
+          "primitives": 144,
+          "indexed_triangles": 4397686,
+          "used_materials": 111,
+          "embedded_images": 111,
+          "joints_per_skin": [
+            78
+          ],
+          "clips": [
+            "fly",
+            "cruise_idle",
+            "form_on",
+            "form_off",
+            "cruise_on"
+          ]
+        }
+      },
+      {
+        "path": "assets/models/xi_movie/xi_movie_rigged.scn",
+        "bytes": 146629985,
+        "sha256": "275fa72515d2603165340e1855ba7167f22e1afd63453ecc486e839ee72d7fad"
+      },
+      {
+        "path": "assets/models/xi_movie/manifest.json",
+        "bytes": 1523,
+        "sha256": "393bac66575817ffd83771d7dc11ab463a6b3dec8787fc31bf85d1d5723a91ea"
+      }
+    ],
+    "input_and_flight": [
+      {
+        "path": "project.godot",
+        "bytes": 22898,
+        "sha256": "e51d83d3c05731d4141eaaf7fc214e86c3526256665d42f00c8758db52fc6044"
+      },
+      {
+        "path": "tuning/sim_tuning.csv",
+        "bytes": 3655,
+        "sha256": "994da340b19318eb05f19c4cf477d3cde4e163f0184986a98a95c165274889b4"
+      },
+      {
+        "path": "scripts/data/suit_profile.gd",
+        "bytes": 209810,
+        "sha256": "27382efe3b51a00b02b49cec6365a640ce87d1130d6436860dc7f4e2bc73445f"
+      },
+      {
+        "path": "scripts/data/sim_tuning.gd",
+        "bytes": 1265,
+        "sha256": "7d8e459ee244ff6b113a9ed409d45762dd1c24ef92335d26732dc27d30e516eb"
+      },
+      {
+        "path": "scripts/simulation/flight_config.gd",
+        "bytes": 2331,
+        "sha256": "f2d33f8fbc219ff6adf04b36c51ef5554a0018571346a9463f8a498682adb1e5"
+      },
+      {
+        "path": "scripts/simulation/flight_dynamics.gd",
+        "bytes": 7428,
+        "sha256": "ff14e0748f097e582192fa55be15b0dc4facbd7c8a3ec304e1a61b661ff6e842"
+      },
+      {
+        "path": "scripts/simulation/flight_input_adapter.gd",
+        "bytes": 8290,
+        "sha256": "205a20862a360621849032b86a1df3ec0a21ae8c8a55d8fbf5289e6b33be2e8e"
+      },
+      {
+        "path": "scripts/simulation/control_command.gd",
+        "bytes": 2534,
+        "sha256": "7c233474b7778ac2c1bac13330e5b488f0cbd0a52af61c03d01a8c5360d7aca7"
+      },
+      {
+        "path": "scripts/simulation/xi_simulation_player.gd",
+        "bytes": 67909,
+        "sha256": "f8ff0e27f687f8e4594ba60ca47cc373f1ed9e97b33ccd7560842a7fc14489c4"
+      },
+      {
+        "path": "scripts/flight/flight_body.gd",
+        "bytes": 352946,
+        "sha256": "c43fb4e981d65295504550236de6e506908082353f0d4f05ca6959bab63a5ba0"
+      },
+      {
+        "path": "scripts/flight/penelope_movie_motion.gd",
+        "bytes": 18752,
+        "sha256": "afd2ade8104167126e92d271fbf7440b32e6784d08a139c3f41036ce424f4394"
+      },
+      {
+        "path": "scripts/flight/penelope_drive.gd",
+        "bytes": 5222,
+        "sha256": "07f3ba2769a6db651df22ab47e06dc6d9c38d7a8c6da40459c56eea3fbb19938"
+      },
+      {
+        "path": "scripts/flight/gustav_jets.gd",
+        "bytes": 3557,
+        "sha256": "cfb8b77ce09df82bef844bb32e88cb8a154bf6d7d044b4c2eeebf890fc8a86d4"
+      }
+    ],
+    "live_scenario": [
+      {
+        "path": "scripts/testbed/xi_testbed.gd",
+        "bytes": 137550,
+        "sha256": "47be8ddfc48060bceb6bec6577710cdf962513677e64c7223b246b0820d27ac0"
+      },
+      {
+        "path": "scripts/testbed/auto_pilot.gd",
+        "bytes": 6231,
+        "sha256": "294e7368f9d3e43e8e7e81a98c79d8d8486fb0d90b02203a7f92ee09ccd6c3e7"
+      },
+      {
+        "path": "scripts/testbed/gustav_escort.gd",
+        "bytes": 1407,
+        "sha256": "b01a76b3a567b27d7225fe90d027f7b32d5b5f8021a5ec15466a6b98b27fcf02"
+      },
+      {
+        "path": "scripts/testbed/gustav_model.gd",
+        "bytes": 263,
+        "sha256": "aad881f0cc1da7380ffe5d86bb01ba9dc561169b1d838b4add1fa5c14ab21672"
+      },
+      {
+        "path": "scripts/testbed/gustav_wave_assets.gd",
+        "bytes": 4147,
+        "sha256": "61e2fb063eb247ee88a87bebc6012134e19c36986dcbd3a802370cf6c26525b1"
+      },
+      {
+        "path": "scripts/testbed/gustav_mounted_pose.gd",
+        "bytes": 5865,
+        "sha256": "5bde688f2182f4f80afabf40685c84d22a7218804379f2c6b0b4a3b7989a047e"
+      },
+      {
+        "path": "scripts/testbed/gustav_team_member.gd",
+        "bytes": 2092,
+        "sha256": "9a230cf041d04944a4c6a9bc09462c07d7a52a76e30c4a4d69305695a8c34fff"
+      },
+      {
+        "path": "scripts/testbed/gustav_team.gd",
+        "bytes": 3730,
+        "sha256": "c3115c7a6d2e18dab10dfa8a70d1961475a6eaa49f15ce3920390810929d6d4b"
+      },
+      {
+        "path": "scripts/testbed/gustav_support_pedal.gd",
+        "bytes": 10455,
+        "sha256": "6d78f3227af7618edd902f3899cb322bc02ca80e19fb173921a2698457ea5e7c"
+      },
+      {
+        "path": "scripts/ai/gustav_test_ai.gd",
+        "bytes": 32168,
+        "sha256": "42093b5022e76dbec0d7283246514d77f60e54bc3aaa6326bdbd131c3512e7ac"
+      },
+      {
+        "path": "scripts/ai/gustav_motion_layer.gd",
+        "bytes": 21557,
+        "sha256": "4fea85f42b0bb3dd005547a973125684e3dcc453bc3ad90acc6a9d92ddf04020"
+      },
+      {
+        "path": "scripts/flight/flight_pedal.gd",
+        "bytes": 69977,
+        "sha256": "ca31d81756f32e02ed49e9bf15954b72aca8a52019fab4fa1e4921a2fdda26f7"
+      }
+    ],
+    "movie_and_audio": [
+      {
+        "path": "scripts/testbed/replay.gd",
+        "bytes": 10367,
+        "sha256": "9a14e0b580311f9c29ef762134e8903a5c173df23e54391ae99500935a38f56e"
+      },
+      {
+        "path": "scripts/testbed/replay_camera.gd",
+        "bytes": 3659,
+        "sha256": "cc011abf58c1a7f601d50ef4e477ae7a0783ad99777999249553018cdeb3b5b7"
+      },
+      {
+        "path": "scripts/testbed/replay_movie.gd",
+        "bytes": 14448,
+        "sha256": "c78ecf77223b8ae4ed48414335557e522eade1564479444647ed371d4268dea4"
+      },
+      {
+        "path": "scripts/testbed/replay_pose.gd",
+        "bytes": 2783,
+        "sha256": "39b062f7c2695231784a375516460399305122211b36ab71e2985e239ee6d232"
+      },
+      {
+        "path": "scripts/testbed/replay_visuals.gd",
+        "bytes": 9965,
+        "sha256": "6c9123a2006fd1e52854b197b87f53b197eb9b7fd6f319b615e7d21228ef11bc"
+      },
+      {
+        "path": "scripts/audio/audio_director.gd",
+        "bytes": 52806,
+        "sha256": "fca10f37e782e31497726e2d59d184e0b85e799a409c3e9db2c24283bc536d76"
+      },
+      {
+        "path": "scripts/audio/sound_bank.gd",
+        "bytes": 40529,
+        "sha256": "8c7cb5e64e554494831a62fad2ffea40b6a7d74d54bd06143e098af15344a8eb"
+      }
+    ],
+    "display": [
+      {
+        "path": "scripts/testbed/flight_pause_menu.gd",
+        "bytes": 8660,
+        "sha256": "7887afab8999b209f466f9b42f7e23fa5b21d48c9c0b51d511c62e19372e9ddc"
+      },
+      {
+        "path": "scripts/ui/xi_attitude_tapes.gd",
+        "bytes": 4690,
+        "sha256": "f7c092eb024d1a5f9bcee2cba99d0402d7d171a05a9ecd37a0b3fe281df2ebee"
+      },
+      {
+        "path": "scripts/ui/hud.gd",
+        "bytes": 378104,
+        "sha256": "1bbca7197d638404a697a34138f67b4bd9b0e903d43d4f4f1adf4e19f7a92a9b"
+      },
+      {
+        "path": "scripts/ui/xi_touch_console.gd",
+        "bytes": 20430,
+        "sha256": "625d308fc5e020b95dfcab8636253e5c5209c5d363d058bbef6f16979a82fd23"
+      },
+      {
+        "path": "scripts/ui/xi_console_v2.gd",
+        "bytes": 34864,
+        "sha256": "827676856bc21387e57a56982a8fafd179f29dcf86e4ec75abf83111b0a2013a"
+      },
+      {
+        "path": "scripts/ui/cockpit_magnifier.gd",
+        "bytes": 5548,
+        "sha256": "9751900b5c6c998b5c4687f823aeb4cb629f00258a61a914e3a9c09fad58494d"
+      }
+    ],
+    "pacific_and_effects": [
+      {
+        "path": "scripts/world/world_builder.gd",
+        "bytes": 639606,
+        "sha256": "f192001579d9c33203834f762a2ec482bbeb890f33a529c876e1902e1c947a25"
+      },
+      {
+        "path": "scripts/world/cloud_pass.gd",
+        "bytes": 5961,
+        "sha256": "3b6b51f87363ed1596a0dcc9a698c28766a4b3b9d091d2cd7c98ace12cc280a3"
+      },
+      {
+        "path": "scripts/world/local_cloud_volume.gd",
+        "bytes": 4562,
+        "sha256": "ea345e2cb35cbfe85a5513953b868fe6e240cad53c07e78ae6592919c96c44dd"
+      },
+      {
+        "path": "scripts/world/wreck_trail.gd",
+        "bytes": 8226,
+        "sha256": "a73ba9f07a6359d69048f35907b85b18764621e04481287af057c42fa4b1f53d"
+      },
+      {
+        "path": "scripts/world/exp01_burst.gd",
+        "bytes": 8737,
+        "sha256": "c1f2d4fd186441da3a7a4447fa727ef04743a34e73387a636efc81f679b2f505"
+      },
+      {
+        "path": "scripts/world/transient_fx_budget.gd",
+        "bytes": 2355,
+        "sha256": "7413f4c67bd0fc393d38d81f063b5b27126dc25588a1c6f269fdee6b45a4c881"
+      },
+      {
+        "path": "scripts/world/missile_ribbon.gd",
+        "bytes": 25677,
+        "sha256": "fa9a5242cb0675ac741ab994a5d636bce44cd67070ff8edbeb2e15e95fe4be78"
+      },
+      {
+        "path": "scripts/world/beam_contact.gd",
+        "bytes": 2300,
+        "sha256": "552d792f51f9cb4b0c9fd5f9574eb3f51eaa929df25c6782ddc1f9efe816ee8f"
+      },
+      {
+        "path": "assets/vfx/exp01/thermal.png",
+        "bytes": 2330991,
+        "sha256": "4d0da7dc0b736023c77d45d059147e87f829958c780d55b3ac5a529f1c6e025b"
+      },
+      {
+        "path": "assets/vfx/exp01/README.md",
+        "bytes": 3731,
+        "sha256": "31b171cc2a760de43222f4ccce113dd626ac02279507b5eb9e85f61a75e21b70"
+      },
+      {
+        "path": "shaders/cloud.gdshader",
+        "bytes": 7366,
+        "sha256": "a70794900050a0e0a648b9b3e579f27ad1990c690c27f44038082700ad360110"
+      },
+      {
+        "path": "shaders/cloud_resolve.gdshader",
+        "bytes": 1180,
+        "sha256": "50203f78d5a2a64230ee1c1678c00da9ff44caccb84283b3a6ac7ceeb09ee6ae"
+      },
+      {
+        "path": "shaders/cloud_volume.gdshader",
+        "bytes": 695,
+        "sha256": "d19e727d0d2fc759395c288f3f43e8567f6db723e429664759be38e0ecd46016"
+      },
+      {
+        "path": "shaders/ocean.gdshader",
+        "bytes": 37340,
+        "sha256": "1533ef409fd9c08d34d679bb8ef871280b033a4a9df328573fafaa38e2a47a37"
+      },
+      {
+        "path": "shaders/cinematic_smoke.gdshader",
+        "bytes": 1457,
+        "sha256": "8e641b6ef476221e304a000479d5f666d5fb2fff86d9b481efb533d49bddcb5d"
+      },
+      {
+        "path": "shaders/exp01_fire.gdshader",
+        "bytes": 7056,
+        "sha256": "f4fab2502debba3eabcbe1f517cfe337ffc81e02368c8ebc7a6f9ab47ffc9205"
+      },
+      {
+        "path": "shaders/exp01_wave.gdshader",
+        "bytes": 868,
+        "sha256": "b9b3e58fa5506f421c906fa8edacdc0819ac23bbe3a933ba1ba0aa3c4837c662"
+      },
+      {
+        "path": "shaders/penelope_drive.gdshader",
+        "bytes": 555,
+        "sha256": "d16268c9502822c56e4f882a5ece7523e43de5d24f01d4c55c7b8d2d945ad2f3"
+      },
+      {
+        "path": "shaders/gustav_jets.gdshader",
+        "bytes": 1450,
+        "sha256": "1fac4a306621f1026a0bc23f3c30277a27794279620cc1ab86d1ce909c5819e0"
+      },
+      {
+        "path": "shaders/beam_contact.gdshader",
+        "bytes": 1012,
+        "sha256": "ab3c9a40698145cf0a5253c7f77f699ecaa58525e82fe7ed13fa34c2dd877e47"
+      },
+      {
+        "path": "shaders/cel_post.gdshader",
+        "bytes": 13086,
+        "sha256": "1f480457b7aa9e7e8b60a53cc33cc98f7c95614a09da4199166294c8eaf84ec6"
+      }
+    ],
+    "xi_clips": [
+      {
+        "path": "assets/models/xi/anim/xi_burst.glb",
+        "bytes": 210048,
+        "sha256": "faf095ff2dc0824ff19f33a00aad5699c4defbf8cbbab0582be15eee339811c1",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            51
+          ],
+          "clips": [
+            "burst"
+          ]
+        },
+        "target_count": 51,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/xi/anim/xi_burst_cruise.glb",
+        "bytes": 210052,
+        "sha256": "cd5604efb4e72e52e944d0ef84be9e395ca9a56a8daa7b2947e41e66e8ea9a78",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            51
+          ],
+          "clips": [
+            "burst_cruise"
+          ]
+        },
+        "target_count": 51,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/xi/anim/xi_cruise_idle.glb",
+        "bytes": 46428,
+        "sha256": "fd6e30e0e9d67934958bd6537f12cdfc81738b444b24973f9106074043c901a1",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            51
+          ],
+          "clips": [
+            "cruise_idle"
+          ]
+        },
+        "target_count": 51,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/xi/anim/xi_cruise_on.glb",
+        "bytes": 98304,
+        "sha256": "86a4c638913afdf06bdd660c283f67171a661bac09b9c1d8a0b4b57a960444de",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            51
+          ],
+          "clips": [
+            "cruise_on"
+          ]
+        },
+        "target_count": 51,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/xi/anim/xi_dash_b.glb",
+        "bytes": 89708,
+        "sha256": "2914aaf26aacc557f58f6c4086300b1fac19d183fa8263ca13651252734b24f8",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            51
+          ],
+          "clips": [
+            "dash_b"
+          ]
+        },
+        "target_count": 51,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/xi/anim/xi_dash_bl.glb",
+        "bytes": 89708,
+        "sha256": "29b15f77a883228528a6c71069065c0c46296cede2e8c7f37201013be942bde9",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            51
+          ],
+          "clips": [
+            "dash_bl"
+          ]
+        },
+        "target_count": 51,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/xi/anim/xi_dash_br.glb",
+        "bytes": 89708,
+        "sha256": "4969cecd5816fce43394855568baed6437ca0cdb418a44ea4b328f68bdca81ae",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            51
+          ],
+          "clips": [
+            "dash_br"
+          ]
+        },
+        "target_count": 51,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/xi/anim/xi_dash_f.glb",
+        "bytes": 89708,
+        "sha256": "efbbb2f3085e94fa4097ec9546fc12bde958874acaf94d7270a8570b7ca2022c",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            51
+          ],
+          "clips": [
+            "dash_f"
+          ]
+        },
+        "target_count": 51,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/xi/anim/xi_dash_fl.glb",
+        "bytes": 89708,
+        "sha256": "97c3f47cae0814b72dceccabb10e47c8b8eb6626de3256fbe58fcd369d2460aa",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            51
+          ],
+          "clips": [
+            "dash_fl"
+          ]
+        },
+        "target_count": 51,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/xi/anim/xi_dash_fr.glb",
+        "bytes": 89708,
+        "sha256": "a05f6ccb1de0d0611a6ba6a58e8f9f71f7556ba3a49c6d557621aa5600891e8e",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            51
+          ],
+          "clips": [
+            "dash_fr"
+          ]
+        },
+        "target_count": 51,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/xi/anim/xi_dash_l.glb",
+        "bytes": 89708,
+        "sha256": "023e6ac281e57866b6d5864229926db30cc59c50b7c9c9e7f61443b95614fcb6",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            51
+          ],
+          "clips": [
+            "dash_l"
+          ]
+        },
+        "target_count": 51,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/xi/anim/xi_dash_r.glb",
+        "bytes": 89708,
+        "sha256": "bdd968af2e1cff4221b4fb23ccf784bed7dea660ca4f76b243079bf2d3899d55",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            51
+          ],
+          "clips": [
+            "dash_r"
+          ]
+        },
+        "target_count": 51,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/xi/anim/xi_fly_b.glb",
+        "bytes": 295808,
+        "sha256": "c659b12fda71ba746102ad6e7add0bc8a60f5d4dab2130bc4566c1d86968b951",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            51
+          ],
+          "clips": [
+            "fly_b"
+          ]
+        },
+        "target_count": 51,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/xi/anim/xi_fly_bl.glb",
+        "bytes": 295812,
+        "sha256": "b51f1d842a32fb7141ed23c0b323631c2ef79a0f36eb78b142f80ded1d37f8f0",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            51
+          ],
+          "clips": [
+            "fly_bl"
+          ]
+        },
+        "target_count": 51,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/xi/anim/xi_fly_br.glb",
+        "bytes": 295812,
+        "sha256": "cf5924c5252094425f163d6ea608a0787d458e25eee309895ed7207d5c955f70",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            51
+          ],
+          "clips": [
+            "fly_br"
+          ]
+        },
+        "target_count": 51,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/xi/anim/xi_fly_f.glb",
+        "bytes": 295808,
+        "sha256": "008a9f66fbb477b8255dfac98d4fbfd1b2d302ae0f71655a73e3663651baa08d",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            51
+          ],
+          "clips": [
+            "fly_f"
+          ]
+        },
+        "target_count": 51,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/xi/anim/xi_fly_fl.glb",
+        "bytes": 295812,
+        "sha256": "d736dd555025a11072002f8f7065802088cd6d40553db7ee0447e8d3bf6d8bc8",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            51
+          ],
+          "clips": [
+            "fly_fl"
+          ]
+        },
+        "target_count": 51,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/xi/anim/xi_fly_fr.glb",
+        "bytes": 295812,
+        "sha256": "1b6daede535ebbc2564efcb8a6829742676e8921bf59ae45358bda92a5657524",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            51
+          ],
+          "clips": [
+            "fly_fr"
+          ]
+        },
+        "target_count": 51,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/xi/anim/xi_fly_l.glb",
+        "bytes": 295808,
+        "sha256": "78f21e17bb7b0b1fe02c26a6efbcc43fc233a2103440e4e9a26404cf71db8a91",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            51
+          ],
+          "clips": [
+            "fly_l"
+          ]
+        },
+        "target_count": 51,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/xi/anim/xi_fly_r.glb",
+        "bytes": 295808,
+        "sha256": "b713300aaa8a169f33ad95371c46e428754bd86dbfd570e0c3af68c05489df4c",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            51
+          ],
+          "clips": [
+            "fly_r"
+          ]
+        },
+        "target_count": 51,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/xi/anim/xi_form_off.glb",
+        "bytes": 98156,
+        "sha256": "3cd7fa9377d65c5f4e847162d167ba6bd953eb797f2305167adec7bd40e2db9c",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            51
+          ],
+          "clips": [
+            "form_off"
+          ]
+        },
+        "target_count": 51,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/xi/anim/xi_form_on.glb",
+        "bytes": 98156,
+        "sha256": "f3363cc4b88e5d06f63c99d0cbedc434aa10cd441de88d94439d7f3f39a43155",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            51
+          ],
+          "clips": [
+            "form_on"
+          ]
+        },
+        "target_count": 51,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/xi/anim/xi_morph_anim3.glb",
+        "bytes": 75000,
+        "sha256": "56d1c6a9664a143f76729ff2b62afc2d445c1ced67a2a3492b23b6163ee11db2",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            37
+          ],
+          "clips": [
+            "Xi_RigAction"
+          ]
+        },
+        "target_count": 37,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/xi/anim/xi_morph_anim5.glb",
+        "bytes": 88620,
+        "sha256": "235a81c9c210ea5d93d9a02b628156ebde25026b058a092b84b15630a132dd31",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            51
+          ],
+          "clips": [
+            "Xi_RigAction"
+          ]
+        },
+        "target_count": 51,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/xi/anim/xi_morph_anim6.glb",
+        "bytes": 88448,
+        "sha256": "f9ea5a1acea4b52a76f15dd41b49252d8f37519574978edf748b589a24c57abf",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            51
+          ],
+          "clips": [
+            "Xi_RigAction"
+          ]
+        },
+        "target_count": 51,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/xi/anim/xi_shield.glb",
+        "bytes": 278672,
+        "sha256": "6fae465b7f7d10cf25fd0c48c3bfe5f3a32316ae259b22567d1c257b81518046",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            51
+          ],
+          "clips": [
+            "shield"
+          ]
+        },
+        "target_count": 51,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/xi/anim/xi_shoot.glb",
+        "bytes": 89708,
+        "sha256": "b260316e072c7c8316a547a32d6be9898c50f7d7f1c3130a94dce27d161bad68",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            51
+          ],
+          "clips": [
+            "shoot"
+          ]
+        },
+        "target_count": 51,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/xi/anim/xi_slash.glb",
+        "bytes": 231480,
+        "sha256": "4e0d36c2fcfa770cb9d51567a628590c6f3e08584dbc3c5cae95605724cd9434",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            51
+          ],
+          "clips": [
+            "slash"
+          ]
+        },
+        "target_count": 51,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/xi/anim/xi_trans_burst_to_fly.glb",
+        "bytes": 89720,
+        "sha256": "a532b763be12a32c0d3149b1c7aedeac41aac618af36eb21ae2a6084d0869d8b",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            51
+          ],
+          "clips": [
+            "trans_burst_to_fly"
+          ]
+        },
+        "target_count": 51,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/xi/anim/xi_trans_fly_to_burst.glb",
+        "bytes": 81156,
+        "sha256": "bc7ce081df6ee8d5ce4de7ea288748a38479ef70e9f3bfae440739b25561b8ec",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            51
+          ],
+          "clips": [
+            "trans_fly_to_burst"
+          ]
+        },
+        "target_count": 51,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/xi/anim/xi_trans_fly_to_slash.glb",
+        "bytes": 72576,
+        "sha256": "aa4b8ec67f86da430a832422c47e6b96efdf29aefbb938ecf4e44b62a9e4c6e2",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            51
+          ],
+          "clips": [
+            "trans_fly_to_slash"
+          ]
+        },
+        "target_count": 51,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/xi/anim/xi_trans_slash_to_fly.glb",
+        "bytes": 81156,
+        "sha256": "df93f144306f2c41e79a1ef2809c517c04166d7b23dbe88aa74c4ba29ef55d72",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            51
+          ],
+          "clips": [
+            "trans_slash_to_fly"
+          ]
+        },
+        "target_count": 51,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/xi/anim/xi_turn_pitch_down.glb",
+        "bytes": 192884,
+        "sha256": "e133cc379c8a09ccbdda98f8a810b50b7f3f379e0233fecfb5e53fb9191e0bb6",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            51
+          ],
+          "clips": [
+            "turn_pitch_down"
+          ]
+        },
+        "target_count": 51,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/xi/anim/xi_turn_pitch_up.glb",
+        "bytes": 192880,
+        "sha256": "556730f201ba41be6a8e3c8d51c4d325b88c97c948d838467f910b04cf6b6f4b",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            51
+          ],
+          "clips": [
+            "turn_pitch_up"
+          ]
+        },
+        "target_count": 51,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/xi/anim/xi_turn_roll_L.glb",
+        "bytes": 192880,
+        "sha256": "4558e9ade751b297fab68b188a42d31a4f99786923da2366be9640a81e1d0fcc",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            51
+          ],
+          "clips": [
+            "turn_roll_L"
+          ]
+        },
+        "target_count": 51,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/xi/anim/xi_turn_roll_R.glb",
+        "bytes": 192880,
+        "sha256": "06f705bb70ff4d83b9d5b7549d100e6c408e89e195d723f37d1c3983e8327219",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            51
+          ],
+          "clips": [
+            "turn_roll_R"
+          ]
+        },
+        "target_count": 51,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/xi/anim/xi_turn_yaw_L.glb",
+        "bytes": 192876,
+        "sha256": "502ce999fdfbef9bbc6afae604680b2153248c64470ccb9c551d34b5d66566aa",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            51
+          ],
+          "clips": [
+            "turn_yaw_L"
+          ]
+        },
+        "target_count": 51,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/xi/anim/xi_turn_yaw_R.glb",
+        "bytes": 192876,
+        "sha256": "397afb3ee40a1e489a51910463d0cdb65a58c45c7aa6a8196388875185b35db1",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            51
+          ],
+          "clips": [
+            "turn_yaw_R"
+          ]
+        },
+        "target_count": 51,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/animation/xi/xi_cruise_lean_high.glb",
+        "bytes": 65584,
+        "sha256": "7a3fc34b44d9ca81423f98aa44c3035b8164ea93b3a1640b5407588c3091dd75",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            51
+          ],
+          "clips": [
+            "cruise_lean_high"
+          ]
+        },
+        "target_count": 51,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/animation/xi/xi_cruise_lean_mid.glb",
+        "bytes": 65980,
+        "sha256": "33d7d070c6ede6a27e451ffc2600d3aa33c900cf9555d5730f639ee4ccd1ce06",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            51
+          ],
+          "clips": [
+            "cruise_lean_mid"
+          ]
+        },
+        "target_count": 51,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/animation/xi/xi_cruise_toe_point.glb",
+        "bytes": 37832,
+        "sha256": "f88bd22587105d99138eff6c89c0cc2ecc60928c0f96700b1d597278af8c4df0",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            51
+          ],
+          "clips": [
+            "cruise_toe_point"
+          ]
+        },
+        "target_count": 4,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/animation/xi/xi_dash_d.glb",
+        "bytes": 54940,
+        "sha256": "8f217a00be320b2a30ab2ebd0ea46f7fe5fc963e6d3be21394c4cf6b638bb916",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            51
+          ],
+          "clips": [
+            "dash_d"
+          ]
+        },
+        "target_count": 51,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/animation/xi/xi_dash_u.glb",
+        "bytes": 54956,
+        "sha256": "e436416a0b9458bbacd989f898c15d0c8cf7432f8f07e46c0a9a7db3d049844a",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            51
+          ],
+          "clips": [
+            "dash_u"
+          ]
+        },
+        "target_count": 51,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/animation/xi/xi_flak_aim.glb",
+        "bytes": 39112,
+        "sha256": "a17f8c553cf30ccaecf990743363c673a08f77577bc262bfb1c480ebeeb2fb77",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            51
+          ],
+          "clips": [
+            "flak_aim"
+          ]
+        },
+        "target_count": 2,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/animation/xi/xi_fly_d.glb",
+        "bytes": 65800,
+        "sha256": "52f1f2592580d73c0000859bb9770c4c96307f07ef0acb33d54d2d6f6f46ac9f",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            51
+          ],
+          "clips": [
+            "fly_d"
+          ]
+        },
+        "target_count": 51,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/animation/xi/xi_fly_u.glb",
+        "bytes": 65640,
+        "sha256": "8b5e56df4438b51933a38c01de95229325e828306b85b22f464af324a86aa320",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            51
+          ],
+          "clips": [
+            "fly_u"
+          ]
+        },
+        "target_count": 51,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/animation/xi/xi_msl_salvo.glb",
+        "bytes": 49660,
+        "sha256": "7ed628b309974d5096a7cf5fe334ffc3b3840923c992acf86eb74ed7a8907afd",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            51
+          ],
+          "clips": [
+            "msl_salvo"
+          ]
+        },
+        "target_count": 9,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/animation/xi/xi_shield_down.glb",
+        "bytes": 53208,
+        "sha256": "e2371a54849b94a75bdbd9d970c74fc12985ae9bafc344c623db0afa079e4483",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            51
+          ],
+          "clips": [
+            "shield_down"
+          ]
+        },
+        "target_count": 51,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/animation/xi/xi_shield_down_cruise.glb",
+        "bytes": 51660,
+        "sha256": "f3bf644ae6a82488a71c7619f4e56360e7019caa2b5fb10653629ff8d5a050b9",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            51
+          ],
+          "clips": [
+            "shield_down_cruise"
+          ]
+        },
+        "target_count": 51,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/animation/xi/xi_shield_hold.glb",
+        "bytes": 54716,
+        "sha256": "177cd9d36df73098fa4e69a8377d446ce879985d3351c04ff11192e67cfa1e4c",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            51
+          ],
+          "clips": [
+            "shield_hold"
+          ]
+        },
+        "target_count": 51,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/animation/xi/xi_shield_hold_cruise.glb",
+        "bytes": 53472,
+        "sha256": "3a6c158e7dad609f9902499b9fc2c2028f5f52df17c36fc3a5e015bd4bf6f16f",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            51
+          ],
+          "clips": [
+            "shield_hold_cruise"
+          ]
+        },
+        "target_count": 51,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/animation/xi/xi_shield_up.glb",
+        "bytes": 53216,
+        "sha256": "d0709479c2a70d6537b3cbfc73456f58838cce8d2fbb445af7ee1fb1b3f0a670",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            51
+          ],
+          "clips": [
+            "shield_up"
+          ]
+        },
+        "target_count": 51,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/animation/xi/xi_shield_up_cruise.glb",
+        "bytes": 51656,
+        "sha256": "35e640118409848805e8446f35ec74eca67bcb092912647de0e4d5d660187976",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            51
+          ],
+          "clips": [
+            "shield_up_cruise"
+          ]
+        },
+        "target_count": 51,
+        "unmatched_joint_names": []
+      }
+    ],
+    "penelope_clips": [
+      {
+        "path": "assets/models/penelope/anim/penelope_dash_b.glb",
+        "bytes": 68756,
+        "sha256": "d7defe80c0068271c4f8e99943d15c5051c4f1c576733aad426412268b9b23f9",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            39
+          ],
+          "clips": [
+            "dash_b"
+          ]
+        },
+        "target_count": 39,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/penelope/anim/penelope_dash_bl.glb",
+        "bytes": 68756,
+        "sha256": "2a21a7ed747ac95a136090744c1d6034519a68a557e429d19e0268c5c5676523",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            39
+          ],
+          "clips": [
+            "dash_bl"
+          ]
+        },
+        "target_count": 39,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/penelope/anim/penelope_dash_br.glb",
+        "bytes": 68756,
+        "sha256": "5277ed9216d6e710d3f7c768b6ef14090c8037e27a9f2efd4a67b28e134acab8",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            39
+          ],
+          "clips": [
+            "dash_br"
+          ]
+        },
+        "target_count": 39,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/penelope/anim/penelope_dash_f.glb",
+        "bytes": 68756,
+        "sha256": "7a998f3c80630c15cee96de1914937f5fab6f7f57266eb30b12d2696bceddd72",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            39
+          ],
+          "clips": [
+            "dash_f"
+          ]
+        },
+        "target_count": 39,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/penelope/anim/penelope_dash_fl.glb",
+        "bytes": 68756,
+        "sha256": "dea96406acbcbb273a226ebe9217206300601b2d95847f5a29a58244b481cffa",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            39
+          ],
+          "clips": [
+            "dash_fl"
+          ]
+        },
+        "target_count": 39,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/penelope/anim/penelope_dash_fr.glb",
+        "bytes": 68756,
+        "sha256": "3c8f6592102a673516e586cd5dca4c85e8c131397d0031021f5531ac03ee128f",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            39
+          ],
+          "clips": [
+            "dash_fr"
+          ]
+        },
+        "target_count": 39,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/penelope/anim/penelope_dash_l.glb",
+        "bytes": 68756,
+        "sha256": "5ad9063a26cb6047f317a6e2d5a131f8f738dc8e011b5486f23b87104354d91d",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            39
+          ],
+          "clips": [
+            "dash_l"
+          ]
+        },
+        "target_count": 39,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/penelope/anim/penelope_dash_r.glb",
+        "bytes": 68756,
+        "sha256": "3e4d7969e7f3030bfb5be0c3d7fcae2849f385f6fc0969da2cdb4e6313608154",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            39
+          ],
+          "clips": [
+            "dash_r"
+          ]
+        },
+        "target_count": 39,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/penelope/anim/penelope_fly_b.glb",
+        "bytes": 226400,
+        "sha256": "8bb7d22d3360028cbbf9f3dd694840c4b956678a1cd570793c1a6ee5d1438ce7",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            39
+          ],
+          "clips": [
+            "fly_b"
+          ]
+        },
+        "target_count": 39,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/penelope/anim/penelope_fly_bl.glb",
+        "bytes": 226404,
+        "sha256": "81bafbf53c61cb17fff3ef242c2098f3ecd1b3710f6317d540ad2a9f0b640831",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            39
+          ],
+          "clips": [
+            "fly_bl"
+          ]
+        },
+        "target_count": 39,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/penelope/anim/penelope_fly_br.glb",
+        "bytes": 226404,
+        "sha256": "338fccefba0bff9482c31725dadf789b5c3cfa51b351aa62bf129acf3850100d",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            39
+          ],
+          "clips": [
+            "fly_br"
+          ]
+        },
+        "target_count": 39,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/penelope/anim/penelope_fly_f.glb",
+        "bytes": 226400,
+        "sha256": "4c412adba3264e105091197ffa01df206bd6c5cb179e70defae7740b0bf3e39d",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            39
+          ],
+          "clips": [
+            "fly_f"
+          ]
+        },
+        "target_count": 39,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/penelope/anim/penelope_fly_fl.glb",
+        "bytes": 226404,
+        "sha256": "4c0930922a4648740677e8995ce2d95c1416ed636cee7694ef28b0e5306bd409",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            39
+          ],
+          "clips": [
+            "fly_fl"
+          ]
+        },
+        "target_count": 39,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/penelope/anim/penelope_fly_fr.glb",
+        "bytes": 226404,
+        "sha256": "b076997f672e0d04873580df55f53943417d19a300383d43c8181989b311c7e0",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            39
+          ],
+          "clips": [
+            "fly_fr"
+          ]
+        },
+        "target_count": 39,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/penelope/anim/penelope_fly_l.glb",
+        "bytes": 226400,
+        "sha256": "bff374a34e71de141b53f911d498b7e21a684edfd0d53354f2f52e2c9af2504c",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            39
+          ],
+          "clips": [
+            "fly_l"
+          ]
+        },
+        "target_count": 39,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/penelope/anim/penelope_fly_r.glb",
+        "bytes": 226400,
+        "sha256": "5e4122e63c682994db4450a652e76caae191316932c83fd20ce8a0b40004f038",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            39
+          ],
+          "clips": [
+            "fly_r"
+          ]
+        },
+        "target_count": 39,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/penelope/anim/penelope_shield.glb",
+        "bytes": 213296,
+        "sha256": "986d04c027576709ae24991863b57e331a4444675eab478db06b6f533cdc5a5b",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            39
+          ],
+          "clips": [
+            "shield"
+          ]
+        },
+        "target_count": 39,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/penelope/anim/penelope_shoot.glb",
+        "bytes": 68756,
+        "sha256": "897a46d910a0f19d7b7a16fecfa86a69587d925a0c0d10b8493aa7354a607cb9",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            39
+          ],
+          "clips": [
+            "shoot"
+          ]
+        },
+        "target_count": 39,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/penelope/anim/penelope_slash.glb",
+        "bytes": 177188,
+        "sha256": "87485dadeb41c30ee2ccff60ca79a376d81e610b785c511c8ab760bfb7301f91",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            39
+          ],
+          "clips": [
+            "slash"
+          ]
+        },
+        "target_count": 39,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/penelope/anim/penelope_trans_fly_to_slash.glb",
+        "bytes": 55656,
+        "sha256": "ee699f12bc4330c84b7633abfe3485c51fb108ba5afeba714b3395219efa7631",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            39
+          ],
+          "clips": [
+            "trans_fly_to_slash"
+          ]
+        },
+        "target_count": 39,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/penelope/anim/penelope_trans_slash_to_fly.glb",
+        "bytes": 62220,
+        "sha256": "9b91775d22be85ebcb728c94746a770b1015a8b18ad4017b4060bc5a3f4ed9c7",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            39
+          ],
+          "clips": [
+            "trans_slash_to_fly"
+          ]
+        },
+        "target_count": 39,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/penelope/anim/penelope_turn_pitch_down.glb",
+        "bytes": 147664,
+        "sha256": "d092c02b006aefe68e0e58ece7aa92586c6ad91e87835ff850dbb3378cdb8804",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            39
+          ],
+          "clips": [
+            "turn_pitch_down"
+          ]
+        },
+        "target_count": 39,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/penelope/anim/penelope_turn_pitch_up.glb",
+        "bytes": 147664,
+        "sha256": "2c9cb702fed52e696cff59227f8d517cdf0a88cffa0dbaa990d63ea2929898c0",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            39
+          ],
+          "clips": [
+            "turn_pitch_up"
+          ]
+        },
+        "target_count": 39,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/penelope/anim/penelope_turn_roll_L.glb",
+        "bytes": 147660,
+        "sha256": "bb87da3005297af6cd592bd041bd3412c1f034adbb3253645fb6cd25fa3c00d7",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            39
+          ],
+          "clips": [
+            "turn_roll_L"
+          ]
+        },
+        "target_count": 39,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/penelope/anim/penelope_turn_roll_R.glb",
+        "bytes": 147660,
+        "sha256": "c5759e0407852bb7ff9c89204523a91dd19cc0786bc74b0693726023742768f3",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            39
+          ],
+          "clips": [
+            "turn_roll_R"
+          ]
+        },
+        "target_count": 39,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/penelope/anim/penelope_turn_yaw_L.glb",
+        "bytes": 147660,
+        "sha256": "f206a1d3d06baac6ef4483f04e7440bbaf1de287cf419fd2fae8658f3a5a87a7",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            39
+          ],
+          "clips": [
+            "turn_yaw_L"
+          ]
+        },
+        "target_count": 39,
+        "unmatched_joint_names": []
+      },
+      {
+        "path": "assets/models/penelope/anim/penelope_turn_yaw_R.glb",
+        "bytes": 147660,
+        "sha256": "2a0a02a0f1cc5c79d14d1b5e79fd5b665225669952178a9c44d1dc12c478a0e5",
+        "source_glb": {
+          "meshes": 0,
+          "primitives": 0,
+          "indexed_triangles": 0,
+          "used_materials": 0,
+          "embedded_images": 0,
+          "joints_per_skin": [
+            39
+          ],
+          "clips": [
+            "turn_yaw_R"
+          ]
+        },
+        "target_count": 39,
+        "unmatched_joint_names": []
+      }
+    ],
+    "rig_and_player_layers": [
+      {
+        "path": "scripts/flight/xi_movie_motion.gd",
+        "bytes": 3612,
+        "sha256": "8bc5e40f84a55471365434b4332ffa2b5800e038f7c0a89bc4790059204e7a6a"
+      },
+      {
+        "path": "scripts/flight/xi_flight_form.gd",
+        "bytes": 12086,
+        "sha256": "5dd9b77eb1ca33d42a88bf5aeb190fddb78d9b0850f5760dc9667c0fa38effe1"
+      },
+      {
+        "path": "scripts/flight/xi_flight_panels.gd",
+        "bytes": 1951,
+        "sha256": "e0996ad9cda460c5ef7426ac6310d92506602c527a9334834c5a30a5af24e3a1"
+      },
+      {
+        "path": "scripts/flight/xi_plume.gd",
+        "bytes": 1550,
+        "sha256": "d1025fb0e3fa8c214ee93504c7c8288346f181413e8636b845238677abbd9b48"
+      },
+      {
+        "path": "scripts/flight/xi_cruise_leg_sway.gd",
+        "bytes": 8532,
+        "sha256": "22fee7ed92585729c87d614365d84fd63f83ff1dceaaa5781325a681d4ccfd26"
+      },
+      {
+        "path": "scripts/flight/xi_shoulder_shell.gd",
+        "bytes": 13293,
+        "sha256": "e87f0656c2835f0fdd1e8b5f7344c8d68422efbaaf56e30de5b3718b89289ec5"
+      },
+      {
+        "path": "scripts/flight/penelope_segmented_tail.gd",
+        "bytes": 4229,
+        "sha256": "8656d11e8549d6f930d7e0030e02205c0fe4f853f98bece9c2b55bc8e82ea10d"
+      },
+      {
+        "path": "scripts/flight/penelope_accel_pose.gd",
+        "bytes": 3082,
+        "sha256": "ce22999187c8e70ff5f5d03cb1601214f7ad9514e6301bb95e2192d1e9e2650e"
+      },
+      {
+        "path": "scripts/flight/penelope_plume.gd",
+        "bytes": 1932,
+        "sha256": "d5a0e8732fde335acfa939b409f40f039ed800eec2bdc0b90c89a02777b49c16"
+      },
+      {
+        "path": "scripts/flight/penelope_shift.gd",
+        "bytes": 507,
+        "sha256": "ff1f47f90a13948fbe84185f0a03e36d6e18836fe41eae581da7bf690538dcd2"
+      },
+      {
+        "path": "scripts/flight/model_anim.gd",
+        "bytes": 47604,
+        "sha256": "ef89d439916991948eff4717febbf5e33cba86e0b60c15ac84e2d3a92827cdf9"
+      },
+      {
+        "path": "scripts/flight/model_anim_fsm.gd",
+        "bytes": 47267,
+        "sha256": "e05551aadc435ffb266931556cacbfb168ff725300a3598256086c00ad1c86f6"
+      },
+      {
+        "path": "scripts/flight/gustav_fall_pose.gd",
+        "bytes": 2511,
+        "sha256": "854910a95df8827c526c7eba6bf206da46bdbc35e92ce8d3fed01eca60e6fd6c"
+      },
+      {
+        "path": "scripts/flight/gustav_palette.gd",
+        "bytes": 35554,
+        "sha256": "e6a3ccfd0b0a11645caa1408f730990001df55d9b765a341a328b5c421116258"
+      },
+      {
+        "path": "scripts/flight/cruise_toe_modifier.gd",
+        "bytes": 2197,
+        "sha256": "f885992afc9bc4de0a24f584cd71735f6532086734e357b967132f067f5a27ef"
+      },
+      {
+        "path": "scripts/flight/flak_aim_modifier.gd",
+        "bytes": 3862,
+        "sha256": "b4d1bfe85cfdf21ba402a4e10899b8504a7c388875ae6f0e5cb34437287067b5"
+      },
+      {
+        "path": "scripts/flight/missile_salvo_modifier.gd",
+        "bytes": 7063,
+        "sha256": "92fdbfb29a33a28f3fafc7eee1fc5c528c7d502b4da50181ad78030cf782b316"
+      },
+      {
+        "path": "scripts/simulation/simulation_camera.gd",
+        "bytes": 5183,
+        "sha256": "9d84d920c87d5f3b075eb7ec250f1c20149786f6a02cb489658ca4a8e6a7797c"
+      },
+      {
+        "path": "scripts/simulation/gustav_input_adapter.gd",
+        "bytes": 1293,
+        "sha256": "17bd250ac0180b4638f5972cbfed5e0db1bd7ec2c164a18cf0fef9c1d0e9196f"
+      },
+      {
+        "path": "scripts/simulation/gustav_simulation_player.gd",
+        "bytes": 9354,
+        "sha256": "2a18dbdccd921b705efdf89df2b788bef9259fe709199077918542c0ca890dad"
+      },
+      {
+        "path": "scripts/simulation/gustav_player_pose.gd",
+        "bytes": 2431,
+        "sha256": "00b6e2c98ad637f4c88dc4551e4d99ff0f4281640d77c8221e9a4eea112d56e0"
+      },
+      {
+        "path": "scripts/testbed/combat_launch_config.gd",
+        "bytes": 2399,
+        "sha256": "dce65ebcd5d41e9aba05900b539821bd16c65882141e52eb87900a372757da3c"
+      }
+    ]
+  },
+  "suit_scope": [
+    "GUSTAV00",
+    "PENELOPE",
+    "XI"
+  ],
+  "source_animation_audit": {
+    "xi": {
+      "rig": "assets/models/xi_movie/authoring_hidden/xi_movie_rigged.glb",
+      "external_clips": 53,
+      "distinct_target_names": 51,
+      "unmatched_joint_names": [],
+      "check": "name_only_before_import"
+    },
+    "penelope": {
+      "rig": "assets/models/penelope_movie/authoring_hidden/penelope_movie_rigged.glb",
+      "external_clips": 27,
+      "distinct_target_names": 39,
+      "unmatched_joint_names": [],
+      "check": "name_only_before_import"
+    },
+    "gustav": {
+      "rig": "assets/models/gustav_upgrade/gustav_faceted.glb",
+      "external_clips": 27,
+      "distinct_target_names": 46,
+      "unmatched_joint_names": [],
+      "check": "name_only_before_import"
+    }
+  },
+  "xi_scene_comparison": {
+    "old_manifest_sha256": "6e794932eeb3fdf5d6970968173807bae71e74a2b91b27f54142220336fb6859",
+    "worktree_sha256": "275fa72515d2603165340e1855ba7167f22e1afd63453ecc486e839ee72d7fad"
+  }
+}

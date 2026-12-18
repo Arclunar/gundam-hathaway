@@ -11,6 +11,8 @@ static var tick := 0
 static var current: Node
 var tb: Node
 var free_cam: Camera3D
+var _cinematic := false
+var _director := preload("res://scripts/testbed/replay_camera.gd").new()
 var _cam_mouse := Vector2.ZERO
 var _speed := 1.0
 var _label: Label
@@ -111,6 +113,8 @@ func _before_tick() -> void:
 		push_error("REPLAY: invalid movie block at tick %d" % tick)
 		get_tree().quit(2)
 		return
+	if _cinematic:
+		_director.step(free_cam, tb.player, tick, _record_hz)
 	var elapsed := Time.get_ticks_usec() - begin
 	if elapsed > 33333:
 		print("REPLAY slow tick=%d time=%.3f lap=%d apply_ms=%.1f" % [tick,float(tick)/_record_hz,_lap,elapsed*0.001])
@@ -153,10 +157,12 @@ func _apply_speed() -> void:
 func _update_label() -> void:
 	if _label == null: return
 	_label.visible = not tb.replay_free
-	_label.text = "循环回放 第 %d 轮 · %s · %.2fx%s · F1 驾驶舱/机外 · V 自由相机 · P 暂停 · [ ] 速度 · F10 退出" % [_lap, "自由飞行视角" if tb.replay_free else "跟随玩家", _speed, " · 已暂停" if get_tree().paused else ""]
+	_label.text = "循环回放 第 %d 轮 · %s · %.2fx%s · F1 驾驶舱/机外 · C 电影跟拍 · V 自由相机 · P 暂停 · [ ] 速度 · F10 退出" % [_lap, "自由飞行视角" if tb.replay_free else "跟随玩家", _speed, " · 已暂停" if get_tree().paused else ""]
 
 func _exit_tree() -> void:
-	if mode == "record": save()
+	if mode == "record":
+		save()
+		if mode == "record": _movie.finish_block(data)
 	if current == self:
 		current = null
 		mode = ""
@@ -193,6 +199,7 @@ func _write_segment(stem: String) -> bool:
 	var f := FileAccess.open_compressed(stem + ".rpl", FileAccess.WRITE, FileAccess.COMPRESSION_ZSTD)
 	if f == null: return false
 	# A failed save must not leave a short block in the middle of a resumed movie.
+	_movie.finish_block(data)
 	var full_blocks: int = data.blocks.size()
 	_movie.flush(data)
 	f.store_var(data)
@@ -214,14 +221,23 @@ func _finish_segment(message: String) -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST and mode == "record": save()
 
-func _switch_camera() -> void:
+func _switch_camera(movie := false) -> void:
 	if not is_instance_valid(tb.player) or not is_instance_valid(tb.chase): return
 	_cam_mouse = Vector2.ZERO
-	if tb.replay_free:
+	if tb.replay_free and movie == _cinematic:
+		_cinematic = false
 		tb.chase.make_current()
 		tb.set_replay_free(false)
 		_movie.set_observer(false)
 		return
+	_cinematic = movie
+	if not tb.replay_free:
+		_start_exterior()
+	if movie:
+		_director.step(free_cam, tb.player, maxi(0, tick - 1), _record_hz, true)
+	# V from a tracking shot releases the camera at the current composition.
+
+func _start_exterior() -> void:
 	var player: Node3D = tb.player
 	var height: float = tb.player.profile.target_height
 	free_cam.global_transform = tb.chase.global_transform
@@ -240,6 +256,8 @@ func _input(event: InputEvent) -> void:
 	if mode != "play" or tb.pause_menu_open() or tb.scoreboard_open: return
 	if event is InputEventKey and event.pressed and not event.echo:
 		match event.physical_keycode:
+			KEY_C:
+				_switch_camera(true)
 			KEY_V:
 				_switch_camera()
 			KEY_P: get_tree().paused = not get_tree().paused
@@ -249,11 +267,11 @@ func _input(event: InputEvent) -> void:
 		_apply_speed()
 		_update_label()
 		get_viewport().set_input_as_handled()
-	elif event is InputEventMouseMotion and free_cam.current and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
+	elif event is InputEventMouseMotion and not _cinematic and free_cam.current and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
 		_cam_mouse += event.relative
 
 func _process(delta: float) -> void:
-	if mode != "play" or free_cam == null or not free_cam.current or tb.pause_menu_open() or tb.scoreboard_open: return
+	if mode != "play" or _cinematic or free_cam == null or not free_cam.current or tb.pause_menu_open() or tb.scoreboard_open: return
 	var real := delta / maxf(Engine.time_scale, 0.01) # camera moves in real time, even when paused
 	free_cam.rotate_y(-_cam_mouse.x * 0.004)
 	free_cam.rotate_object_local(Vector3.RIGHT, -_cam_mouse.y * 0.004)

@@ -16,6 +16,7 @@ var tint := Color(0.2, 0.24, 0.32)
 var elapsed := 1.0
 
 func configure(bands: Array) -> void:
+	_last_density.fill(-1.0)
 	samples.clear()
 	buckets.clear()
 	selected.fill(-1)
@@ -48,6 +49,8 @@ func _ready() -> void:
 		add_child(fog)
 		fogs.append(fog)
 
+var _last_density := PackedFloat64Array([-1.0,-1.0,-1.0,-1.0])
+var _last_tint := Color.TRANSPARENT
 var quality_active := true
 func _process(delta: float) -> void:
 	var enabled:=Settings.effects_quality==2
@@ -88,11 +91,18 @@ func step_near_camera(point: Vector3,delta: float) -> void:
 					break
 	var total_weight:=0.0
 	for weight in weights: total_weight+=weight
+	var tint_changed := tint != _last_tint
+	_last_tint = tint
 	for i in SLOT_COUNT:
-		fogs[i].visible = selected[i] >= 0 and weights[i] > 0.001
+		var active := selected[i] >= 0 and weights[i] > 0.001
+		if fogs[i].visible != active: fogs[i].visible = active
+		var density := weights[i]*DENSITY_BUDGET/maxf(total_weight,1.0)
+		if density == _last_density[i] and not tint_changed: continue
 		var mat := fogs[i].material as ShaderMaterial
-		mat.set_shader_parameter("density_scale", weights[i]*DENSITY_BUDGET/maxf(total_weight,1.0))
-		mat.set_shader_parameter("cloud_tint", Vector3(tint.r, tint.g, tint.b))
+		if density != _last_density[i]:
+			_last_density[i] = density
+			mat.set_shader_parameter("density_scale", density)
+		if tint_changed: mat.set_shader_parameter("cloud_tint", Vector3(tint.r, tint.g, tint.b))
 
 static func normalized_distance(point: Vector3, xf: Transform3D) -> float:
 	var radius := Vector3(xf.basis.x.length(), xf.basis.y.length(), xf.basis.x.length()) * 0.5

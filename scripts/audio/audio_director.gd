@@ -796,12 +796,15 @@ func get_stream_for(name: String) -> AudioStream:
 	return _stream(name, false)
 
 
-## 界面音 / 玩家自己的声音。非定位。
-# The free movie camera hears the moving hull with the same falloff as the flight drive.
-func set_player_observer(voice: AudioStreamPlayer3D, enabled: bool) -> void:
+# Exterior ranges in metres. Increase the reference distance too so the
+# longer falloff remains audible without raising the near-field volume cap.
+const PENELOPE_DRIVE_RANGE := 6400.0
+const PENELOPE_SHOT_RANGE := 8000.0
+
+func set_player_observer(voice: AudioStreamPlayer3D, enabled: bool, reach := 3200.0) -> void:
 	voice.panning_strength = 1.0 if enabled else 0.0
-	voice.unit_size = 85.0 if enabled else 480.0
-	voice.max_distance = 3200.0 if enabled else 0.0
+	voice.unit_size = (85.0 if reach == 3200.0 else reach * 0.06) if enabled else 480.0
+	voice.max_distance = reach if enabled else 0.0
 	voice.attenuation_model = AudioStreamPlayer3D.ATTENUATION_INVERSE_DISTANCE if enabled else AudioStreamPlayer3D.ATTENUATION_DISABLED
 
 func rifle_hum_stream() -> AudioStreamWAV:
@@ -835,7 +838,8 @@ func play_self(name: String, vol_db := 0.0, pitch := 1.0) -> void:
 	# 调用点传的 `vol_db` 只说「这一枪在这个场合该多响」；
 	# 「这条音效整体该多响」是 `SoundBank` 的事。两件事分开，才不会出现
 	# 「玩家自己那枪调大了、敌机那枪没调」这种漏一半的改动。
-	p.volume_db = vol_db + SoundBank.gain_db(name)
+	var base_db := vol_db + SoundBank.gain_db(name)
+	p.volume_db = base_db + SoundBank.launch_trim_db(name)
 	p.pitch_scale = pitch
 	# ★63-23：细分通道（`SoundBank.SFX_BUS`）。未分类的音效照旧进 `SFX`。
 	# ⚠️ 与 `play_3d` 是**两个函数体**，两边都必须接 —— 只接一边的症状见 `_bus_for()`。
@@ -843,7 +847,7 @@ func play_self(name: String, vol_db := 0.0, pitch := 1.0) -> void:
 	add_child(p)
 	_release_when_done(p, s)
 	_claim_voice(voice, p)
-	movie_sound.emit(name, null, p.volume_db, pitch, 0.0)
+	movie_sound.emit(name, null, base_db, pitch, 0.0)
 	p.play()
 
 
@@ -987,7 +991,8 @@ func play_3d(name: String, pos: Vector3, vol_db := 0.0, pitch := 1.0, max_distan
 	p.stream = s
 	# 同上：定位通道与 `play_self` 是**两个函数体**，增益必须两边都加。
 	# 少加一边的症状是「打敌人听得见、自己开炮没变响」—— 光看代码看不出来。
-	p.volume_db = vol_db + SoundBank.gain_db(name)
+	var base_db := vol_db + SoundBank.gain_db(name)
+	p.volume_db = base_db + SoundBank.launch_trim_db(name)
 	p.pitch_scale = pitch
 	p.max_distance = max_distance
 	p.unit_size = max_distance * 0.22
@@ -1001,7 +1006,7 @@ func play_3d(name: String, pos: Vector3, vol_db := 0.0, pitch := 1.0, max_distan
 	p.global_position = pos
 	_release_when_done(p, s)
 	_claim_voice(voice, p)
-	movie_sound.emit(name, pos, p.volume_db, pitch, max_distance)
+	movie_sound.emit(name, pos, base_db, pitch, max_distance)
 	p.play()
 
 

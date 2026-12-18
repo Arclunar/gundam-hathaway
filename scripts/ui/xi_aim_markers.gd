@@ -282,6 +282,16 @@ static func missiles(h, threat_list: Array, sel) -> void:
 				best = float(th.get("tti", INF))
 				tracked = m
 	var engaged: Array = Interceptor.engaged_targets(h.player) # 用户 12-10：已被我方拦截弹咬住的来袭弹
+	# 12-18 user: key 1 intercept mode - the aim object is an incoming round; Tab order numbers on the others
+	var icpt: bool = h.player.get("threat_mode") == true
+	var order: Array = h.player.threat_candidates() if icpt else []
+	if icpt:
+		tracked = h.player.threat_lock if is_instance_valid(h.player.threat_lock) else null
+		if tracked != _icpt_last:
+			_icpt_last = tracked
+			_icpt_ms = Time.get_ticks_msec()
+		if tracked != null and not (h._visible(tracked.global_position) and Rect2(Vector2.ZERO, h.size).has_point(h._project(tracked.global_position))):
+			_direction_cue(h, tracked.global_position, true)
 	for th in threat_list:
 		var m = th.get("missile")
 		if m == null or not is_instance_valid(m) or not h._visible(m.global_position): continue
@@ -296,9 +306,33 @@ static func missiles(h, threat_list: Array, sel) -> void:
 		if not Rect2(Vector2.ZERO,h.size).has_point(mp): continue
 		if is_engaged:
 			_label(h, m.get_instance_id(), mp, Vector2(-60, 70) * f, "ICPT", maxi(12, roundi(30.0 * f)), ENGAGED_COLOR)
-		if is_tracked:
+		if icpt and is_tracked:
+			_intercept_lock(h, mp, f)
+			var d: float = h.player.global_position.distance_to(m.global_position)
+			_label(h, -m.get_instance_id(), mp, Vector2(150, -120) * f, "ICPT LOCK  " + dist_text(d), maxi(12, roundi(34.0 * f)), ICPT_COLOR)
+		elif icpt and order.has(m):
+			_label(h, -m.get_instance_id(), mp, Vector2(70, -55) * f, str(order.find(m) + 1), maxi(12, roundi(30.0 * f)), Color(ICPT_COLOR, 0.75))
+		elif is_tracked:
 			var d: float = h.player.global_position.distance_to(m.global_position)
 			_label(h, -m.get_instance_id(), mp, Vector2(80, -60) * f, "MSL  " + dist_text(d), maxi(12, roundi(34.0 * f)), Color(INK, 0.9))
+
+## Intercept lock: amber diamond brackets around the missile triangle (the suit lock is a square frame), snapping in
+## from 1.35x over 180 ms when the lock changes. 4K px: half-diagonal 150.
+const ICPT_COLOR := Color("#F0B44C")
+static var _icpt_last = null
+static var _icpt_ms := 0
+static func _intercept_lock(h: CanvasItem, at: Vector2, f: float) -> void:
+	var t := clampf((Time.get_ticks_msec() - _icpt_ms) / 180.0, 0.0, 1.0)
+	var r := 150.0 * maxf(f, 0.32) * lerpf(1.35, 1.0, t * t * (3.0 - 2.0 * t))
+	var pts := [Vector2(0, -r), Vector2(r, 0), Vector2(0, r), Vector2(-r, 0)]
+	var w := maxf(2.0, 5.0 * f)
+	for pass_id in 2:
+		var col := Color(0.12, 0.08, 0.04, 0.45) if pass_id == 0 else ICPT_COLOR
+		for i in 4:
+			var c: Vector2 = at + pts[i]
+			for j in [i - 1, i + 1]:
+				var n: Vector2 = at + pts[(j + 4) % 4]
+				h.draw_line(c, c.lerp(n, 0.32), col, w + (2.0 if pass_id == 0 else 0.0), true)
 
 
 # One wing of each stepped chevron, traced in 1080p coordinates from

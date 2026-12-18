@@ -68,6 +68,8 @@ static func run(tb: Node) -> void:
 	_check(heat > 0.0, "front side button fires the vulcan (heat %.2f)" % heat)
 	# Mega particle cannons on the back side button (second enemy: the first one may be gone by now).
 	if tb.enemy_nodes.size() > 1 and is_instance_valid(tb.enemy_nodes[1]): e = tb.enemy_nodes[1]
+	for other in tb.enemy_nodes: # 12-18: the rifle test parked enemy 0 on this same spot (invincible) and ate the beam
+		if other != e and is_instance_valid(other): other.global_position = p.global_position + p.global_basis.x * 3000.0
 	e.global_position = p.global_position - p.global_basis.z * 900.0
 	await _frames(tree, 30)
 	e.invincible = false # only the mega cannon test target takes damage
@@ -98,7 +100,7 @@ static func run(tb: Node) -> void:
 	_check(p.cruise_morph > 0.9, "Z cruise form (morph %.2f)" % p.cruise_morph)
 	_check(p.weapon_pose.head < 0 and p.salvo_pose == null, "no Xi head tracking or salvo pose")
 	var drive = p.model_root.get_node_or_null("PenelopeDrive")
-	_check(drive != null and drive.panels.size() == 10, "paired flight-unit emissive panels")
+	_check(drive != null and drive.panels.size() == 10, "paired flight-unit emissive panels (%d)" % (drive.panels.size() if drive != null else -1))
 	var rig: Skeleton3D = p._model_skel
 	var rifle := rig.find_bone("Movie_tripo_part_11")
 	_check(rifle >= 0 and rig.get_bone_pose(rifle).is_equal_approx(rig.get_bone_rest(rifle)), "cruise keeps the rigid rifle attached to the hand")

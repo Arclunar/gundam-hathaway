@@ -32,6 +32,7 @@ class Hull extends FlightBody:
 
 var faction:int
 var crew:Array[FlightBody]=[]
+var _living_crew: Array[FlightBody] = []
 var free_flight:=false
 var elapsed:=0.0
 var grace:=2.0
@@ -84,26 +85,75 @@ func wreck_velocity() -> Vector3:
 # launching the crew together. Other layouts still use the full rebuild.
 const DECK_ROOTS := [&"ParentNode", &"ParentNode_001", &"ParentNode_002", &"ParentNode_003"]
 
+# The paired export contains the exact deck and front seat of the single
+# export. Keep both groups resident across dismounts, including wave staging.
+func _visual_asset_state(vis: int) -> int:
+	return Vis.BOTH if kind == Kind.KILCE and vis == Vis.SLOT0_ONLY else vis
+
+var _cached_model_id := 0
+var _seat_origins: Array[Transform3D] = []
+var _seat_owners := [0, 0]
+var _seat_groups: Array[Node3D] = []
+
+func _cache_seats() -> bool:
+	if _cached_model_id == _model.get_instance_id(): return true
+	for path in DECK_ROOTS:
+		if not _model.has_node(NodePath(path)): return false
+	var front := _model.get_node_or_null("ParentNode_005") as Node3D
+	var rear := _model.get_node_or_null("ParentNode_004") as Node3D
+	if front == null or rear == null or front.get_child_count()!=215 or rear.get_child_count()!=215: return false
+	_seat_groups.assign([front,rear])
+	_seat_origins.assign([front.transform,rear.transform])
+	_cached_model_id = _model.get_instance_id()
+	_seat_owners = [0,0]
+	for unit in riders:
+		if is_instance_valid(unit): _seat_owners[unit.pedal_slot] = unit.get_instance_id()
+	return true
+
+func _show_seats(vis: int) -> void:
+	var stance := []
+	for slot in 2:
+		var group := _seat_groups[slot]
+		var occupant: FlightBody = null
+		for unit in riders:
+			if is_instance_valid(unit) and unit.pedal_slot == slot: occupant = unit
+		if occupant == null:
+			group.visible = false
+			if is_inside_tree() and not group.top_level: group.top_level = true
+			continue
+		if group.top_level:
+			group.top_level = false
+			group.transform = _seat_origins[slot]
+		if _seat_owners[slot] != occupant.get_instance_id():
+			preload("res://scripts/testbed/gustav_mounted_pose.gd").apply(_model,[occupant])
+			_seat_owners[slot] = occupant.get_instance_id()
+		stance.append(str(occupant.name).trim_prefix("Gustav").to_int())
+		group.visible = true
+	_model.set_meta("stance",stance)
+	for part in _model.get_children():
+		if part is MeshInstance3D: part.visible = vis != Vis.EMPTY
+	_built_vis = vis
+	_sync_rider_model_visibility()
+	if is_instance_valid(owner_rider): _align_to_rider(owner_rider)
+
 func refresh_state_visual() -> void:
-	if kind == Kind.KILCE and _visual_ready and is_instance_valid(_model) and _built_vis != Vis.EMPTY and vis_state() == Vis.EMPTY:
-		if _model.has_node("ParentNode_004") or _model.has_node("ParentNode_005"):
-			for path in DECK_ROOTS:
-				if not _model.has_node(NodePath(path)):
-					super.refresh_state_visual()
-					return
-			for part in _model.get_children():
-				if part is Node3D and part.name not in DECK_ROOTS:
-					part.visible = false
-					# The next boarding rebuilds the model. Stop propagating deck
-					# transforms through hundreds of unused crew mesh instances.
-					# Only detach the crew containers. Root meshes must retain
-					# local-space coordinates for the model bounds.
-					if part.name in [&"ParentNode_004", &"ParentNode_005"]:
-						part.top_level = true
-			_built_vis = Vis.EMPTY
-			if is_instance_valid(owner_rider): _align_to_rider(owner_rider)
-			return
-	super.refresh_state_visual()
+	var vis := vis_state()
+	if kind != Kind.KILCE or vis == Vis.SLOT1_ONLY:
+		super.refresh_state_visual()
+		return
+	if not _visual_ready or not is_instance_valid(_model) or not _cache_seats():
+		super.refresh_state_visual()
+		if not is_instance_valid(_model) or not _cache_seats(): return
+	_show_seats(vis)
+
+# Only the four deck subtrees survive a mounted Kessaria breakup.
+# Leave the hidden duplicate crew on the retiring board.
+func _wreck_parts() -> Array:
+	if kind != Kind.KILCE or _built_vis != Vis.EMPTY: return []
+	if not (_model.has_node("ParentNode_004") or _model.has_node("ParentNode_005")): return []
+	for path in DECK_ROOTS:
+		if not _model.has_node(NodePath(path)): return []
+	return DECK_ROOTS
 
 func break_off(by_break:=true) -> Array:
 	if not alive: return []
@@ -144,7 +194,10 @@ func can_fire_gun() -> bool:
 func _physics_process(dt:float) -> void:
 	if not alive or is_queued_for_deletion(): return
 	grace=maxf(0,grace-dt)
-	var survivors:=crew.filter(func(u): return is_instance_valid(u) and u.alive)
+	var survivors := _living_crew
+	survivors.clear()
+	for member in crew:
+		if is_instance_valid(member) and member.alive: survivors.append(member)
 	# With nobody left to recover, stay in the encounter as an autonomous SFS.
 	if survivors.is_empty():
 		if not free_flight:
@@ -157,7 +210,8 @@ func _physics_process(dt:float) -> void:
 			break_off(false)
 		else:
 			meeting=maxf(0.0,meeting-dt)
-			for unit in riders.duplicate():
+			for index in range(riders.size() - 1, -1, -1):
+				var unit = riders[index]
 				if is_instance_valid(unit) and not unit.alive:
 					unit.carried_by=null
 					unit.pedal_slot=0

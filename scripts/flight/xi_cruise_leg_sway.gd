@@ -50,6 +50,8 @@ var _spread := {}               # Thigh.* 骨 idx -> Hips 局部系里的外移�
 var _base_pos := {}
 var _toe_target := {}           # Foot/Toe 骨 idx -> xi_cruise_toe_point.glb 的局部旋转（绷直）
 var _wrote_pos := {}
+var _cruise_rot := {}
+var _cruise_pos := {}
 
 static func attach(unit: Node3D) -> Node:
 	var old := unit.get_node_or_null("XiCruiseLegSway")
@@ -107,6 +109,16 @@ func _setup() -> void:
 		_toe_target[fi] = (r_local * (_toe_target[fi] as Quaternion)).normalized()
 	var anim = body.get("model_anim")
 	if anim != null and anim.get("player") != null:
+		# Use the same unmodified reference as AceMotion.install_cruise.
+		# Dash clips key every bone, whereas the hold may omit hip positions.
+		# Never add the inward offset to a previous dash blend.
+		if body.has_method("initialize_simulation") and anim.has_cruise_hold():
+			var hold: Animation = anim.player.get_animation(ModelAnimator.CRUISE_HOLD_CLIP)
+			var reference := preload("res://scripts/flight/gun_motion.gd")._sample(skel, hold, 0.0)
+			for i in _b.values():
+				_cruise_rot[i] = reference["r"][i]
+			for i in _spread:
+				_cruise_pos[i] = reference["p"][i]
 		anim.player.mixer_applied.connect(_apply)
 
 func _process(delta: float) -> void:
@@ -114,6 +126,10 @@ func _process(delta: float) -> void:
 	_w = smoothstep(0.0, 1.0, clampf(float(body.get("cruise_morph")), 0.0, 1.0))
 	if _w < 0.0001:
 		_k = 0.0; _lag = Vector3.ZERO; _lag_v = Vector3.ZERO
+		for i in _wrote_rot:
+			if skel.get_bone_pose_rotation(i).is_equal_approx(_wrote_rot[i]):
+				skel.set_bone_pose_rotation(i, _base_rot[i])
+		_wrote_rot.clear()
 		for i in _wrote_pos: # 退出巡航：动画不一定带 Thigh 位移轨，外移要自己还原
 			if skel.get_bone_pose_position(i).is_equal_approx(_wrote_pos[i]): skel.set_bone_pose_position(i, _base_pos[i])
 		_wrote_pos.clear()
@@ -125,12 +141,16 @@ func _process(delta: float) -> void:
 
 func _apply() -> void:
 	if skel == null or not is_instance_valid(skel) or _w < 0.0001: return
+	var action: String = body.model_anim.current if not _cruise_rot.is_empty() else ""
+	var cruise_motion := action == str(ModelAnimator.CRUISE_HOLD_CLIP) or action.begins_with("dash_cruise_")
 	for n in _adduct:
 		if not _b.has(n): continue
 		var i: int = _b[n]
 		var cur := skel.get_bone_pose_rotation(i)
 		if not (_wrote_rot.has(i) and cur.is_equal_approx(_wrote_rot[i])): _base_rot[i] = cur
-		var q: Quaternion = (Quaternion.IDENTITY.slerp(_adduct[n], _w) * (_base_rot[i] as Quaternion)).normalized()
+		var base: Quaternion = _base_rot[i]
+		if cruise_motion: base = base.slerp(_cruise_rot[i], _w)
+		var q: Quaternion = (Quaternion.IDENTITY.slerp(_adduct[n], _w) * base).normalized()
 		skel.set_bone_pose_rotation(i, q)
 		_wrote_rot[i] = q
 	for i in _toe_target:
@@ -142,6 +162,8 @@ func _apply() -> void:
 	for i in _spread:
 		var cur_p := skel.get_bone_pose_position(i)
 		if not (_wrote_pos.has(i) and cur_p.is_equal_approx(_wrote_pos[i])): _base_pos[i] = cur_p
-		var np: Vector3 = _base_pos[i] + (_spread[i] as Vector3) * _w
+		var origin: Vector3 = _base_pos[i]
+		if cruise_motion: origin = origin.lerp(_cruise_pos[i], _w)
+		var np: Vector3 = origin + (_spread[i] as Vector3) * _w
 		skel.set_bone_pose_position(i, np)
 		_wrote_pos[i] = np

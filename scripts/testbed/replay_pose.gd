@@ -10,6 +10,12 @@ func capture(p, clip: Dictionary, is_player: bool) -> Dictionary:
 		var d = p.dynamics
 		sample.merge({"v":d.linear_velocity,"spin":d.angular_velocity,
 			"thrust":d.thrust_acceleration,"accel":d.acceleration_world,"raised":p.combat.raise_amount})
+		# Godot restores the original bones after the modifier pass. Retain
+		# the actual launcher rotations and fold, including single-shot kick.
+		var salvo := p.get("salvo_pose") as MissileSalvoModifier
+		if salvo != null and salvo.movie != null and not salvo.last_written.is_empty():
+			sample.salvo_fold = salvo.movie.weight
+			sample.salvo_bones = salvo.last_written.duplicate()
 	for key in [&"spin_pivot", &"model_pivot", &"model_root"]:
 		var pivot: Node3D = p.get(key)
 		if is_instance_valid(pivot): sample[key] = pivot.transform
@@ -67,6 +73,20 @@ func restore(p, clip: Dictionary, sample: Dictionary) -> void:
 			j += 1
 		var bone := _indices[i]
 		if bone >= 0 and sk.get_bone_pose(bone) != xf: sk.set_bone_pose(bone, xf)
+	if sample.has("raised"):
+		var salvo := p.get("salvo_pose") as MissileSalvoModifier
+		if salvo != null and salvo.movie != null:
+			# Playback freezes the modifiers. Rebuild the same transition
+			# from the recorded base pose, then apply the recorded joints.
+			var fold: Vector2 = sample.get("salvo_fold", Vector2.ZERO)
+			salvo.movie.prepare(fold.x)
+			if sample.has("salvo_bones"):
+				for name in sample.salvo_bones:
+					var index := sk.find_bone(name)
+					if index >= 0: sk.set_bone_pose_rotation(index, sample.salvo_bones[name])
+			salvo.movie.apply(fold.x, fold.y)
+			if p._form_weld != null and p._form_weld._flight_form != null:
+				p._form_weld._flight_form.apply(sample.morph, true)
 	sk.force_update_all_bone_transforms()
 
 func _tail(p):

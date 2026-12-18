@@ -39,6 +39,10 @@ static func fx(parent: Node3D) -> void:
 	parent.add_child(host)
 	host.global_position = at
 	var calls := {
+		"flight_beam": func():
+			var beam := preload("res://scripts/simulation/xi_beam.gd").spawn(host, host, at, Vector3.FORWARD, at + Vector3.FORWARD * 10.0, true, 1.0, true)
+			beam._style_flight_beam(),
+		"wreck_fire": func(): FX.wreck_fire(host, 10.0),
 		"rifle_flash": func(): UFX.rifle_flash(parent, at),
 		"vulcan_flash": func(): UFX.vulcan_flash(parent, at),
 		"beam_impact": func(): UFX.beam_impact(parent, at),

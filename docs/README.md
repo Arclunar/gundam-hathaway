@@ -4,6 +4,10 @@
 
 ## 计划与需求
 
+- [古斯塔夫与 Kessaria 协同试玩](issue/gustav_sfs_001.md) · Custom 踏板选择与双机共板
+
+- [古斯塔夫团队 AI 计划](design/gustav_team_ai_plan.md) · 保持现有数值，优先双机协作
+- [古斯塔夫 00 型玩家驾驶体验计划](design/gustav_player_experience_plan.md) · [试玩与验收记录](issue/gustav_player_001.md)
 - [新设计方案分析与实施计划（2026-12-04）](design/implementation_plan_2026-12-04.md)：当前实现差异、依赖顺序、Agent 归属及阶段手测。
 - [驾驶与射击体验重构方案](design/simulation_control_combat_prompt.md)：新版驾驶、火控、动画和真实枪口要求。
 - [全周天监视器与触控中央控制台](design/panoramic_cockpit_ui_design.md)：感知、光学、威胁警报和四页中控需求。

@@ -6,9 +6,9 @@ var bindings := {
 	"forward": [KEY_W], "back": [KEY_S], "left": [KEY_A], "right": [KEY_D],
 	"up": [KEY_E], "down": [KEY_Q], "roll_modifier": [KEY_SPACE],
 	"pitch_up": [KEY_UP], "pitch_down": [KEY_DOWN], "yaw_left": [KEY_LEFT], "yaw_right": [KEY_RIGHT],
-	"boost": [KEY_SHIFT], "brake": [], "hold_ctrl": [KEY_CTRL], "flare": [KEY_X], "intercept": [KEY_4], "flak": [KEY_1], # 12-10 user: X = flares (Ctrl still brakes)
+	"boost": [KEY_SHIFT], "brake": [], "hold_ctrl": [KEY_CTRL], "flare": [KEY_X], "intercept": [KEY_4], "flak": [KEY_2], "threat_mode": [KEY_1], # 12-10 user: X = flares (Ctrl still brakes); 12-18 user: 1 = intercept aim mode, 2 = flak
 	"cruise_toggle": [KEY_Z], "toggle_magnifier": [KEY_V], "rear_view": [KEY_J],
-	"vulcan": [KEY_2], "saber": [KEY_3],
+	"vulcan": [], "saber": [KEY_3], # 12-18: 2 is flak now; the vulcan is on the front side button
 	"missile": [KEY_F], "funnel_missile": [KEY_G], "cycle_target": [KEY_TAB],
 	"reload": [KEY_R], "toggle_fire_control": [KEY_C], "toggle_mouse_flight": [KEY_F4], "cycle_aim_mode": [KEY_F5], "toggle_spread_debug": [KEY_F3], "toggle_cockpit_body": [KEY_F2], "toggle_cockpit_console": [KEY_F11],
 }
@@ -39,7 +39,8 @@ var missile_salvo_edge := false # F tap: full salvo
 var funnel_edge := false # H tap
 var flare_edge := false # X tap
 var intercept_edge := false # 4 tap
-var flak_edge := false # 1 tap
+var flak_edge := false # 2 tap (12-18 user, was 1)
+var threat_mode_edge := false # 1 tap (12-18 user)
 var missile_single_edge := false # Space + F tap: one missile
 var _missile_hold := 0.0 # Space + F held: stream after MISSILE_STREAM_DELAY
 const MISSILE_STREAM_DELAY := 0.25
@@ -65,6 +66,7 @@ func clear() -> void:
 	flare_edge = false
 	intercept_edge = false
 	flak_edge = false
+	threat_mode_edge = false
 	saber_edge = false
 	wheel_steps = 0
 	_missile_hold = 0.0
@@ -98,6 +100,7 @@ func feed(event: InputEvent) -> void:
 				"flare": flare_edge = true
 				"intercept": intercept_edge = true
 				"flak": flak_edge = true
+				"threat_mode": threat_mode_edge = true
 				"missile":
 					if is_down("roll_modifier"): missile_single_edge = true
 					else: missile_salvo_edge = true
@@ -113,6 +116,7 @@ func feed(event: InputEvent) -> void:
 			MOUSE_BUTTON_MIDDLE:
 				head_look = event.pressed
 				mouse_delta = Vector2.ZERO
+				aim_delta = Vector2.ZERO
 			MOUSE_BUTTON_LEFT:
 				primary_edge = primary_edge or (event.pressed and not primary)
 				primary_release = primary_release or (not event.pressed and primary)
@@ -139,7 +143,7 @@ func feed(event: InputEvent) -> void:
 func axis(positive: String, negative: String) -> float:
 	return float(is_down(positive)) - float(is_down(negative))
 
-## Priority: disabled/menu (caller clears) > head look > ADS > driving.
+## Free look consumes only mouse motion. Buttons and flight axes stay live.
 func sample(tick_id: int, delta: float, _maximum_rate: float):
 	var command = Command.new()
 	command.tick_id = tick_id
@@ -171,6 +175,8 @@ func sample(tick_id: int, delta: float, _maximum_rate: float):
 	intercept_edge = false
 	command.flak_pressed = flak_edge
 	flak_edge = false
+	command.threat_mode_pressed = threat_mode_edge
+	threat_mode_edge = false
 	command.funnel_held = is_down("funnel_missile")
 	funnel_edge = false
 	command.shield_held = shield_held

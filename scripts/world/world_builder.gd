@@ -818,6 +818,7 @@ var _cloud_mats: Array[ShaderMaterial] = []
 ## 为 null = 这一张图没建过云（或已经换图清掉了），调用方必须自己兜。
 var _cloud_mat_mid: ShaderMaterial = null
 ## 三带云层的父节点。换图要整层重建，所以需要一个容器（建在 `_ready()` 里）。
+var _cloud_pass: Node3D
 var _cloud_root: Node3D
 ## **云的硬地面**（米）：低于这个海拔**不生成云**。
 ##
@@ -1013,6 +1014,8 @@ static func supports_local_fog() -> bool:
 	return RenderingServer.get_current_rendering_method()=="forward_plus"
 
 func _sync_cloud_quality(mat:ShaderMaterial) -> void:
+	if mat.shader == PACIFIC_CLOUD_SHADER:
+		return # All presets use the same baked volume. Never switch back to ray marching.
 	var low:=Settings.low_spec_mode()
 	var desired_shader:Shader=load("res://shaders/cloud_low.gdshader" if low else CLOUD_SHADER)
 	if mat.shader!=desired_shader:
@@ -1021,6 +1024,7 @@ func _sync_cloud_quality(mat:ShaderMaterial) -> void:
 			var value=mat.get_shader_parameter(key)
 			if value!=null:parameters[key]=value
 		mat.shader=desired_shader
+		if not low: mat.set_shader_parameter("split_size", Vector2.ZERO)
 		for key in parameters:mat.set_shader_parameter(key,parameters[key])
 	mat.set_shader_parameter("cloud_quality",0 if low else 2)
 	if not low and _cloud_lut_a==null:
@@ -1200,7 +1204,13 @@ func _map_stage_terrain(m: MapDef) -> void:
 
 
 ## 阶段③：按这张图的云量重建三带云层（含云影烘焙）。
+const PACIFIC_CLOUDS_ENABLED := true
+const PACIFIC_CLOUD_SHADER := preload("res://shaders/pacific_cloud.gdshader")
+
 func _map_stage_clouds(m: MapDef) -> void:
+	if m.id == MapDef.Id.PACIFIC and (not PACIFIC_CLOUDS_ENABLED or m.cloud_density <= 0.0):
+		_rebuild_clouds(0.0)
+		return
 	_rebuild_clouds(m.cloud_density)
 	# ---- ★ 发射点上空那垛云（剧情模式发射段）。**只属于太平洋图** ----
 	#
@@ -1233,6 +1243,8 @@ func _map_stage_tod(m: MapDef) -> void:
 ## 按创建顺序取 tint 用的（低空 → 主积云 → 高空）。不清就会越堆越长，
 ## 换图之后云的配色会串到上一张图的带序上 —— 而且**不会报错**，只是颜色不对。
 func _rebuild_clouds(density: float) -> void:
+	if is_instance_valid(_cloud_pass): _cloud_pass.free()
+	_cloud_pass = null
 	if is_instance_valid(_local_cloud_volume):
 		_local_cloud_volume.free()
 	_local_cloud_volume = null
@@ -1436,6 +1448,9 @@ func _advance_anim_time(delta: float) -> void:
 
 ## 把当前时钟灌进海面与天空两支 shader。
 func _push_anim_time() -> void:
+	if _cloud_mat_mid != null and _cloud_mat_mid.shader == PACIFIC_CLOUD_SHADER:
+		for mat in _cloud_mats:
+			mat.set_shader_parameter("drift", _anim_time * 0.0012)
 	if _ocean_mat != null:
 		_ocean_mat.set_shader_parameter("wave_time", _anim_time)
 	if _sky_mat != null:
@@ -9426,6 +9441,44 @@ func _build_target_ring(node_name: String, center: Vector3, radius: float) -> vo
 
 # ------------------------------------------------------------ 云层
 
+## One proxy per bank. Keep the same world anchors for rendering, cloud shadows
+## and cinematics, with an isolated random stream for reproducible placement.
+func _build_pacific_banks(density: float, altitude_offset: float) -> void:
+	var volume := load("res://assets/textures/pacific_density.res") as Texture3D
+	if volume == null:
+		push_error("无法加载太平洋预烘焙云层")
+		return
+	var rng := RandomNumberGenerator.new()
+	rng.seed = CLOUD_SEED
+	var shadows: Array[Dictionary] = []
+	cloud_bands.clear()
+	var levels := [Vector2(CLOUD_LOW_LO, CLOUD_LOW_HI), Vector2(CLOUD_MAIN_LO, CLOUD_MAIN_HI), Vector2(CLOUD_HIGH_LO, CLOUD_HIGH_HI)]
+	var widths := [Vector2(3400, 6000), Vector2(4400, 8200), Vector2(5200, 10400)]
+	var names := ["CloudLayerLow", "CloudLayerMid", "CloudLayerHigh"]
+	var tints := [Color(0.13, 0.16, 0.26, 0.34), Color(0.17, 0.20, 0.31, 0.95), Color(0.12, 0.15, 0.26, 0.26)]
+	for band in 3:
+		var transforms: Array[Transform3D] = []
+		var level: Vector2 = levels[band]
+		var span: Vector2 = widths[band]
+		var count := roundi(density * int([30, 70, 70][band]))
+		for i in count:
+			var angle := rng.randf() * TAU
+			var radius := sqrt(rng.randf()) * float([50600, 55200, 57500][band])
+			var width := rng.randf_range(span.x, span.y)
+			var height := width * float([0.23, 0.44, 0.095][band]) * rng.randf_range(0.72, 1.18)
+			if band == 1 and i % 5 == 0:
+				width *= 2.45
+			var pos := Vector3(cos(angle)*radius, rng.randf_range(level.x, level.y), sin(angle)*radius)
+			pos.y = altitude_offset + maxf(pos.y, CLOUD_FLOOR + height * 0.5)
+			transforms.append(Transform3D(Basis.from_scale(Vector3(width, height, width)), pos))
+		var mat := _make_cloud_material(tints[band], Color(0.05, 0.06, 0.12), 0.0, volume)
+		if band == 1:
+			_cloud_mat_mid = mat
+		_add_cloud_layer(names[band], transforms, mat)
+		cloud_bands.append(transforms)
+		shadows.append({"transforms": transforms, "weight": CLOUD_SHADE_WEIGHTS[band]})
+	_bake_cloud_shade(shadows)
+
 ## Three altitude bands, with per-map clearance above terrain / city skylines.
 ## Small cumulus starts at the former largest puff size (2100 m).
 ## Every fifth main cluster is a bank with five times the former maximum
@@ -9435,6 +9488,9 @@ func _build_target_ring(node_name: String, center: Vector3, radius: float) -> vo
 func _build_clouds(density := 1.0) -> void:
 	var altitude_offset := map.cloud_altitude_offset if map != null else 0.0
 	var d := maxf(density, 0.05)
+	if map != null and map.id == MapDef.Id.PACIFIC:
+		_build_pacific_banks(d, altitude_offset)
+		return
 	# Lower cumulus keeps a navigable, translucent base.
 	var low_transforms: Array[Transform3D] = []
 	_lay_cloud_band(low_transforms, int(round(30.0 * d)), 24, 40,
@@ -9470,6 +9526,12 @@ func _build_clouds(density := 1.0) -> void:
 	# ⚠️ 建造完就把三带留在 `cloud_bands` 里：几何不变量（比如"3500 m 以下没有云"）
 	# **只能在这份 CPU 侧数据上量** —— MultiMesh 在无头模式下读不回实例（见那个变量的注释）。
 	cloud_bands = [low_transforms, mid_transforms, high_transforms]
+	if environment_detail_enabled and DisplayServer.get_name() != "headless" and supports_local_fog() and not _cloud_mats.is_empty() and "--native-clouds" not in OS.get_cmdline_user_args():
+		var pass_node := preload("res://scripts/world/cloud_pass.gd").new()
+		_cloud_pass = pass_node
+		pass_node.name = "CloudPass"
+		_cloud_root.add_child(pass_node)
+		pass_node.setup(_cloud_root, _cloud_mats, CLOUD_FLOOR + altitude_offset)
 	if environment_detail_enabled and DisplayServer.get_name() != "headless" and supports_local_fog():
 		_local_cloud_volume = LOCAL_CLOUD_VOLUME.new()
 		_local_cloud_volume.name = "LocalCloudVolumes"
@@ -9761,15 +9823,19 @@ func _puff_offset_rng(rng: RandomNumberGenerator, horizontal: float, vertical: f
 ## 造一份这一带专用的云材质。
 ## shade_color 在 shader 里声明成 vec3，直接塞 Color 会被当成四分量，
 ## 所以这里显式拆成 Vector3 再给。
-func _make_cloud_material(tint: Color, shade: Color, softness: float) -> ShaderMaterial:
+func _make_cloud_material(tint: Color, shade: Color, softness: float, volume: Texture3D = null) -> ShaderMaterial:
 	var mat := ShaderMaterial.new()
-	if ResourceLoader.exists(CLOUD_SHADER):
+	if volume != null:
+		mat.shader = PACIFIC_CLOUD_SHADER
+		mat.set_shader_parameter("density_volume", volume)
+	elif ResourceLoader.exists(CLOUD_SHADER):
 		mat.shader = load(CLOUD_SHADER)
 	mat.set_shader_parameter("tint", tint)
 	_sync_cloud_quality(mat)
 	mat.set_shader_parameter("shade_color", Vector3(shade.r, shade.g, shade.b))
-	mat.set_shader_parameter("softness", softness)
-	mat.set_shader_parameter("surface_detail", 1.0 if environment_detail_enabled else 0.0)
+	if volume == null:
+		mat.set_shader_parameter("softness", softness)
+		mat.set_shader_parameter("surface_detail", 1.0 if environment_detail_enabled else 0.0)
 	# 主光方向（批 E）：先给一份，之后每次 `apply_time_of_day()` 都会重推。
 	# 不在这里给的话，"建云"到"第一次 apply_time_of_day"之间云是按 shader 里那个
 	# 写死的默认方向亮的 —— 那个窗口里云会朝一个**错误的方向**受光。
@@ -9833,9 +9899,10 @@ func _add_cloud_layer(layer_name: String, transforms: Array[Transform3D], materi
 	if not transforms.is_empty():
 		var bounds := AABB(transforms[0].origin, Vector3.ZERO)
 		for xf: Transform3D in transforms:
-			var r := maxf(xf.basis.x.length(), xf.basis.y.length()) * 0.5
-			bounds = bounds.expand(xf.origin - Vector3.ONE * r)
-			bounds = bounds.expand(xf.origin + Vector3.ONE * r)
+			var radius := xf.basis.x.length() * 0.5
+			var extent := Vector3(radius, xf.basis.y.length() * 0.5, radius)
+			bounds = bounds.expand(xf.origin - extent)
+			bounds = bounds.expand(xf.origin + extent)
 		inst.custom_aabb = bounds
 	inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	# 挂到 `_cloud_root` 而不是自己身上：换图要**整层换掉**，有容器才好 free。
@@ -10668,6 +10735,12 @@ func _build_launch_clouds() -> void:
 		var center := Vector3(base.x + cos(a) * r,
 			rng.randf_range(CLOUD_FLOOR + 200.0, CLOUD_MAIN_HI - 200.0),
 			base.z + sin(a) * r)
+		if mat.shader == PACIFIC_CLOUD_SHADER:
+			var width := rng.randf_range(3000.0, 4700.0)
+			var height := width * rng.randf_range(0.38, 0.55)
+			center.y = maxf(center.y, CLOUD_FLOOR + height * 0.5)
+			xf.append(Transform3D(Basis.from_scale(Vector3(width, height, width)), center))
+			continue
 		var puffs := rng.randi_range(34, 58)
 		var cs := rng.randf_range(900.0, 1500.0)
 		for j in puffs:
@@ -10683,6 +10756,7 @@ func _build_launch_clouds() -> void:
 			xf.append(Transform3D(basis, at))
 
 	_add_cloud_layer("CloudLayerLaunch", xf, mat, root)
+	if is_instance_valid(_cloud_pass): _cloud_pass.add_layers(root)
 
 
 ## **出水特效** —— 马夫蒂火箭从海里升起来时水面的那一圈泡沫 + 那一根水柱。

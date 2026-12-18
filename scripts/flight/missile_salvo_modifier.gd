@@ -23,7 +23,10 @@ const KICK_OUT := 0.04
 
 var t := -1.0 # clip time; < 0 = idle
 var _anim: Animation
-var _tracks: Array = [] # [track, bone_idx, is_arm]
+const MovieRig = preload("res://scripts/flight/xi_salvo_rig.gd")
+var movie: MovieRig
+var _aim := {}
+var _tracks: Array = [] # [track, bone_idx, is_arm, name, hold_rotation]
 ## Rotation written last pass, keyed by bone name; for tests.
 var last_written := {}
 var last_t := -1.0 # clip time of that pass
@@ -35,6 +38,12 @@ var posed := {}
 var single_w := 0.0 # 0..1 linear fold progress of the single-shot group
 var single_legs := true
 var _single_hold := 0.0
+var _other_single := 0.0
+var _entry := Vector3.ZERO
+var _retract := Vector3.ONE
+var _chest := 0.0
+var hold_pose := false
+var _hold_blend := 0.0
 
 static func setup(skel: Skeleton3D) -> MissileSalvoModifier:
 	if skel == null or not ResourceLoader.exists(GLB):
@@ -52,7 +61,10 @@ static func setup(skel: Skeleton3D) -> MissileSalvoModifier:
 			var p: NodePath = a.track_get_path(tr)
 			var bone := str(p.get_subname(0)) if p.get_subname_count() > 0 else ""
 			var bi := skel.find_bone(bone)
-			if bi >= 0: m._tracks.append([tr, bi, bone in ARM_BONES])
+			if bi < 0: continue
+			var track := [tr, bi, bone in ARM_BONES, bone, a.rotation_track_interpolate(tr, SINGLE_POSE_T)]
+			if bone == "Chest": m._tracks.push_front(track)
+			else: m._tracks.append(track)
 	if m._tracks.is_empty():
 		push_warning("MissileSalvoModifier: %s 没有可用的旋转轨，跳过" % GLB)
 		m.free()
@@ -60,18 +72,29 @@ static func setup(skel: Skeleton3D) -> MissileSalvoModifier:
 	return m
 
 func play() -> void:
+	if movie != null:
+		_entry = Vector3(movie.weight.x, movie.weight.y, _chest)
+		_retract = Vector3.ONE
+		_single_hold = 0.0
+		single_w = 0.0
+		_other_single = 0.0
 	t = 0.0
 
 ## Melee / shield / stagger: skip to the retract segment (smooth, never a pop).
 func interrupt() -> void:
-	if t >= 0.0 and t < HOLD_END: t = HOLD_END
+	if t >= 0.0 and t < HOLD_END:
+		if movie != null: _retract = Vector3(movie.weight.x, movie.weight.y, _chest)
+		t = HOLD_END
 
 func active() -> bool:
 	return t >= 0.0
 
 ## Space+F: fold (or keep folded) the legs or the arms; fire once single_ready().
 func single(legs: bool) -> void:
-	if legs != single_legs and single_w > 0.0: single_w = 0.0 # switching group: restart that group's fold
+	if legs != single_legs:
+		var previous := single_w
+		single_w = _other_single
+		_other_single = previous if movie != null else 0.0
 	single_legs = legs
 	_single_hold = SINGLE_HOLD_S
 
@@ -79,9 +102,14 @@ func single_ready() -> bool:
 	return single_w >= 1.0
 
 func advance(dt: float) -> void:
+	# Pose preview has its own envelope. Never start the salvo clock or
+	# replay the clip's recoil pulses just to keep the launchers open.
+	_hold_blend = move_toward(_hold_blend, 1.0 if hold_pose else 0.0,
+		dt / (0.22 if hold_pose else LENGTH - HOLD_END))
 	if t >= 0.0:
 		t += dt
 		if t >= LENGTH: t = -1.0
+	_other_single = maxf(_other_single - dt / SINGLE_CLOSE_S, 0.0)
 	if _single_hold > 0.0:
 		_single_hold -= dt
 		single_w = minf(single_w + dt / SINGLE_OPEN_S, 1.0)
@@ -121,43 +149,74 @@ func posed_global_basis(bone: int, time: float) -> Basis:
 	for bi in chain:
 		var q: Quaternion = skel.get_bone_rest(bi).basis.get_rotation_quaternion()
 		for tr in _tracks:
-			if tr[1] == bi: q = _anim.rotation_track_interpolate(tr[0], time)
+			if tr[1] == bi: q = _rotation(tr, time)
 		g = g * Basis(q)
 	return g
 
 func clip_rotation(bone: String, time: float) -> Quaternion:
 	var skel := get_skeleton()
 	for tr in _tracks:
-		if skel.get_bone_name(tr[1]) == bone: return _anim.rotation_track_interpolate(tr[0], time)
+		if skel.get_bone_name(tr[1]) == bone: return _rotation(tr, time)
 	return Quaternion.IDENTITY
+
+func _rotation(tr: Array, time: float) -> Quaternion:
+	var sample := _anim.rotation_track_interpolate(tr[0], time)
+	if movie == null or tr[3] == "Chest": return sample
+	# Preserve the authored per-shot recoil relative to the held pose.
+	var base: Quaternion = _aim.get(tr[1], movie.BEND.get(tr[3], tr[4]))
+	return (base * (tr[4] as Quaternion).inverse() * sample).normalized()
 
 func _process_modification() -> void:
 	var skel := get_skeleton()
 	last_written.clear()
 	last_t = t
 	if skel == null: return
-	if t >= 0.0:
-		var wa := arm_w(t)
-		var wl := leg_w(t)
+	var wa := arm_w(t)
+	var wl := leg_w(t)
+	_chest = wl
+	if movie != null and t >= 0.0:
+		# The shield sweeps a long arc. Ease both ends, and restart or abort
+		# from the visible pose, including a partially folded single shot.
+		if t < HOLD_END:
+			wa = lerpf(_entry.x, 1.0, smoothstep(0.0, 0.19, t))
+			wl = lerpf(_entry.y, 1.0, smoothstep(0.03, 0.22, t))
+			_chest = lerpf(_entry.z, 1.0, smoothstep(0.03, 0.22, t))
+		else:
+			wa *= _retract.x
+			wl *= _retract.y
+			_chest *= _retract.z
+	if t < 0.0 or movie != null:
+		wa = maxf(wa, smoothstep(0.0, 1.0, _other_single if single_legs else single_w))
+		wl = maxf(wl, smoothstep(0.0, 1.0, single_w if single_legs else _other_single))
+	if _hold_blend > 0.0:
+		var held := smoothstep(0.0, 1.0, _hold_blend)
+		wa = maxf(wa, held)
+		wl = maxf(wl, held)
+		_chest = maxf(_chest, held)
+	if wa > 0.0 or wl > 0.0 or _chest > 0.0:
+		var local := Basis.IDENTITY
+		if movie != null:
+			movie.prepare(wa)
+			local = skel.global_basis.orthonormalized().inverse() * movie.body.global_basis.orthonormalized()
+		var at := t if t >= 0.0 else SINGLE_POSE_T
 		for tr in _tracks:
 			var w: float = wa if tr[2] else wl
+			if tr[3] == "Chest": w = _chest
 			if w <= 0.0: continue
-			var q := skel.get_bone_pose_rotation(tr[1]).slerp(_anim.rotation_track_interpolate(tr[0], t), w)
+			# The cruise animation pitches the chest and pelvis independently.
+			# Aim the two chains in the aircraft frame after the chest pass.
+			if movie != null and movie.AIM.has(tr[3]):
+				var parent := skel.get_bone_global_pose(skel.get_bone_parent(tr[1])).basis.orthonormalized()
+				_aim[tr[1]] = (parent.inverse() * local * Basis(movie.AIM[tr[3]])).get_rotation_quaternion()
+			var q := skel.get_bone_pose_rotation(tr[1]).slerp(_rotation(tr, at), w)
 			skel.set_bone_pose_rotation(tr[1], q)
-			last_written[skel.get_bone_name(tr[1])] = q
-	elif single_w > 0.0:
-		var w := 1.0 - pow(1.0 - single_w, 3.0) if _single_hold > 0.0 else smoothstep(0.0, 1.0, single_w)
-		var group: Array = LEG_BONES if single_legs else ARM_BONES
-		for tr in _tracks:
-			var bn := skel.get_bone_name(tr[1])
-			if bn not in group: continue
-			var q := skel.get_bone_pose_rotation(tr[1]).slerp(_anim.rotation_track_interpolate(tr[0], SINGLE_POSE_T), w)
-			skel.set_bone_pose_rotation(tr[1], q)
-			last_written[bn] = q
+			last_written[tr[3]] = q
 	for k in _kicks:
 		var age: float = k[1]
 		var e := age / KICK_IN if age < KICK_IN else 1.0 - smoothstep(0.0, KICK_OUT, age - KICK_IN)
 		_kick_bone(skel, k[0], k[2], deg_to_rad(KICK_DEG) * e)
+	if movie != null:
+		movie.apply(wa, wl)
 	for bi in watch: posed[bi] = skel.get_bone_global_pose(bi)
 
 ## Rotate `bone` in skeleton space so its child end swings toward `back` by `angle`.

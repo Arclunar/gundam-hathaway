@@ -166,7 +166,7 @@ static func _sample(tb: Node, seconds: float, fire: bool, reapply_off: Callable 
 		var el := (Time.get_ticks_usec() - t0) / 1e6
 		if fire:
 			player.input_adapter.primary = true
-			player.input_adapter.held[KEY_2] = true
+			player.input_adapter.side_held = true # vulcan (12-18: key 2 = flak)
 			if el >= next_salvo:
 				player.input_adapter.missile_salvo_edge = true
 				next_salvo += 1.5
@@ -186,7 +186,7 @@ static func _sample(tb: Node, seconds: float, fire: bool, reapply_off: Callable 
 			peak["audio"] = maxi(peak["audio"], tb.find_children("*", "AudioStreamPlayer3D", true, false).size())
 			peak["draw"] = maxi(peak["draw"], int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)))
 	player.input_adapter.primary = false
-	player.input_adapter.held[KEY_2] = false
+	player.input_adapter.side_held = false
 	var wall := (Time.get_ticks_usec() - t0) / 1e6
 	return {"fps": frames / wall, "frame_ms": wall * 1000.0 / frames, "worst_ms": worst_ms,
 		"process_ms": proc / frames * 1000.0, "physics_ms": phys / frames * 1000.0, "peak": peak}

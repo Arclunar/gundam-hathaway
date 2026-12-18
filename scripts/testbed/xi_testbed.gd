@@ -66,6 +66,9 @@ const PausePage := preload("res://scripts/testbed/flight_pause_menu.gd")
 var _pause_menu: PausePage
 var _cel_post: MeshInstance3D
 var _pilot_status: Label
+var _fps_label: Label
+var _fps_start_us := 0
+var _fps_frames := 0
 var _previous_lights := Settings.EffectLighting.FULL
 var _previous_closeups := true
 var _scoreboard_root: Control
@@ -178,6 +181,21 @@ func _ready() -> void:
 	score_layer.layer = 120
 	add_child(score_layer)
 	_build_scoreboard(score_layer)
+	_fps_label = Label.new()
+	_fps_label.name = "FrameRate"
+	_fps_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_fps_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_fps_label.add_theme_font_size_override("font_size", 15)
+	_fps_label.add_theme_color_override("font_color", Color("c9eeff"))
+	_fps_label.add_theme_color_override("font_outline_color", Color.BLACK)
+	_fps_label.add_theme_constant_override("outline_size", 3)
+	score_layer.add_child(_fps_label)
+	_fps_label.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	_fps_label.offset_left = -142
+	_fps_label.offset_right = -20
+	_fps_label.offset_top = 3
+	_fps_label.offset_bottom = 24
+	_fps_label.text = "— FPS"
 	_pilot_status = Label.new()
 	_pilot_status.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_pilot_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -367,6 +385,29 @@ func _retain_board_scene(kind: int, state: int) -> void:
 # Large wrecks can still be falling when the timer expires. Detach them
 # immediately, then release their meshes separately from new unit registration.
 var _retired_wrecks: Array[Node] = []
+var _retired_meshes: Array[Node] = []
+
+# Only touch detached, terminal actors, never a falling or replay-visible model.
+# A single Gustav has hundreds of mesh leaves. Bound both count and CPU time.
+func _release_wreck_slice() -> void:
+	var wreck := _retired_wrecks.back() as Node
+	if not is_instance_valid(wreck):
+		_retired_meshes.clear()
+		_retired_wrecks.pop_back()
+		return
+	var deadline := Time.get_ticks_usec() + 700
+	if _retired_meshes.is_empty():
+		_retired_meshes = wreck.find_children("*","MeshInstance3D",true,false)
+	for i in 32:
+		if _retired_meshes.is_empty(): break
+		var leaf = _retired_meshes.pop_back()
+		if is_instance_valid(leaf) and leaf.get_child_count() == 0:
+			leaf.free()
+		if Time.get_ticks_usec() >= deadline: break
+	if _retired_meshes.is_empty():
+		_retired_wrecks.pop_back()
+		wreck.free()
+
 var _changing_wave := false
 
 func _spawn_wave_staggered() -> void:
@@ -490,7 +531,7 @@ func _spawn_enemy(i: int) -> void:
 				var board = _wave_assets.take_board(i)
 				if board == null: board = preload("res://scripts/testbed/gustav_support_pedal.gd").new()
 				var single:bool=policy=="SOLO" or i+1==launch_settings.count
-				_retain_board_scene(FlightPedal.Kind.GUSTAV_SINGLE if single else FlightPedal.Kind.KILCE, FlightPedal.Vis.SLOT0_ONLY)
+				_retain_board_scene(FlightPedal.Kind.GUSTAV_SINGLE if single else FlightPedal.Kind.KILCE, FlightPedal.Vis.SLOT0_ONLY if single else FlightPedal.Vis.BOTH)
 				board.platform_paint = _platform_paint
 				board.launch(self,ai,single)
 				support_boards.append(board)
@@ -629,7 +670,7 @@ func _clear_enemies() -> void:
 			Game.forget_locks_of(ai)
 			if _changing_wave and not ai.alive and ai.get_parent() == units:
 				units.remove_child(ai)
-				_retired_wrecks.append(ai)
+				_retired_wrecks.push_front(ai)
 			else:
 				ai.free()
 	for lk in enemy_locks:
@@ -669,15 +710,29 @@ func _sample_frame_time() -> void:
 	_frame_peak_us = 0
 	_frame_over_33 = 0
 
+# Wall-clock render rate, independent of simulation slow motion and replay speed.
+func _update_fps() -> void:
+	if not is_instance_valid(_fps_label): return
+	var now := Time.get_ticks_usec()
+	if _fps_start_us == 0:
+		_fps_start_us = now
+		return
+	_fps_frames += 1
+	var elapsed := now - _fps_start_us
+	if elapsed < 500000: return
+	_fps_label.text = "%.1f FPS" % (_fps_frames * 1000000.0 / elapsed)
+	_fps_start_us = now
+	_fps_frames = 0
+
 func _process(delta: float) -> void:
+	_update_fps()
 	if simulation_mode and not focus_free: _sample_frame_time()
 	if is_instance_valid(_pilot_status):
 		_pilot_status.visible = is_instance_valid(player) and player.alive and player.auto_pilot != null and not get_tree().paused
 		if _pilot_status.visible: _pilot_status.text = "AI 接管  ·  %s     [K] 手动" % player.auto_pilot.state
 	if pause_menu_open(): return
 	if not _retired_wrecks.is_empty() and (not enemies_enabled or enemy_nodes.size() >= int(launch_settings.count)):
-		var wreck: Node = _retired_wrecks.pop_back()
-		if is_instance_valid(wreck): wreck.free()
+		_release_wreck_slice()
 	if not is_instance_valid(player): return
 	if Replay.mode != "play" and not get_tree().paused:
 		_session_elapsed += delta
@@ -722,7 +777,7 @@ func _process(delta: float) -> void:
 		caption = ("模拟操控 V0.2 | F6 切到经典 | F7 重置 | F1 视角 | F8 截图 | F9 双屏 | F12/End 结束计分 | F10 退出\n\n" +
 			"W/S/A/D/Q/E 推进（%s）· Space+A/D 滚转 · 鼠标 = 目标姿态 · Z 巡航形态 %s\n\n" +
 			"Shift 加大推力 · Ctrl 制动 · X 干扰弹 · 1 霰弹 · 4 拦截弹 · F4 鼠标飞行 %s · 按住中键 转头 · F2 舱内显示机身 · F3 散布圈 · F11 舱内中控\n\n" +
-			"左键 步枪（滚轮切模式：%s）· 按住 2 自动拦截来袭实弹· 3 光束军刀（再按连击）· F 导弹（Space+F 单发/连发）") % ["俯冲增速，爬升减速" if player.map_has_atmosphere() else "太空惯性滑行", "开" if adapter.cruise else "关", "开" if adapter.mouse_flight else "关", player.combat.MODE_NAMES[player.combat.mode]]
+			"左键 步枪（滚轮切模式：%s）· 1 拦截瞄准模式（Tab 切换来袭弹）· 2 防空弹· 3 光束军刀（再按连击）· F 导弹（Space+F 单发/连发）") % ["俯冲增速，爬升减速" if player.map_has_atmosphere() else "太空惯性滑行", "开" if adapter.cruise else "关", "开" if adapter.mouse_flight else "关", player.combat.MODE_NAMES[player.combat.mode]]
 		telemetry = "Tab 切目标 · 后侧键 举盾 · 右键 瞄准 · 前侧键 按住火神炮· F5 瞄准 %s · C 火控锁定 %s · R 换弹 | %.1f m/s / %.2f rad/s" % [["混合","独立","完全跟随"][adapter.aim_mode], "开" if adapter.automatic_fire_control else "关", player.dynamics.linear_velocity.length(), player.dynamics.angular_velocity.length()]
 	if enemies_enabled:
 		var alive_count := 0
@@ -735,6 +790,8 @@ func _process(delta: float) -> void:
 		status = "\n敌机 %s ×%d | 击毁 %d | 命中玩家 %d" % [enemy_label,launch_settings.count,total_kills,player_hits]
 	if simulation_mode:
 		caption += " · V 放大镜 · 按住 J 回头看"
+		if _xi_salvo_pose() != null:
+			caption += " · Y 保持齐射姿势"
 	status += "\n环境：" + MapDef.by_id(launch_settings.map).name_cn
 	if get_tree().paused: status +="\n已暂停 — Esc 继续 / F7 重置 / F10 退出"
 	elif not player.alive: status += "\n机体被击毁 — F7 重置"
@@ -854,11 +911,22 @@ func _set_pause_menu(open: bool) -> void:
 	else:
 		_pause_menu.hide()
 
+func _xi_salvo_pose() -> MissileSalvoModifier:
+	if not simulation_mode or Replay.mode == "play" or not is_instance_valid(player): return null
+	if player.profile.id not in [SuitProfile.Id.XI, SuitProfile.Id.XI_FINAL]: return null
+	return player.get("salvo_pose") as MissileSalvoModifier
+
 func _input(event: InputEvent) -> void:
 	if not event is InputEventKey or not event.pressed or event.echo: return
 	if pause_menu_open() and event.physical_keycode not in [KEY_ESCAPE, KEY_F7, KEY_F10, KEY_F12, KEY_END]:
 		return
 	match event.physical_keycode:
+		KEY_Y:
+			var pose := _xi_salvo_pose()
+			if pose == null or resetting or get_tree().paused or not player.alive: return
+			pose.hold_pose = not pose.hold_pose
+			player.notice.emit("齐射姿势保持中 · Y 收回" if pose.hold_pose else "已解除齐射姿势保持", 1.8)
+			get_viewport().set_input_as_handled()
 		KEY_K:
 			if _pilot_available() and not get_tree().paused:
 				_set_pilot(player.auto_pilot == null)
@@ -1482,11 +1550,14 @@ func _combat2_smoke() -> void:
 	player.gun_fired.connect(func(): guns[0] += 1)
 	# D4: manual vulcan now uses XBUTTON2.
 	var rifle_before: int = player.combat.shots.size()
+	var mode_before = player.combat.mode
+	player.combat.mode = player.combat.Mode.AUTO # 12-18: hold-to-fire check uses the internal repeat mode
 	await _mouse_button(MOUSE_BUTTON_XBUTTON2, true)
 	await _mouse_button(MOUSE_BUTTON_LEFT, true)
 	await _frames(40)
 	await _mouse_button(MOUSE_BUTTON_LEFT, false)
 	await _mouse_button(MOUSE_BUTTON_XBUTTON2, false)
+	player.combat.mode = mode_before
 	_check(guns[0] > 0 and player.combat.shots.size() > rifle_before, "D4: holding front side button fires the vulcan while LMB fires the rifle (guns %d, rifle %d)" % [guns[0], player.combat.shots.size() - rifle_before])
 	var guns_after: int = guns[0]
 	await _frames(20)
@@ -1592,6 +1663,7 @@ func _combat2_smoke() -> void:
 	var per_salvo: int = player.SALVO_ORDER.size() * player.SALVO_TUBES_PER_LAUNCHER
 	await _key(KEY_F, true)
 	await _key(KEY_F, false)
+	await _frames(2) # 12-18: let the press reach the queue before waiting for it to drain
 	for i in int(2.0 * tps):
 		if player.salvo_queue.is_empty(): break
 		await get_tree().physics_frame
@@ -1608,6 +1680,7 @@ func _combat2_smoke() -> void:
 	_check(sp != null and not sp.active() and sp.last_written.is_empty(), "R6: salvo pose weight back to 0 within 2 s of the last salvo")
 	await _frames(3)
 	b0 = beams[0]
+	player.combat.mode = player.combat.Mode.AUTO # 12-18: hold-to-repeat check uses the internal repeat mode
 	await _mouse_button(MOUSE_BUTTON_LEFT, true)
 	await _frames(int(0.8 * tps))
 	await _mouse_button(MOUSE_BUTTON_LEFT, false)
@@ -1998,6 +2071,7 @@ func _r9_infinite_ammo() -> void:
 			await _frames(1)
 		await _key(KEY_F, true)
 		await _key(KEY_F, false)
+		await _frames(2) # 12-18: let the press land before the next wait check (two presses in one tick merge)
 		salvos += 1
 	for f in 400:
 		if not player.salvoing() and player.salvo_queue.is_empty(): break
@@ -2020,6 +2094,44 @@ func _r9_infinite_ammo() -> void:
 	await _frames(5)
 	_check(shots[0] > 0 and player.combat.ammo > 1, "R9: rifle magazine refills the instant it runs dry (%d shots, %d/%d)" % [shots[0], player.combat.ammo, player.combat.capacity])
 
+## 12-18 user: key 1 = intercept aim mode (aim object = incoming rounds, Tab cycles, multi-round launches 1:1).
+func _threat_mode_smoke(g0: BanditAI) -> void:
+	for m in get_tree().get_nodes_in_group("missiles"): m.queue_free()
+	await _frames(2)
+	if player.threat_mode: player._set_threat_mode(false)
+	await _key(KEY_1, true)
+	await _frames(2)
+	await _key(KEY_1, false)
+	_check(not player.threat_mode, "12-18: key 1 with nothing incoming stays in suit aiming")
+	var inc: Array = []
+	for k in 3:
+		inc.append(Missile.spawn(projectiles, player.global_position + player.forward() * (2500.0 + 150.0 * k) + player.right() * (120.0 * (k - 1)), -player.forward(), player, g0, 0.0))
+	await _frames(2)
+	var suit_lock = player.lock.target
+	await _key(KEY_1, true)
+	await _frames(2)
+	await _key(KEY_1, false)
+	_check(player.threat_mode and inc.has(player.threat_lock), "12-18: key 1 switches the aim object to an incoming round (mode %s)" % player.threat_mode)
+	var first = player.threat_lock
+	await _key(KEY_TAB, true)
+	await _frames(2)
+	await _key(KEY_TAB, false)
+	_check(player.threat_lock != first and inc.has(player.threat_lock) and player.lock.target == suit_lock, "12-18: Tab cycles the intercept target, the suit lock stays")
+	_check(player._weapon_target() == player.threat_lock, "12-18: weapons aim at the intercept target")
+	var cur = player.threat_lock
+	_check(player._beam_missile(player.global_position, cur.global_position + (cur.global_position - player.global_position).normalized() * 50.0) == cur, "12-18: a rifle beam through the intercept target finds it (shot_down path)")
+	player.skirt_funnels_left = maxi(player.skirt_funnels_left, 2)
+	await _key(KEY_G, true)
+	await _frames(2)
+	await _key(KEY_G, false)
+	await _frames(2)
+	var eng := Interceptor.engaged_targets(player)
+	var on_inc := eng.filter(func(m): return inc.has(m))
+	_check(on_inc.size() >= 2 and eng.has(cur), "12-18: G pair goes 1:1 to two different rounds, the current one included (engaged %d)" % on_inc.size())
+	for m in get_tree().get_nodes_in_group("missiles"): m.queue_free()
+	await _frames(3)
+	_check(not player.threat_mode, "12-18: mode drops back to suit aiming when nothing is left to intercept")
+
 func _enemy_smoke() -> void:
 	player.infinite_ammo = false # rifle / flare consumption checks
 	var fl0: int = get_tree().get_nodes_in_group("flares").size()
@@ -2035,9 +2147,9 @@ func _enemy_smoke() -> void:
 	await _key(KEY_4, true)
 	await _frames(2)
 	await _key(KEY_4, false)
-	await _key(KEY_1, true)
+	await _key(KEY_2, true) # 12-18 user: flak moved from 1 to 2
 	await _frames(2)
-	await _key(KEY_1, false)
+	await _key(KEY_2, false)
 	var eng := Interceptor.engaged_targets(player)
 	_check(eng.size() == 2 and eng[0] != eng[1] and get_tree().get_nodes_in_group("flak_shells").size() == 1 and (player.flak_pose == null or player.flak_pose.active()), "12-10: key 4 + key 1 (arm rising) engage two different incoming rounds - live Gustav rounds may outrank the test pair (engaged %d, a %s b %s, shells %d, flak ammo %d)" % [eng.size(), eng.has(inc_a), eng.has(inc_b), get_tree().get_nodes_in_group("flak_shells").size(), player.flak_ammo])
 	var gone := false
@@ -2048,6 +2160,7 @@ func _enemy_smoke() -> void:
 			break
 	_check(player.flak_pose != null, "12-10: key 1 raises the left arm (FlakAimModifier loaded from xi_flak_aim.glb)")
 	_check(gone, "12-10: an interceptor / flak burst destroys an incoming round")
+	await _threat_mode_smoke(g0)
 	_check(enemy_nodes.size() == 2 and enemy_nodes.all(func(a): return is_instance_valid(a) and a.alive), "two armed Gustav00 spawned")
 	_check(enemy_nodes[0].profile.rifle_count > 0 or enemy_nodes[0].profile.vulcan_ammo > 0, "enemy profile is the armed variant")
 	var start_distance: float = enemy_nodes[0].global_position.distance_to(player.global_position)
@@ -2382,10 +2495,11 @@ func _d7_d8_d9(a: BanditAI) -> void:
 	player.dynamics.reset(player.global_position, Basis.looking_at(a.global_position - player.global_position, Vector3.UP))
 	# D7
 	player.combat.ammo = player.combat.capacity
+	player.combat.mode = player.combat.Mode.BURST # 12-18: wheel = BURST / AUTO(charge) / STREAM
 	await _mouse_button(MOUSE_BUTTON_WHEEL_DOWN, true)
 	await _mouse_button(MOUSE_BUTTON_WHEEL_DOWN, false)
 	await _frames(2)
-	_check(player.combat.mode == player.combat.Mode.CHARGE, "D7: wheel down AUTO -> CHARGE (%s)" % player.combat.MODE_NAMES[player.combat.mode])
+	_check(player.combat.mode == player.combat.Mode.CHARGE, "D7: wheel down BURST -> AUTO/charge (%s)" % player.combat.MODE_NAMES[player.combat.mode])
 	var tick0: int = player.last_beam.get("tick", -1)
 	var ammo0: int = player.combat.ammo
 	await _mouse_button(MOUSE_BUTTON_LEFT, true)
@@ -2406,7 +2520,7 @@ func _d7_d8_d9(a: BanditAI) -> void:
 	await _mouse_button(MOUSE_BUTTON_WHEEL_UP, true)
 	await _mouse_button(MOUSE_BUTTON_WHEEL_UP, false)
 	await _frames(2)
-	_check(player.combat.mode == player.combat.Mode.AUTO, "D7: wheel up back to AUTO")
+	_check(player.combat.mode == player.combat.Mode.BURST, "D7: wheel up back to BURST")
 	# D9
 	Settings.first_person = true
 	await _frames(10)

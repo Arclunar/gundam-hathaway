@@ -13,7 +13,8 @@ const OUT := 1.1 # m from the joint centre to the muzzle, along the bisector
 var _thigh: BoneAttachment3D
 var _shin: BoneAttachment3D
 var _foot: BoneAttachment3D
-var _fold: Node # MissileSalvoModifier, if any
+var _fold: MissileSalvoModifier
+var _side: String
 var weight := 0.0 # 0 covered .. 1 open
 
 static func bend_weight(thigh_dir: Vector3, shin_dir: Vector3) -> float:
@@ -23,6 +24,7 @@ static func bend_weight(thigh_dir: Vector3, shin_dir: Vector3) -> float:
 func setup(skel: Skeleton3D, side: String) -> bool:
 	for b in ["Thigh.", "Shin.", "Foot."]:
 		if skel.find_bone(b + side) < 0: return false
+	_side = side
 	_thigh = _attach(skel, "Thigh." + side)
 	_shin = _attach(skel, "Shin." + side)
 	_foot = _attach(skel, "Foot." + side)
@@ -45,13 +47,17 @@ func _process(_dt: float) -> void:
 	var d2 := _foot.global_position - j   # knee -> ankle
 	if d1.length_squared() < 1e-6 or d2.length_squared() < 1e-6: return
 	d1 = d1.normalized(); d2 = d2.normalized()
-	if is_instance_valid(_fold):
+	var y := (d1 - d2).normalized()            # outer bisector: the knee tip
+	var muzzle := j + y * OUT
+	if is_instance_valid(_fold) and _fold.movie != null:
+		weight = smoothstep(0.0, OPEN_AT, _fold.movie.weight.y)
+		muzzle = _shin.global_transform * _fold.movie.KNEE_PORTS[_side]
+	elif is_instance_valid(_fold):
 		var f: float = _fold.leg_w(_fold.t) if _fold.t >= 0.0 else 0.0
 		if _fold.single_legs: f = maxf(f, _fold.single_w)
 		weight = smoothstep(0.0, OPEN_AT, f)
 	else:
 		weight = bend_weight(d1, d2)
-	var y := (d1 - d2).normalized()            # outer bisector: the knee tip
 	var x := d1.cross(d2).normalized()         # hinge axis
 	if x.length_squared() < 0.5: return         # straight leg: no bisector, keep the last frame
-	global_transform = Transform3D(Basis(x, y, x.cross(y)), j + y * OUT)
+	global_transform = Transform3D(Basis(x, y, x.cross(y)), muzzle)

@@ -336,75 +336,188 @@ func _process(delta: float) -> void:
 	if _dirty and (Settings.effects_quality>0 or _budget_elapsed >= 1.0/30.0):
 		_budget_elapsed = 0.0
 		_dirty = false
-		rebuild()
+		if _pts.size() < 8:
+			rebuild()
+		else:
+			if _pending.is_empty(): _submit_batch.call_deferred()
+			_pending.append(self)
+
+# Jobs own their output arrays. The main thread owns the scene, shared
+# material/UV cache and mesh uploads, and joins before this frame is drawn.
+class GeometryJob extends RefCounted:
+	var _pts: PackedVector3Array
+	var _tip: Vector3
+	var _last_camera_position: Vector3
+	var px_m: float
+	var sample_scale: float
+	var has_camera: bool
+	var vertices := PackedVector3Array()
+	var colors := PackedColorArray()
+
+	func build() -> void:
+		var cam := has_camera
+		var points := PackedVector3Array()
+		var weights := PackedFloat32Array()
+		_curve_samples(_render_chain(cam), cam, sample_scale, points, weights)
+		if points.size() < 2: return
+		var last := points.size() - 1
+		# 共用相邻截面的两个顶点，避免弯道上的裂缝和半透明面重叠。
+		vertices.resize(points.size() * 2)
+		colors.resize(vertices.size())
+		const RIBBON_COLOR := Color("#C8C8D0")
+		var previous_side := Vector3.ZERO
+		var previous_dir := Vector3.ZERO
+		for i in points.size():
+			var p := points[i]
+			var next_dir := (points[i + 1] - p).normalized() if i < last else Vector3.ZERO
+			var tangent := previous_dir + next_dir
+			previous_dir = next_dir
+			var view := _last_camera_position - p if cam else Vector3.UP * 500.0
+			var side := tangent.cross(view)
+			if side.length_squared() < 0.0001: side = previous_side
+			if side.is_zero_approx(): side = tangent.cross(Vector3.UP)
+			if side.is_zero_approx(): side = Vector3.RIGHT
+			side = side.normalized()
+			if side.dot(previous_side) < 0.0: side = -side
+			previous_side = side
+			var f := weights[i]
+			var alpha := ALPHA * f
+			var width := HALF_W * (0.55 + 0.45 * f)
+			if cam:
+				var d := view.length()
+				width = minf(width, px_m * d * lerpf(1.0, 0.5, clampf(d / 3000.0, 0.0, 1.0)))
+				alpha *= smoothstep(30.0, 45.0, d) * clampf(1.0 - d / 3000.0, 0.0, 1.0)
+			var offset := i * 2
+			vertices[offset] = p - side * width
+			vertices[offset + 1] = p + side * width
+			colors[offset] = Color(RIBBON_COLOR, alpha)
+			colors[offset + 1] = colors[offset]
+
+	func _poly_count() -> int:
+		var n := _pts.size()
+		if n == 0:
+			return 0
+		if _tip.distance_to(_pts[n - 1]) > 0.5:
+			return n + 1
+		return n
 
 
-## 重建时**实际遍历**的点下标链（抽稀后的折线）。
-##
-## ⚠️ 三条不变量：
-##   ① `out[0] == 0`、且最后一跳强制落到 `n-1` ⇒ **首尾必在** ⇒ 长度不变；
-##   ② 严格递增（步长至少 1）⇒ 不会原地打转、不会出现零长段；
-##   ③ `cam == null` ⇒ **不抽稀**（全画）—— 无头测试与无相机场景因此逐位同改动前。
-func _render_chain(cam: Camera3D) -> PackedInt32Array:
-	var out := PackedInt32Array()
-	var n := _poly_count()
-	if n <= 0:
+	func _poly_at(i: int) -> Vector3:
+		return _tip if i >= _pts.size() else _pts[i]
+
+
+	func _render_chain(cam: bool) -> PackedInt32Array:
+		var out := PackedInt32Array()
+		var n := _poly_count()
+		if n <= 0:
+			return out
+		out.append(0)
+		if n == 1:
+			return out
+		var use_lod := cam
+		var cam_pos := _last_camera_position if use_lod else Vector3.ZERO
+		var i := 0
+		while i < n - 1:
+			var stride := MissileRibbon._lod_stride(_poly_at(i).distance_to(cam_pos)) if use_lod else 1
+			var nxt := mini(i + maxi(stride, 1), n - 1)
+			out.append(nxt)
+			i = nxt
 		return out
-	out.append(0)
-	if n == 1:
-		return out
-	var use_lod := cam != null
-	var cam_pos := cam.global_position if use_lod else Vector3.ZERO
-	var i := 0
-	while i < n - 1:
-		var stride := _lod_stride(_poly_at(i).distance_to(cam_pos)) if use_lod else 1
-		var nxt := mini(i + maxi(stride, 1), n - 1)
-		out.append(nxt)
-		i = nxt
-	return out
 
 
-# 仅对渲染层插值。相邻段共享切线方向，控制柄随本段缩短，避免实时末端绕回。
-func _curve_samples(chain: PackedInt32Array, cam: Camera3D, pixel_scale: float,
-		points: PackedVector3Array, weights: PackedFloat32Array) -> void:
-	var n := _poly_count()
-	points.append(_poly_at(0))
-	weights.append(_along(0, n))
-	for k in range(1, chain.size()):
-		var a := _poly_at(chain[k - 1])
-		var b := _poly_at(chain[k])
-		var length_m := a.distance_to(b)
-		if length_m < 0.01: continue
-		var end_weight := _along(chain[k], n)
-		if cam != null and chain.size() > 2:
-			var distance_m := minf(_last_camera_position.distance_to(a), _last_camera_position.distance_to(b))
-			if distance_m < 3000.0:
-				var dir := (b - a) / length_m
-				var incoming := (a - _poly_at(chain[k - 2])).normalized() if k > 1 else dir
-				var outgoing := (_poly_at(chain[k + 1]) - b).normalized() if k + 1 < chain.size() else dir
-				var t0 := (incoming + dir) * 0.5
-				var t1 := (dir + outgoing) * 0.5
-				# 按控制柄偏离直线的屏幕距离细分，直线和远景无需额外顶点。
-				var handle := length_m / 3.0
-				var deviation := maxf(t0.distance_to(dir), t1.distance_to(dir)) * handle
-				var pixels := deviation / (pixel_scale * maxf(distance_m, 30.0))
-				var steps := clampi(ceili(sqrt(pixels * 2.0)), 1, 12)
-				if steps > 1:
-					var start_weight := _along(chain[k - 1], n)
-					var c0 := a + t0 * handle
-					var c1 := b - t1 * handle
-					for j in range(1, steps):
-						var t := float(j) / steps
-						points.append(a.bezier_interpolate(c0, c1, b, t))
-						weights.append(lerpf(start_weight, end_weight, t))
+	# 仅对渲染层插值。相邻段共享切线方向，控制柄随本段缩短，避免实时末端绕回。
+	func _curve_samples(chain: PackedInt32Array, cam: bool, pixel_scale: float,
+			points: PackedVector3Array, weights: PackedFloat32Array) -> void:
+		var n := _poly_count()
+		var b := _poly_at(0)
 		points.append(b)
+		var end_weight := _along(0, n)
 		weights.append(end_weight)
+		var end_distance := _last_camera_position.distance_to(b) if cam else 0.0
+		for k in range(1, chain.size()):
+			var a := b
+			b = _poly_at(chain[k])
+			var start_weight := end_weight
+			end_weight = _along(chain[k], n)
+			var start_distance := end_distance
+			if cam: end_distance = _last_camera_position.distance_to(b)
+			var length_m := a.distance_to(b)
+			if length_m < 0.01: continue
+			if cam and chain.size() > 2:
+				var distance_m := minf(start_distance, end_distance)
+				if distance_m < 3000.0:
+					var dir := (b - a) / length_m
+					var incoming := (a - _poly_at(chain[k - 2])).normalized() if k > 1 else dir
+					var outgoing := (_poly_at(chain[k + 1]) - b).normalized() if k + 1 < chain.size() else dir
+					var t0 := (incoming + dir) * 0.5
+					var t1 := (dir + outgoing) * 0.5
+					# 按控制柄偏离直线的屏幕距离细分，直线和远景无需额外顶点。
+					var handle := length_m / 3.0
+					var deviation := maxf(t0.distance_to(dir), t1.distance_to(dir)) * handle
+					var pixels := deviation / (pixel_scale * maxf(distance_m, 30.0))
+					var steps := clampi(ceili(sqrt(pixels * 2.0)), 1, 12)
+					if steps > 1:
+						var c0 := a + t0 * handle
+						var c1 := b - t1 * handle
+						for j in range(1, steps):
+							var t := float(j) / steps
+							points.append(a.bezier_interpolate(c0, c1, b, t))
+							weights.append(lerpf(start_weight, end_weight, t))
+			points.append(b)
+			weights.append(end_weight)
 
+
+	# Each strip uses the same UV pairs regardless of the camera or age.
+	func _along(idx: int, n: int) -> float:
+		var t := float(idx) / maxf(float(n - 1), 1.0)
+		return 0.15 + 0.85 * t
+
+
+static var _strip_uvs: Dictionary = {}
+static var _pending: Array[MissileRibbon] = []
+
+static func _submit_batch() -> void:
+	var jobs: Array[GeometryJob] = []
+	var owners: Array[MissileRibbon] = []
+	var samples := 0
+	for ribbon in _pending:
+		if not is_instance_valid(ribbon) or ribbon.is_queued_for_deletion() or not ribbon.is_inside_tree(): continue
+		var job := ribbon._snapshot()
+		if job == null: continue
+		jobs.append(job)
+		owners.append(ribbon)
+		samples += job._pts.size()
+	_pending.clear()
+	# Keep a margin for contention with physics and rendering. A 4 x 20
+	# point batch already amortizes the group dispatch on the 5900X.
+	if jobs.size() >= 4 and samples >= 80:
+		var build := func(index: int): jobs[index].build()
+		var task := WorkerThreadPool.add_group_task(build, jobs.size(), mini(4, jobs.size()), true, "Ribbon geometry")
+		# Let queued HUD/scene updates run while workers fill their private
+		# arrays. A second deferred call joins during this same message flush.
+		_finish_batch.call_deferred(task, jobs, owners)
+		return
+	else:
+		for job in jobs: job.build()
+	for i in jobs.size(): owners[i]._publish(jobs[i])
+
+static func _finish_batch(task: int, jobs: Array, owners: Array) -> void:
+	WorkerThreadPool.wait_for_group_task_completion(task)
+	for i in jobs.size():
+		var owner = owners[i]
+		if is_instance_valid(owner) and owner.is_inside_tree() and not owner.is_queued_for_deletion():
+			owner._publish(jobs[i])
 
 func rebuild() -> void:
+	var job := _snapshot()
+	if job == null: return
+	job.build()
+	_publish(job)
+
+func _snapshot() -> GeometryJob:
 	_imm.clear_surfaces()
 	_quads = 0
-	if _poly_count() < 2: return
+	if _poly_count() < 2: return null
 	transparency = clampf(_fade, 0.0, 1.0)
 	var cam: Camera3D = get_viewport().get_camera_3d() if is_inside_tree() else null
 	var px_m := 1.0
@@ -423,55 +536,34 @@ func rebuild() -> void:
 				if sample.distance_squared_to(_last_camera_position) < 9000000.0:
 					contributes = true
 					break
-		if not contributes: return
-	var points := PackedVector3Array()
-	var weights := PackedFloat32Array()
-	_curve_samples(_render_chain(cam), cam, sample_scale, points, weights)
-	if points.size() < 2: return
-	_quads = points.size() - 1
-	# 共用相邻截面的两个顶点，避免弯道上的裂缝和半透明面重叠。
-	var vertices := PackedVector3Array()
-	var colors := PackedColorArray()
-	var uvs := PackedVector2Array()
-	vertices.resize(points.size() * 2)
-	colors.resize(vertices.size())
-	uvs.resize(vertices.size())
-	const RIBBON_COLOR := Color("#C8C8D0")
-	var previous_side := Vector3.ZERO
-	for i in points.size():
-		var p := points[i]
-		var tangent := (p - points[maxi(0, i - 1)]).normalized() + (points[mini(i + 1, _quads)] - p).normalized()
-		var view := _last_camera_position - p if cam != null else Vector3.UP * 500.0
-		var side := tangent.cross(view)
-		if side.length_squared() < 0.0001: side = previous_side
-		if side.is_zero_approx(): side = tangent.cross(Vector3.UP)
-		if side.is_zero_approx(): side = Vector3.RIGHT
-		side = side.normalized()
-		if side.dot(previous_side) < 0.0: side = -side
-		previous_side = side
-		var f := weights[i]
-		var alpha := ALPHA * f
-		var width := HALF_W * (0.55 + 0.45 * f)
-		if cam != null:
-			var d := view.length()
-			width = minf(width, px_m * d * lerpf(1.0, 0.5, clampf(d / 3000.0, 0.0, 1.0)))
-			alpha *= smoothstep(30.0, 45.0, d) * clampf(1.0 - d / 3000.0, 0.0, 1.0)
-		var offset := i * 2
-		vertices[offset] = p - side * width
-		vertices[offset + 1] = p + side * width
-		colors[offset] = Color(RIBBON_COLOR, alpha)
-		colors[offset + 1] = colors[offset]
-		uvs[offset] = Vector2.ZERO
-		uvs[offset + 1] = Vector2.RIGHT
+		if not contributes: return null
+	var job := GeometryJob.new()
+	job._pts = _pts
+	job._tip = _tip
+	job._last_camera_position = _last_camera_position
+	job.has_camera = cam != null
+	job.px_m = px_m
+	job.sample_scale = sample_scale
+	return job
+
+func _publish(job: GeometryJob) -> void:
+	var vertices := job.vertices
+	var colors := job.colors
+	if vertices.is_empty(): return
+	_quads = vertices.size() / 2 - 1
+	var count := vertices.size()
+	if not _strip_uvs.has(count):
+		var uvs := PackedVector2Array()
+		uvs.resize(count)
+		for j in range(1, count, 2): uvs[j] = Vector2.RIGHT
+		if _strip_uvs.size() >= 128: _strip_uvs.clear()
+		_strip_uvs[count] = uvs
 	var arrays: Array = []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = vertices
 	arrays[Mesh.ARRAY_COLOR] = colors
-	arrays[Mesh.ARRAY_TEX_UV] = uvs
+	arrays[Mesh.ARRAY_TEX_UV] = _strip_uvs[count]
 	_imm.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLE_STRIP, arrays)
 
 
 ## 第 idx 个点沿长度的"浓淡系数"：尾部 0.15 → 头部 1.0。
-func _along(idx: int, n: int) -> float:
-	var t := float(idx) / maxf(float(n - 1), 1.0)
-	return 0.15 + 0.85 * t

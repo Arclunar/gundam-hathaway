@@ -6,12 +6,19 @@ var remaining := 0.0
 var fire: Node3D
 var shell: Node3D
 
-func start(parent:Node, pose:Transform3D, exterior:Node3D, drift:Vector3) -> void:
+func start(parent:Node, pose:Transform3D, exterior:Node3D, drift:Vector3, parts:Array = []) -> void:
 	name = "PedalWreck"
 	parent.add_child(self)
 	global_transform = pose
-	shell = exterior
-	shell.reparent(self)
+	if parts.is_empty():
+		shell = exterior
+		shell.reparent(self)
+	else:
+		shell = Node3D.new()
+		add_child(shell)
+		shell.global_transform = exterior.global_transform
+		for path in parts:
+			exterior.get_node(NodePath(path)).reparent(shell, false)
 	shell.visible = true
 	motion = drift * 0.6
 	var chance := preload("res://scripts/data/sim_tuning.gd").f("wreck.fall_chance", FlightBody.CRASH_FALL_CHANCE)

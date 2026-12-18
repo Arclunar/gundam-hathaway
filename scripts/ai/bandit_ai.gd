@@ -1103,6 +1103,8 @@ func _blend_safety(desired: Vector3) -> Vector3:
 ##
 ## ⚠️ 海平面外推的盲区就是它存在的理由：探头看的是**真实几何**，
 ## 山脊上 y 再高、离地只剩几十米它也看得见。
+var _terrain_probe := PhysicsRayQueryParameters3D.create(Vector3.ZERO, Vector3.ZERO, 1)
+
 func _probe_terrain() -> float:
 	if not is_inside_tree() or not alive or is_carried():
 		return INF
@@ -1110,11 +1112,13 @@ func _probe_terrain() -> float:
 	var spd := maxf(fm.speed, 60.0)
 	var fwd := forward()
 	var best := INF
-	for dir: Vector3 in [fwd, (fwd + Vector3.DOWN * TERRAIN_PROBE_DOWN).normalized()]:
-		var q := PhysicsRayQueryParameters3D.create(
-			global_position, global_position + dir * (spd * TERRAIN_AVOID_TIME * 1.2))
-		q.collision_mask = 1          # WORLD_LAYER
-		var hit := space.intersect_ray(q)
+	var origin := global_position
+	_terrain_probe.from = origin
+	var reach := spd * TERRAIN_AVOID_TIME * 1.2
+	for i in 2:
+		var dir := fwd if i == 0 else (fwd + Vector3.DOWN * TERRAIN_PROBE_DOWN).normalized()
+		_terrain_probe.to = origin + dir * reach
+		var hit := space.intersect_ray(_terrain_probe)
 		if hit.is_empty():
 			continue
 		var at: Vector3 = hit.get("position", global_position)

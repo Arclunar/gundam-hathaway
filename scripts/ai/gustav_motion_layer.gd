@@ -34,6 +34,7 @@ var _base_rot := {}           # idx -> Quaternion（动画原值）
 var _base_pos := {}
 var _wrote_rot := {}
 var _wrote_pos := {}
+var _hand_rest := {}
 var _prest := {}              # idx -> 父骨 rest 的旋转（骨架空间 → 父局部）
 var _last_xf: Transform3D
 var _has_last := false
@@ -107,6 +108,7 @@ func _setup() -> void:
 		var i := skel.find_bone(n)
 		if i < 0: continue
 		_b[n] = i
+		if n == "Hand.L" or n == "Hand.R": _hand_rest[i] = skel.get_bone_global_rest(i).basis.orthonormalized()
 		var p := skel.get_bone_parent(i)
 		_prest[i] = skel.get_bone_global_rest(p).basis.orthonormalized().get_rotation_quaternion() if p >= 0 else Quaternion.IDENTITY
 	var anim = body.get("model_anim")
@@ -208,11 +210,10 @@ func _on_damaged(_amount: float, source: Node3D, _type: int) -> void:
 func _to_skel(v_world: Vector3) -> Vector3:
 	return skel.global_basis.orthonormalized().inverse() * v_world
 
-func _spring3(x: Vector3, v: Vector3, target: Vector3, f: float, z: float, dt: float) -> Array:
+func _spring_velocity(x: Vector3, v: Vector3, target: Vector3, f: float, z: float, dt: float) -> Vector3:
 	var w := TAU * f
 	v += (w * w * (target - x) - 2.0 * z * w * v) * dt
-	x += v * dt
-	return [x, v]
+	return v
 
 func _physics_process(delta: float) -> void:
 	if skel == null or not is_instance_valid(skel) or delta <= 0.0: return
@@ -247,8 +248,8 @@ func _physics_process(delta: float) -> void:
 	var k := deg_to_rad(INERTIA_DEG_PER_MPS2)
 	var fwd_acc := -_acc.z
 	var tgt := Vector3(clampf(-fwd_acc * k, -lim, lim), clampf(-_yaw_rate * 0.25, -0.3, 0.3), clampf(-_acc.x * k, -lim, lim))
-	var r := _spring3(_in, _in_v, tgt, 1.6, 0.35, delta) # 欠阻尼：回位时多晃一下
-	_in = r[0]; _in_v = r[1]
+	_in_v = _spring_velocity(_in, _in_v, tgt, 1.6, 0.35, delta) # 欠阻尼：回位时多晃一下
+	_in += _in_v * delta
 	# 2 头部跟踪 / 扫视
 	var want := Vector2.ZERO # 没有目标就看正前方，不扫视
 	var tg = body.get("_target")
@@ -261,17 +262,18 @@ func _physics_process(delta: float) -> void:
 				_last_look_yaw = clampf(atan2(-d.x,-d.z),-deg_to_rad(LOOK_MAX_YAW),deg_to_rad(LOOK_MAX_YAW))
 			want = Vector2(_last_look_yaw,
 				clampf(atan2(d.y, Vector2(d.x, d.z).length()), -deg_to_rad(LOOK_MAX_PITCH), deg_to_rad(LOOK_MAX_PITCH)))
-	var rl := _spring3(Vector3(_look.x, _look.y, 0), Vector3(_look_v.x, _look_v.y, 0), Vector3(want.x, want.y, 0), 1.1, 0.8, delta)
-	_look = Vector2(rl[0].x, rl[0].y); _look_v = Vector2(rl[1].x, rl[1].y)
+	var look_rate := _spring_velocity(Vector3(_look.x, _look.y, 0), Vector3(_look_v.x, _look_v.y, 0), Vector3(want.x, want.y, 0), 1.1, 0.8, delta)
+	_look_v = Vector2(look_rate.x, look_rate.y)
+	_look += _look_v * delta
 	# 5 后坐：快弹簧回零
 	_poll_bazooka()
 	_poll_grenade(delta)
 	_step_stance(delta)
-	var rr := _spring3(_rc, _rc_v, Vector3.ZERO, 3.0, 0.5, delta)
-	_rc = rr[0]; _rc_v = rr[1]
+	_rc_v = _spring_velocity(_rc, _rc_v, Vector3.ZERO, 3.0, 0.5, delta)
+	_rc += _rc_v * delta
 	# 3 受击：弹簧回零
-	var rh := _spring3(_hit, _hit_v, Vector3.ZERO, 2.2, 0.45, delta)
-	_hit = rh[0]; _hit_v = rh[1]
+	_hit_v = _spring_velocity(_hit, _hit_v, Vector3.ZERO, 2.2, 0.45, delta)
+	_hit += _hit_v * delta
 	# The idle mixer publishes the complete pose before rendering. During
 	# catch-up only the carried arm filter needs intermediate parent poses.
 	var idle_mix := Replay.mode.is_empty() and _gren_w <= 0.0 \
@@ -311,7 +313,7 @@ func _settle_arm(n: String, i: int, q: Quaternion) -> Quaternion:
 		# Keep a small amount of the arm's swing and the shot impulse.
 		var parent := skel.get_bone_parent(i)
 		var basis := skel.get_bone_global_pose(parent).basis.orthonormalized()
-		var neutral := skel.get_bone_global_rest(i).basis.orthonormalized()
+		var neutral: Basis = _hand_rest[i]
 		var kick := _rc.y if _carry_side == "L" else _rc.x
 		var level := (basis.inverse()*Basis(Vector3.RIGHT,kick*0.48)*neutral).get_rotation_quaternion()
 		var correction := minf(0.86,0.61/maxf(q.angle_to(level),0.001))
@@ -333,7 +335,7 @@ func _apply(arm_filter_only := false) -> void:
 	# 移动扰动：几组不成倍数的频率叠加 = 不规则的轻抖（不是呼吸那种规则起伏），悬停时乘 0
 	var breath := (sin(TAU * _t * 0.83) * 0.6 + sin(TAU * _t * 1.91 + 1.1) * 0.4) * _move_k
 	var breath2 := (sin(TAU * _t * 1.07 + 0.4) * 0.6 + sin(TAU * _t * 2.33 + 2.0) * 0.4) * _move_k
-	var flutter := (sin(TAU * _t * 1.7) * 0.6 + sin(TAU * _t * 2.9 + 0.7) * 0.4) * _move_k
+	var flutter := 0.0 if arm_filter_only else (sin(TAU * _t * 1.7) * 0.6 + sin(TAU * _t * 2.9 + 0.7) * 0.4) * _move_k
 	var hit_ang := _hit.length()
 	var hit_axis := _hit / hit_ang if hit_ang > 1e-5 else Vector3.RIGHT
 	var X := Vector3.RIGHT
@@ -349,11 +351,13 @@ func _apply(arm_filter_only := false) -> void:
 		"Hips": Quaternion(X, deg_to_rad(0.8) * breath2) * Quaternion(Z, _in.z * 0.25),
 		"Spine": Quaternion(hit_axis, hit_ang * 0.4) * Quaternion(Y, _in.y * 0.3),
 		"Chest": Quaternion(X, deg_to_rad(1.6) * breath + _rc.z) * Quaternion(Y, _look.x * 0.2 + _in.y * 0.4) * Quaternion(hit_axis, hit_ang * 0.6),
-		"UpperArm.L": Quaternion(X, (deg_to_rad(2.5) * breath2 + _in.x) * arm_k_l + _rc.y * 0.4 * _arm_w) * Quaternion(Z, _in.z * arm_k_l) * Quaternion(hit_axis, hit_ang * 0.6 * arm_k_l),
-		"UpperArm.R": Quaternion(X, (deg_to_rad(2.5) * breath + _in.x) * arm_k_r + _rc.x * 0.4 * _arm_w) * Quaternion(Z, _in.z * arm_k_r) * Quaternion(hit_axis, hit_ang * 0.6 * arm_k_r),
-		"LowerArm.L": Quaternion(X, (deg_to_rad(2.0) * breath + _in.x * 0.6) * arm_k_l + _rc.y * _arm_w),
-		"LowerArm.R": Quaternion(X, (deg_to_rad(2.0) * breath2 + _in.x * 0.6) * arm_k_r + _rc.x * _arm_w),
 	}
+	if not arm_filter_only or _carry_side == "L":
+		rot["UpperArm.L"] = Quaternion(X, (deg_to_rad(2.5) * breath2 + _in.x) * arm_k_l + _rc.y * 0.4 * _arm_w) * Quaternion(Z, _in.z * arm_k_l) * Quaternion(hit_axis, hit_ang * 0.6 * arm_k_l)
+		rot["LowerArm.L"] = Quaternion(X, (deg_to_rad(2.0) * breath + _in.x * 0.6) * arm_k_l + _rc.y * _arm_w)
+	if not arm_filter_only or _carry_side == "R":
+		rot["UpperArm.R"] = Quaternion(X, (deg_to_rad(2.5) * breath + _in.x) * arm_k_r + _rc.x * 0.4 * _arm_w) * Quaternion(Z, _in.z * arm_k_r) * Quaternion(hit_axis, hit_ang * 0.6 * arm_k_r)
+		rot["LowerArm.R"] = Quaternion(X, (deg_to_rad(2.0) * breath2 + _in.x * 0.6) * arm_k_r + _rc.x * _arm_w)
 	if not arm_filter_only:
 		rot["Neck"] = Quaternion(Y, _look.x * 0.3) * Quaternion(X, _look.y * 0.4)
 		rot["Head"] = Quaternion(Y, _look.x * 0.5) * Quaternion(X, _look.y * 0.6) * Quaternion(hit_axis, hit_ang * 0.5)
@@ -388,9 +392,14 @@ func _apply(arm_filter_only := false) -> void:
 		var p: Quaternion = _prest[i]
 		var q: Quaternion = (p.inverse() * (rot[n] as Quaternion) * p * (_base_rot[i] as Quaternion)).normalized()
 		q = _settle_arm(n,i,q)
-		skel.set_bone_pose_rotation(i, q)
+		if cur != q: skel.set_bone_pose_rotation(i, q)
 		_wrote_rot[i] = q
 	if not _filtered.is_empty(): _pose_tick = Engine.get_physics_frames()
+	# Idle mixer applies the complete visible pose once, after physics catch-up.
+	if arm_filter_only:
+		cost_usec += Time.get_ticks_usec() - t0
+		cost_calls += 1
+		return
 	_apply_grenade_aim()
 	# 1 浮沉：Hips 上下（骨架空间 Y → 父局部）
 	if _b.has("Hips"):
@@ -399,7 +408,7 @@ func _apply(arm_filter_only := false) -> void:
 		if not (_wrote_pos.has(i) and cur_p.is_equal_approx(_wrote_pos[i])): _base_pos[i] = cur_p
 		var off := (_prest[i] as Quaternion).inverse() * Vector3(0, BOB * breath, 0)
 		var np: Vector3 = _base_pos[i] + off
-		skel.set_bone_pose_position(i, np)
+		if cur_p != np: skel.set_bone_pose_position(i, np)
 		_wrote_pos[i] = np
 	# 跟随最终骨姿，兼容没有混合器的物理帧兜底。
 	if body.has_method("_sync_shoulder_armor"): body._sync_shoulder_armor()

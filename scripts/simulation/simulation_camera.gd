@@ -16,6 +16,16 @@ const ORBIT_SENSITIVITY := 0.004
 const ORBIT_TIME := 0.2
 var orbit := Vector2.ZERO
 var _orbit_blend := 0.0
+var _aim_origin := Vector3.ZERO
+
+func firing_view() -> Transform3D:
+	# Keep the normal chase/ADS ray through the orbit and its return blend.
+	if not is_instance_valid(target): return global_transform
+	if _orbit_blend > 0.0:
+		return Transform3D(target.global_basis, _aim_origin)
+	if first_person and (head_look_active or not head_look.is_zero_approx()):
+		return Transform3D(target.global_basis, global_position)
+	return global_transform
 
 ## V2-04: Simulation camera follows the body frame (rolls with it). The world-up leveling of the
 ## Classic chase camera flipped the view whenever the hull went inverted or past vertical.
@@ -68,7 +78,15 @@ func step_now(delta: float) -> void:
 	_ads_blend = move_toward(_ads_blend, want, delta / ADS_TIME)
 	_orbit_blend = move_toward(_orbit_blend, 1.0 if orbiting() else 0.0, delta / ORBIT_TIME)
 	if not orbiting(): orbit = orbit.lerp(Vector2.ZERO, 1.0 - exp(-delta / ORBIT_TIME * 3.0))
-	if _orbit_blend > 0.0 and _ads_blend <= 0.0:
+	# Orbit is a view layer over aiming. Returning from it reveals the same aim.
+	if _ads_blend > 0.0:
+		var body: Basis = target.global_basis
+		var aim_basis: Basis = Aim.safe_basis(target.aim.direction, body.y, body.z)
+		global_position = global_position.lerp(target.global_position + aim_basis * (ADS_SHOULDER * ads_scale()), _ads_blend)
+		global_basis = global_basis.slerp(aim_basis, _ads_blend).orthonormalized()
+		fov = lerpf(fov, base_fov * ADS_FOV_SCALE, _ads_blend * (1.0 - _orbit_blend))
+	_aim_origin = global_position
+	if _orbit_blend > 0.0:
 		var body_frame: Basis = target.global_basis.orthonormalized()
 		var view: Basis = body_frame * Basis(Vector3.UP, -orbit.x) * Basis(Vector3.RIGHT, -orbit.y)
 		var h := ads_scale()
@@ -76,10 +94,3 @@ func step_now(delta: float) -> void:
 		global_position = global_position.lerp(eye, _orbit_blend)
 		var look := Aim.safe_basis(target.global_position + view * Vector3(0.0, 0.25 * h, 0.0) - global_position, body_frame.y, body_frame.z)
 		global_basis = global_basis.slerp(look, _orbit_blend).orthonormalized()
-		return
-	if _ads_blend <= 0.0: return
-	var body: Basis = target.global_basis
-	var aim_basis: Basis = Aim.safe_basis(target.aim.direction, body.y, body.z)
-	global_position = global_position.lerp(target.global_position + aim_basis * (ADS_SHOULDER * ads_scale()), _ads_blend)
-	global_basis = global_basis.slerp(aim_basis, _ads_blend).orthonormalized()
-	fov = lerpf(fov, base_fov * ADS_FOV_SCALE, _ads_blend)

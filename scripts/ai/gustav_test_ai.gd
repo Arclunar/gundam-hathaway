@@ -78,6 +78,28 @@ func activate_enemy() -> void:
 	gun_fired.connect(func(): gun_shots += 1)
 	preload("res://scripts/ai/gustav_motion_layer.gd").attach(self) # GUS-M1 视觉动作层（美术师）：移动扰动 / 看目标 / 受击 / 惯性 / 后坐
 
+# Share only during one synchronous decision. Other actors can change
+# the scene before the next decision, even in the same physics tick.
+var _in_decision := false
+var _incoming_snapshot: Variant
+var _local_snapshot: Variant
+
+func incoming_missiles() -> Array[Node]:
+	if not _in_decision: return super.incoming_missiles()
+	if _incoming_snapshot == null: _incoming_snapshot = super.incoming_missiles()
+	return _incoming_snapshot
+
+func _think(delta: float) -> void:
+	_in_decision = true
+	super._think(delta)
+	# The base AI cruises without calling _drive_weapons when the player
+	# is out of sight. Local incoming events still belong to this actor.
+	if _target == null and not scripted and not standby:
+		_try_vulcan_intercept()
+	_in_decision = false
+	_incoming_snapshot = null
+	_local_snapshot = null
+
 func _tick_aim_error(delta: float) -> void:
 	lock_evade_cooldown = maxf(0.0, lock_evade_cooldown - delta)
 	suppressed_left = maxf(0.0, suppressed_left - delta)
@@ -134,10 +156,29 @@ func imminent_missile() -> bool:
 		if offset.length() < 350.0 or (offset + relative * t).length() < 350.0: return true
 	return false
 
+# Stagger formation spread over three ticks. Keep steering and evasion at 60 Hz.
+var _spread_tick := -1
+var _spread_target := 0
+var _lane_width := 0.0
+
+func _formation_width(dist: float) -> float:
+	var tick := Engine.get_physics_frames()
+	var id := observed_target.get_instance_id() if is_instance_valid(observed_target) else 0
+	if tick >= _spread_tick or id != _spread_target:
+		var radius := engage_dist()
+		_lane_width = smoothstep(radius, radius * 1.7, dist)
+		_spread_target = id
+		_spread_tick = tick + 3 - posmod(tick + policy_seed, 3)
+	return _lane_width
+
 func _decide_desired_direction() -> Vector3:
 	var dist := global_position.distance_to(_aim_pos())
-	var danger := imminent_missile()
-	var lock_pressure := _is_locked_by_player() and lock_evade_cooldown <= 0.0
+	# Cruise and EVADE both write the actor facing. Give the existing
+	# defense animation a chance to play before EVADE takes over.
+	var defending := dist > PEDAL_DISMOUNT_DIST and not vulcan_overheated and not weapons_locked() and not _local_incoming().is_empty()
+	var danger := not defending and imminent_missile()
+	var lock_pressure := not defending and _is_locked_by_player() and lock_evade_cooldown <= 0.0
+	if defending and state == State.EVADE: set_state(State.SEEK)
 	if danger and state != State.EVADE:
 		set_state(State.EVADE)
 	match state:
@@ -159,6 +200,7 @@ func _decide_desired_direction() -> Vector3:
 	# board and terrain controllers still own the final flight input.
 	if state == State.EVADE: return escape_direction
 	var course := _intercept_dir_beam()
+	if state != State.EXTEND and (has_pedal() or is_carried() or avoidance_active): return course
 	var lane := -1.0 if policy_seed % 2 else 1.0
 	var tier := float(policy_seed % 3)-1.0
 	var lateral := course.cross(Vector3.UP).normalized()
@@ -167,10 +209,9 @@ func _decide_desired_direction() -> Vector3:
 		var arc := sin(PI*clampf(_state_time/maxf(extend_seconds(),0.1),0.0,1.0))
 		var away := (global_position-_aim_pos()).normalized()
 		return (away+lateral*lane*arc*0.46+Vector3.UP*(0.12+0.10*tier)).normalized()
-	if has_pedal() or is_carried() or avoidance_active: return course
 	var offset := lateral*lane+Vector3.UP*tier*0.58
 	if state == State.SEEK:
-		var spread := smoothstep(engage_dist(),engage_dist()*1.7,dist)
+		var spread := _formation_width(dist)
 		return (course+offset*spread*settle*0.26).normalized()
 	if state == State.ATTACK and suppressed_left <= 0.0:
 		var cycle := 3.8+0.29*(policy_seed%5)
@@ -199,9 +240,17 @@ func aim_point(origin: Vector3, target: Node3D, lead: bool, projectile_speed: fl
 
 func shot_clear(origin: Vector3, aim: Vector3) -> bool:
 	if not is_instance_valid(observed_target) or not observed_target.alive: return false
-	var query := PhysicsRayQueryParameters3D.create(origin, aim, WORLD_LAYER | UNIT_LAYER, [get_rid()])
-	var hit := get_world_3d().direct_space_state.intersect_ray(query)
-	return hit.is_empty() or hit.collider == observed_target
+	return _path_clear(origin, aim, observed_target)
+
+var _sight_query: PhysicsRayQueryParameters3D
+
+func _path_clear(origin: Vector3, aim: Vector3, allowed: Node3D = null) -> bool:
+	if _sight_query == null:
+		_sight_query = PhysicsRayQueryParameters3D.create(origin, aim, WORLD_LAYER | UNIT_LAYER, [get_rid()])
+	_sight_query.from = origin
+	_sight_query.to = aim
+	var hit := get_world_3d().direct_space_state.intersect_ray(_sight_query)
+	return hit.is_empty() or hit.collider == allowed
 
 func gun_window() -> bool:
 	if not is_instance_valid(observed_target) or not observed_target.alive: return false
@@ -315,21 +364,31 @@ func _tick_suppression_reaction(delta: float) -> void:
 					suppress_brake_left = SUPPRESS_BRAKE_DURATION
 		if projectile_container != null:
 			# Only live rounds, excluding smoke, debris and other effects.
-			for child in get_tree().get_nodes_in_group(&"active_projectiles"):
+			for child in Game.group_snapshot(get_tree(), "rounds_%d" % player.get_instance_id()):
 				if child is Projectile and child.get_parent() == projectile_container and child.shooter == player:
 					var p_pos: Vector3 = child.global_position
 					var p_vel: Vector3 = (-child.global_basis.z) * child.speed
-					if Ballistics.segment_distance(p_pos, p_pos + p_vel * 0.6, path_start, path_end) <= SUPPRESS_PROJ_RADIUS:
+					var p_end := p_pos + p_vel * 0.6
+					if not Ballistics.swept_bounds_overlap(p_pos, p_end, path_start, path_end, SUPPRESS_PROJ_RADIUS): continue
+					if Ballistics.segment_distance(p_pos, p_end, path_start, path_end) <= SUPPRESS_PROJ_RADIUS:
 						suppress_brake_left = maxf(suppress_brake_left, SUPPRESS_SHOT_BRAKE_S)
 						break
 	if suppress_brake_left > 0.0:
 		fm.speed = move_toward(fm.speed, fm.min_speed * 0.35, fm.brake * 2.2 * delta)
 
+func _local_incoming() -> Array[Node]:
+	if not _in_decision: return _collect_local_incoming()
+	if _local_snapshot == null: _local_snapshot = _collect_local_incoming()
+	return _local_snapshot
+
+func _collect_local_incoming() -> Array[Node]:
+	return incoming_missiles()
+
 func _pick_intercept_missile() -> Node3D:
 	var best: Node3D = null
 	var best_d := VULCAN_INTERCEPT_RANGE
 	var fwd := forward()
-	for m in incoming_missiles():
+	for m in _local_incoming():
 		if not is_instance_valid(m) or m.is_queued_for_deletion(): continue
 		var offset: Vector3 = m.global_position - global_position
 		var d := offset.length()
@@ -349,7 +408,7 @@ func _try_vulcan_intercept() -> bool:
 	var m_speed := float(threat.get("speed")) if threat.get("speed") != null else 0.0
 	var m_vel := (-threat.global_basis.z) * m_speed
 	var lead := Ballistics.intercept_point(origin, threat.global_position, m_vel, SuitProfile.vulcan_speed())
-	if not shot_clear(origin, lead): return false
+	if not _path_clear(origin, lead): return false
 	_gun_cycle += 1
 	gun_cooldown = profile.vulcan_interval
 	var dir := (lead - origin).normalized()
@@ -384,9 +443,11 @@ func _drive_weapons(delta: float) -> void:
 	# Legacy try_saber immediately takes over velocity and ignores avoidance.
 	# Do not start that dash in this policy; safe melee integration is GUS-003.
 	if rifle_mag <= 0 and not rifle_reloading and rifle_count > 0: reload_rifle()
-	elif dist < beam_range and Ballistics.angle_off_boresight(forward(), _aim_pos() - global_position) < beam_cone_deg + 4.0 * skill:
+	elif rifle_cooldown <= 0.0 and not rifle_reloading and has_rifle() and dist < beam_range and Ballistics.angle_off_boresight(forward(), _aim_pos() - global_position) < beam_cone_deg + 4.0 * skill:
 		var origin := global_transform * _rifle_muzzle_local(0)
 		if shot_clear(origin, rifle_aim_point(origin, observed_target, true)): fire_beam(true, observed_target, true)
+	# While waiting for the next burst no result of the sweep can be used.
+	if not _burst_hold and _burst_timer > 0.0: return
 	if not gun_window():
 		if _burst_hold: rejected_gun_frames += 1
 		_burst_hold = false
@@ -459,8 +520,8 @@ var GRENADE_INTERVAL: float = Tuning.f("gustav.grenade_interval_s", 0.6)
 var BAZOOKA_RANGE := Vector2(Tuning.f("gustav.bazooka_min_range_m", 600.0), Tuning.f("gustav.bazooka_max_range_m", 2000.0))
 var BAZOOKA_CONE_DEG: float = Tuning.f("gustav.bazooka_fire_cone_deg", 6.0)
 var RIFLE_BASE_SPREAD_DEG: float = Tuning.f("gustav.rifle_base_spread_deg", 0.14)
-var BAZOOKA_TURN_RATE: float = Tuning.f("gustav.bazooka_turn_rate_rad_s", 0.63) # Missile.TURN_FLOOR 0.55 still applies
-var BAZOOKA_TURN_ACCEL: float = Tuning.f("gustav.bazooka_turn_accel_rad_s2", 1.0)
+var BAZOOKA_TURN_RATE: float = Tuning.f("gustav.bazooka_turn_rate_rad_s", 0.75) # Missile.TURN_FLOOR 0.55 still applies
+var BAZOOKA_TURN_ACCEL: float = Tuning.f("gustav.bazooka_turn_accel_rad_s2", 1.2)
 var BAZOOKA_SEEKER_CONE_DEG: float = Tuning.f("gustav.bazooka_seeker_cone_deg", 30.0)
 var BAZOOKA_LIFETIME_S: float = Tuning.f("gustav.bazooka_lifetime_s", 20.0)
 var WRIST_GRENADE_LIFETIME_S: float = Tuning.f("gustav.grenade_lifetime_s", 20.0)
@@ -536,6 +597,7 @@ func _straight_round(origin: Vector3, speed: float, damage: float, seek := false
 		r.turn_rate = BAZOOKA_TURN_RATE
 		r.turn_accel = BAZOOKA_TURN_ACCEL # 12-10 user: smooth turn
 		r.seeker_cone_deg = BAZOOKA_SEEKER_CONE_DEG
+		r.seeker_relock = true
 		r.expire_blast = true
 	r.trail_level = Missile.Trail.HIGH
 	r.speed = speed
@@ -592,6 +654,7 @@ func _drive_heavy(delta: float) -> void:
 	if loadout == Loadout.NONE: return
 	var close := _in_window(GRENADE_RANGE, GRENADE_CONE_DEG)
 	if loadout == Loadout.BOTH and not bazooka_dropped and (bazooka_ammo <= 0 or close): drop_bazooka()
+	if _heavy_cd > 0.0: return
 	if close and grenade_ready():
 		fire_wrist_grenade()
 	elif bazooka_ammo > 0 and _in_window(BAZOOKA_RANGE.y, BAZOOKA_CONE_DEG, BAZOOKA_RANGE.x):

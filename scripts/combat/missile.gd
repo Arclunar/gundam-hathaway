@@ -564,8 +564,12 @@ func _aim_point() -> Vector3:
 		if not target_alive and not no_reacquire:
 			_reacquire_target()
 		if seeker_cone_deg > 0.0 and target_alive and rad_to_deg((-global_transform.basis.z).angle_to(target.global_position - global_position)) > seeker_cone_deg:
-			target = null # seeker lost it: straight on, never reacquire
+			if seeker_relock: _seeker_lost = target
+			target = null # seeker lost it: straight on, never reacquire (except seeker_relock, below)
 			no_reacquire = true
+		elif seeker_relock and target == null and is_instance_valid(_seeker_lost) and (not _seeker_lost.has_method("is_alive") or bool(_seeker_lost.is_alive())) \
+				and rad_to_deg((-global_transform.basis.z).angle_to(_seeker_lost.global_position - global_position)) <= seeker_cone_deg:
+			target = _seeker_lost # 12-18 user: the lost target is back in front -> lock it again
 		if target != null and is_instance_valid(target) and target.has_method("is_alive") and target.is_alive():
 			_maybe_break_lock()
 	if decoy != null and (not is_instance_valid(decoy) or decoy.is_queued_for_deletion()):
@@ -603,6 +607,9 @@ const REACQUIRE_RANGE := 5000.0
 var seeker_cone_deg := 0.0
 var no_reacquire := false
 var expire_blast := false
+## 12-18 user (Gustav rounds): after a seeker loss, relock the same target once it is back inside seeker_cone_deg.
+var seeker_relock := false
+var _seeker_lost: Node3D
 
 func _reacquire_target() -> void:
 	var src: Node3D = shooter if (shooter != null and is_instance_valid(shooter)) else null
