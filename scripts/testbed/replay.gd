@@ -7,6 +7,33 @@ var _movie := Movie.new()
 
 static var mode := "" # "" | "record" | "play"
 static var data := {}
+## 12-19 user: Esc menu during playback can open another recording. The scene reloads with that recording's own
+## launch args (its .args file) - the testbed and setup() read these instead of the command line once set.
+static var args_override := PackedStringArray()
+static var current_path := ""
+
+static func launch_args() -> PackedStringArray:
+	return args_override if not args_override.is_empty() else OS.get_cmdline_user_args()
+
+## Newest first, at most `limit`.
+static func recent(limit := 40) -> Array:
+	var files := Array(DirAccess.get_files_at(DIR)).filter(func(f): return f.ends_with(".rpl"))
+	files.sort()
+	files.reverse()
+	return files.slice(0, limit).map(func(f): return DIR + f)
+
+static func open_other(tree: SceneTree, path: String) -> void:
+	var args := PackedStringArray()
+	var side := FileAccess.open(path.get_basename() + ".args", FileAccess.READ)
+	if side != null:
+		for line in side.get_as_text().split("\n"):
+			if line.strip_edges() != "" and line.strip_edges() != "--record": args.append(line.strip_edges())
+		side.close()
+	if "--simulation" not in args: args.append("--simulation")
+	args.append_array(["--replay", path])
+	args_override = args
+	tree.paused = false
+	tree.reload_current_scene()
 static var tick := 0
 static var current: Node
 var tb: Node
@@ -15,6 +42,18 @@ var _cinematic := false
 var _director := preload("res://scripts/testbed/replay_camera.gd").new()
 var _cam_mouse := Vector2.ZERO
 var _speed := 1.0
+var _follow := false # 12-19 user: T = third-person camera that rides with the suit, still movable relative to it
+var _follow_rel := Transform3D.IDENTITY
+var _follow_yaw := 0.0
+var _hint_hidden := false # 12-19 user: H hides the hint line, U hides the HUD
+var _ui_hidden := false
+var _cam_speed := 300.0 # 12-19 user: free-camera move speed, mouse wheel
+var _movie_xf := Transform3D.IDENTITY # 12-19 user: movie shot before the hand orbit
+var _grab_at := Vector2.ZERO
+var _skip_motion := 0
+var _blend_rel := Transform3D.IDENTITY # view at RMB release, relative to the player position
+var _blend_t := 0.0 # 1 -> 0: cross-fade from that view to the director's recomposed shot
+var _orbit := Vector2.ZERO # RMB drag on the movie camera (yaw, pitch rad), handed to the director on release
 var _label: Label
 var _base_hz := 60
 var _record_hz := 60
@@ -22,11 +61,12 @@ var _lap := 1
 var _restart_requested := false
 
 static func setup(testbed: Node) -> void:
-	var args := OS.get_cmdline_user_args()
+	var args := launch_args()
 	var i := args.find("--replay")
 	if i >= 0 and args.size() > i + 1:
 		var path := args[i + 1]
 		if path == "latest": path = latest()
+		current_path = path
 		var f := FileAccess.open_compressed(path, FileAccess.READ, FileAccess.COMPRESSION_ZSTD)
 		if f == null:
 			push_error("REPLAY: cannot open " + path)
@@ -114,7 +154,7 @@ func _before_tick() -> void:
 		get_tree().quit(2)
 		return
 	if _cinematic:
-		_director.step(free_cam, tb.player, tick, _record_hz)
+		_direct(tick, false)
 	var elapsed := Time.get_ticks_usec() - begin
 	if elapsed > 33333:
 		print("REPLAY slow tick=%d time=%.3f lap=%d apply_ms=%.1f" % [tick,float(tick)/_record_hz,_lap,elapsed*0.001])
@@ -149,6 +189,19 @@ func _ready() -> void:
 	add_child(free_cam)
 	_update_label()
 
+## Runs after every replay key, so it also re-applies after camera switches (set_replay_free resets the HUD).
+## U (UI hidden) also hides the cursor, so a clean screen recording has nothing on top.
+func _idle_mouse() -> Input.MouseMode:
+	return Input.MOUSE_MODE_HIDDEN if _ui_hidden else Input.MOUSE_MODE_VISIBLE
+
+func _apply_ui() -> void:
+	if not Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT): Input.mouse_mode = _idle_mouse()
+	var show: bool = not tb.replay_free and not _ui_hidden
+	tb.hud.visible = show
+	tb.hud.get_parent().visible = show
+	tb.weapon_overlay.get_parent().visible = show
+	if is_instance_valid(tb._fps_label): tb._fps_label.visible = not _ui_hidden
+
 func _apply_speed() -> void:
 	# Keep one recorded frame per original physics interval at every speed.
 	Engine.physics_ticks_per_second = maxi(1, roundi(_record_hz * _speed))
@@ -156,8 +209,8 @@ func _apply_speed() -> void:
 
 func _update_label() -> void:
 	if _label == null: return
-	_label.visible = not tb.replay_free
-	_label.text = "循环回放 第 %d 轮 · %s · %.2fx%s · F1 驾驶舱/机外 · C 电影跟拍 · V 自由相机 · P 暂停 · [ ] 速度 · F10 退出" % [_lap, "自由飞行视角" if tb.replay_free else "跟随玩家", _speed, " · 已暂停" if get_tree().paused else ""]
+	_label.visible = not tb.replay_free and not _hint_hidden
+	_label.text = "循环回放 第 %d 轮 · %s · %.2fx%s · F1 驾驶舱/机外 · C 电影跟拍 · V 自由相机 · T 跟随相机 · H 隐藏提示 · U 隐藏界面和鼠标 · 电影镜头右键拖动定角度 R 复位 · X 特写进/出 · P 暂停 · [ ] 速度 · 滚轮 镜头移速 %.0f · 空格+A/D 滚转 · F10 退出" % [_lap, "自由飞行视角" if tb.replay_free else "跟随玩家", _speed, " · 已暂停" if get_tree().paused else "", _cam_speed]
 
 func _exit_tree() -> void:
 	if mode == "record":
@@ -170,12 +223,23 @@ func _exit_tree() -> void:
 	Engine.time_scale = 1.0
 	Engine.physics_ticks_per_second = _base_hz
 
-func save() -> void:
+## 12-19 user: a recording that crosses waves is cut into one file per wave. Called just before the next wave spawns,
+## so each new segment starts with its wave's enemies entering (playback spawns the launch wave in their slots).
+func split_segment(next_wave: int) -> void:
 	if mode != "record": return
+	save("_wave%02d" % (next_wave - 1))
+	if mode != "": return # save failed: keep recording into the same file
+	start_recording()
+	if is_instance_valid(tb.hud) and is_instance_valid(tb.hud.notify):
+		tb.hud.notify.push("recording", tb.hud.notify.Kind.INFO, "录制分段", "第 %d 波已保存，继续录制第 %d 波" % [next_wave - 1, next_wave], 3.0)
+
+func save(suffix := "") -> void:
+	if mode != "record": return
+	if suffix == "" and is_instance_valid(tb) and "wave_number" in tb: suffix = "_wave%02d" % tb.wave_number
 	if data.frame_count == 0:
 		_finish_segment("没有录到模拟帧，未保存")
 		return
-	var base := DIR + "replay_" + Time.get_datetime_string_from_system().replace(":", "-")
+	var base := DIR + "replay_" + Time.get_datetime_string_from_system().replace(":", "-") + suffix
 	var stem := base
 	var index := 0
 	while FileAccess.file_exists(stem + ".rpl") or FileAccess.file_exists(stem + ".args"):
@@ -224,6 +288,11 @@ func _notification(what: int) -> void:
 func _switch_camera(movie := false) -> void:
 	if not is_instance_valid(tb.player) or not is_instance_valid(tb.chase): return
 	_cam_mouse = Vector2.ZERO
+	if _follow: # leave the follow camera for the free / movie camera in place
+		_follow = false
+		_cinematic = movie
+		if movie: _direct(maxi(0, tick - 1), true)
+		return
 	if tb.replay_free and movie == _cinematic:
 		_cinematic = false
 		tb.chase.make_current()
@@ -234,8 +303,32 @@ func _switch_camera(movie := false) -> void:
 	if not tb.replay_free:
 		_start_exterior()
 	if movie:
-		_director.step(free_cam, tb.player, maxi(0, tick - 1), _record_hz, true)
+		_direct(maxi(0, tick - 1), true)
 	# V from a tracking shot releases the camera at the current composition.
+
+func _toggle_follow() -> void:
+	if not is_instance_valid(tb.player) or not is_instance_valid(tb.chase): return
+	_cam_mouse = Vector2.ZERO
+	if _follow:
+		_follow = false
+		_cinematic = false
+		tb.chase.make_current()
+		tb.set_replay_free(false)
+		_movie.set_observer(false)
+		return
+	_cinematic = false
+	if not tb.replay_free: _start_exterior()
+	_follow = true
+	_follow_yaw = _suit_yaw()
+	_follow_rel = _follow_frame().affine_inverse() * free_cam.global_transform
+
+func _suit_yaw() -> float:
+	var nose: Vector3 = -tb.player.global_basis.z
+	return atan2(-nose.x, -nose.z) if absf(nose.y) < 0.98 else _follow_yaw
+
+## Heading-only frame: the camera turns with the suit but not with its rolls and pitch.
+func _follow_frame() -> Transform3D:
+	return Transform3D(Basis(Vector3.UP, _follow_yaw), tb.player.global_position)
 
 func _start_exterior() -> void:
 	var player: Node3D = tb.player
@@ -260,24 +353,93 @@ func _input(event: InputEvent) -> void:
 				_switch_camera(true)
 			KEY_V:
 				_switch_camera()
+			KEY_T:
+				_toggle_follow()
+			KEY_H: _hint_hidden = not _hint_hidden
+			KEY_R: _director.set_bias(Vector2.ZERO) # movie camera back to its own angles (eases)
+			KEY_X: if _cinematic: _director.toggle_close()
+			KEY_U: _ui_hidden = not _ui_hidden
 			KEY_P: get_tree().paused = not get_tree().paused
 			KEY_BRACKETLEFT: _speed = maxf(0.25, _speed * 0.5)
 			KEY_BRACKETRIGHT: _speed = minf(4.0, _speed * 2.0)
 			_: return
 		_apply_speed()
 		_update_label()
+		_apply_ui()
 		get_viewport().set_input_as_handled()
+	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and free_cam.current:
+		# 12-19 user: no cursor on screen while dragging the camera (screen recording); captured mode still reports motion
+		if event.pressed:
+			_grab_at = get_viewport().get_mouse_position()
+			_skip_motion = 2 # capturing warps the cursor; that warp arrives as one big motion event
+			if _blend_t > 0.0: _movie_xf = free_cam.global_transform; _blend_t = 0.0 # grab the view as shown
+			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		else:
+			Input.mouse_mode = _idle_mouse()
+			Input.warp_mouse(_grab_at) # cursor back where the drag started
+	elif event is InputEventMouseButton and event.pressed and not _cinematic and free_cam.current and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+		_cam_speed = clampf(_cam_speed * (1.25 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 0.8), 20.0, 6000.0)
+		_update_label()
+		get_viewport().set_input_as_handled()
+	elif event is InputEventMouseMotion and _skip_motion > 0:
+		_skip_motion -= 1
+	elif event is InputEventMouseMotion and _cinematic and free_cam.current and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
+		_orbit.x -= event.relative.x * 0.005
+		_orbit.y = clampf(_orbit.y - event.relative.y * 0.005, -1.2 - _director.bias.y, 1.2 - _director.bias.y)
 	elif event is InputEventMouseMotion and not _cinematic and free_cam.current and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
 		_cam_mouse += event.relative
 
+func _direct(at_tick: int, cut: bool) -> void:
+	_director.step(free_cam, tb.player, at_tick, _record_hz, cut, tb.replay_units())
+	_movie_xf = free_cam.global_transform
+
+## Movie camera + temporary hand orbit around the player (RMB held), easing back once released.
+func _orbit_movie(_real: float) -> void:
+	if not Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) and _orbit != Vector2.ZERO:
+		# 12-19 user: keep the dragged angle - hand it to the director, which composes every later shot around it.
+		# The physics tick has already reset free_cam to the director's unrotated shot: rebuild the dragged view.
+		var held := _orbited(_movie_xf, _orbit)
+		_director.set_bias(_director.bias + _orbit, true)
+		_movie_xf = held # paused: hold the view until the director steps again
+		_blend_rel = Transform3D(held.basis, held.origin - tb.player.global_position)
+		_blend_t = 1.0
+		_orbit = Vector2.ZERO
+	var pivot: Vector3 = tb.player.global_position
+	if _orbit.length_squared() < 1e-8:
+		free_cam.global_transform = _movie_xf
+		if _blend_t > 0.0: # the director's framing differs a little from the dragged one: fade, don't jump
+			_blend_t = maxf(0.0, _blend_t - _real / 2.5) # slow: soaks up what's left after the director's own handoff
+			var shot := Transform3D(_movie_xf.basis, _movie_xf.origin - pivot)
+			var mixed := shot.interpolate_with(_blend_rel, smoothstep(0.0, 1.0, _blend_t))
+			free_cam.global_transform = Transform3D(mixed.basis, pivot + mixed.origin)
+		return
+	free_cam.global_transform = _orbited(_movie_xf, _orbit)
+
+func _orbited(shot: Transform3D, by: Vector2) -> Transform3D:
+	var pivot: Vector3 = tb.player.global_position
+	var turn := Basis(Vector3.UP, by.x) * Basis(shot.basis.x.normalized(), by.y)
+	return Transform3D(turn * shot.basis, pivot + turn * (shot.origin - pivot))
+
 func _process(delta: float) -> void:
+	if mode == "record" and _label.visible: # Esc pause holds the recording; resuming continues the same file
+		_label.text = "‖ 录制已暂停 · 继续游戏后接着录" if get_tree().paused else "● REC   O 停止录制"
+	if mode == "play" and _cinematic and free_cam != null and free_cam.current and is_instance_valid(tb.player):
+		_orbit_movie(delta / maxf(Engine.time_scale, 0.01))
+		return
 	if mode != "play" or _cinematic or free_cam == null or not free_cam.current or tb.pause_menu_open() or tb.scoreboard_open: return
 	var real := delta / maxf(Engine.time_scale, 0.01) # camera moves in real time, even when paused
-	free_cam.rotate_y(-_cam_mouse.x * 0.004)
+	if _follow and is_instance_valid(tb.player):
+		_follow_yaw = lerp_angle(_follow_yaw, _suit_yaw(), 1.0 - exp(-real * 4.0))
+		free_cam.global_transform = _follow_frame() * _follow_rel
+	free_cam.rotate_object_local(Vector3.UP, -_cam_mouse.x * 0.004) # local yaw: stays right after a roll
 	free_cam.rotate_object_local(Vector3.RIGHT, -_cam_mouse.y * 0.004)
 	_cam_mouse = Vector2.ZERO
-	var v := Vector3(float(Input.is_physical_key_pressed(KEY_D)) - float(Input.is_physical_key_pressed(KEY_A)),
+	var side := float(Input.is_physical_key_pressed(KEY_D)) - float(Input.is_physical_key_pressed(KEY_A))
+	var rolling := Input.is_physical_key_pressed(KEY_SPACE) # 12-19 user: Space + A/D rolls the camera
+	if rolling: free_cam.rotate_object_local(Vector3.FORWARD, side * 1.2 * real)
+	var v := Vector3(0.0 if rolling else side,
 		float(Input.is_physical_key_pressed(KEY_E)) - float(Input.is_physical_key_pressed(KEY_Q)),
 		float(Input.is_physical_key_pressed(KEY_S)) - float(Input.is_physical_key_pressed(KEY_W)))
-	var speed := 1500.0 if Input.is_physical_key_pressed(KEY_SHIFT) else 300.0
+	var speed := _cam_speed * (5.0 if Input.is_physical_key_pressed(KEY_SHIFT) else 1.0)
 	free_cam.global_position += free_cam.global_basis * v * speed * real
+	if _follow and is_instance_valid(tb.player): _follow_rel = _follow_frame().affine_inverse() * free_cam.global_transform

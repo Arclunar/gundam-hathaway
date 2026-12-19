@@ -462,11 +462,11 @@ static func _weapons(h, r: Rect2) -> void:
 		if p.funnel_reload_left>0:
 			missile_value += " · %.0fs" % ceilf(p.funnel_reload_left)
 	var xi: bool = p.profile.id in [SuitProfile.Id.XI, SuitProfile.Id.XI_FINAL]
-	if xi and p.funnel_reload_left <= 0:  # R6-A: F = forearm/knee missiles, 84 rounds (user 12-08)
+	if xi and p.funnel_reload_left <= 0:  # R6-A: F = forearm/knee missiles (12-19: spec load)
 		missile_name = "导弹"
 		var left := int(_ammo(p, "missiles_left", p.funnel_count))
 		missile_value = "%02d" % left
-		missile_ratio = left / 84.0
+		missile_ratio = left / maxf(float(p.get("launcher_rounds")) * 4.0 if p.get("launcher_rounds") != null else 84.0, 1.0) # 12-19: spec load (Xi 12, Penelope 32)
 	if p.is_regz():
 		missile_name = p.regz_weapons.mode_name()
 		missile_value = "%03d%%" % int(p.regz_weapons.charge/2.5*100) if p.regz_weapons.irradiation else ("LOCK" if is_instance_valid(p.regz_weapons.selected) else "右键瞄准")

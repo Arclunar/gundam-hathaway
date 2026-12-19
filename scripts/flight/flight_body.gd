@@ -1775,6 +1775,7 @@ func _sync_xi_plumes() -> void:
 func _submit_plume_transforms() -> void:
 	if not is_inside_tree() or not alive: return
 	for item: Dictionary in _plume_fx:
+		if item.get("post_pose",false): continue
 		XiPlume.sync(self,item)
 		PlumeMotion.sync(self,item)
 
@@ -3071,7 +3072,13 @@ func _build_nav_lights() -> void:
 
 func _physics_process(delta: float) -> void:
 	if not alive:
-		if _crash_left > 0.0:
+		_tick_dead(delta)
+		return
+	_tick_alive(delta)
+
+## Wreck after destroy(): crash fall, airburst hide, then queue_free. Also called by XiSimulationPlayer.
+func _tick_dead(delta: float) -> void:
+		if crashing():
 			_tick_crash(delta)
 			return
 		if _hide_left > 0.0:
@@ -3083,7 +3090,8 @@ func _physics_process(delta: float) -> void:
 		_wreck_timer -= delta
 		if _wreck_timer <= 0.0 and _wreck_timer > -900.0:
 			queue_free()
-		return
+
+func _tick_alive(delta: float) -> void:
 	combat_buffs.tick(self,delta)
 	melee_guard.tick(self,delta)
 	_tick_transform(delta)
@@ -6436,6 +6444,9 @@ func _wreck_boom(surface := false) -> void:
 ## (AI / thrust off, gravity, random tumble, smoke trail) and explodes on hitting the sea / ground or after
 ## CRASH_MAX_S. alive is already false, so it cannot be locked, is no threat and does not fire.
 var crash_fall := false
+## 12-18 user (enemy Penelope): with crash_fall, no air timeout and no explosion - it falls smoking all the way
+## to the ground / sea.
+var crash_quiet := false
 ## Wreck show (user 12-09, Simulation testbed; default off = Classic unchanged): a destroyed unit either
 ## A) bursts 2-3 times on the hull then blows up in the air (FX.wreck_airburst), or B) burns and falls
 ## (crash_fall path with WreckTrail) and blows up at the sea. B with chance CRASH_FALL_CHANCE.
@@ -6464,7 +6475,8 @@ var _crash_spin := Vector3.ZERO
 const WreckTrail := preload("res://scripts/world/wreck_trail.gd")
 
 func crashing() -> bool:
-	return _crash_left > 0.0
+	# crash_quiet falls with no time limit: still crashing past CRASH_MAX_S until it lands (_wreck_timer is set then).
+	return _crash_left > 0.0 or (crash_quiet and _wreck_timer < -900.0)
 
 const GustavFallPose := preload("res://scripts/flight/gustav_fall_pose.gd")
 var _gustav_fall: GustavFallPose
@@ -6496,8 +6508,14 @@ func _tick_crash(delta: float) -> void:
 		_gustav_fall.advance(_model_skel,_crash_vel,_crash_spin,delta)
 		_sync_shoulder_armor()
 		_sync_gun_grip()
-	if hit.is_empty() and global_position.y > CRASH_SEA_Y and _crash_left > 0.0: return
+	if hit.is_empty() and global_position.y > CRASH_SEA_Y and (_crash_left > 0.0 or crash_quiet): return
 	_crash_left = -1.0
+	if crash_quiet: # 12-18 user: smoking fall, no explosion; sinks at sea, lies on the ground briefly
+		if hit.is_empty():
+			_model_wish = false
+			if model_root != null: model_root.visible = false
+		_wreck_timer = 2.2 if hit.is_empty() else 6.0
+		return
 	_wreck_boom(not hit.is_empty() or global_position.y <= CRASH_SEA_Y)
 	_model_wish = false
 	if model_root != null: model_root.visible = false

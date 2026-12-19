@@ -57,7 +57,7 @@ static func supports(body) -> bool:
 static func bind(body) -> FormWeld:
 	var result = load("res://scripts/flight/penelope_movie_motion.gd").new()
 	result._skel = body._model_skel
-	if not body.model_root.has_node("PenelopeDrive"):
+	if not body.model_root.has_node("PenelopeDrive") and not body.get("jet_drive"): # 12-19: Arizeus flies on jets
 		preload("res://scripts/flight/penelope_drive.gd").new().install(body)
 	result._owner = weakref(body)
 	result._recess_model = body.profile.model_path == TEST_MODEL

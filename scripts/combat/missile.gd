@@ -67,6 +67,30 @@ const FUNNEL_TURN_DECAY_WAS := 0.04
 ## 抽成常量只为了让测试能算「下限什么时候咬住」（见上面那段：两条都要到 66 s 以后，
 ## 而 `lifetime = 14 s`）—— 散在函数体里的字面量算不了这个账。
 const TURN_FLOOR := 0.55
+var turn_floor := TURN_FLOOR
+## 12-19 user: Xi / Penelope ordinary missiles and Gustav rockets follow the spec ("no homing, flies fast and
+## straight at the enemy"): point at the lead point once (after the eject), then fly straight on a proximity fuse.
+var point_at_deploy := false
+## 12-19 user: no tracking, proximity fuse - bursts next to ANY hostile of the shooter that it passes, not only
+## its target (the target only sets the launch lead point).
+var proximity_any := false
+var _pointed := false
+
+const SimTuning := preload("res://scripts/data/sim_tuning.gd")
+func make_straight() -> void:
+	turn_rate = SimTuning.f("missile.straight_turn_rate_rad_s", 0.0)
+	turn_floor = turn_rate
+	turn_accel = 0.0
+	turn_decay = 0.0
+	arc_offset = Vector3.ZERO
+	precise_guidance = true
+	point_at_deploy = true
+	seeker_cone_deg = 0.0
+	max_speed = SimTuning.f("missile.straight_speed_mps", 700.0)
+	# 12-19 user: self-destruct time random in [min, max] so a salvo doesn't all burst at once
+	lifetime = randf_range(SimTuning.f("missile.straight_lifetime_s", 6.0), SimTuning.f("missile.straight_lifetime_max_s", 8.0))
+	proximity_any = true
+	expire_blast = true # 12-19 user: bursts (visible explosion, no damage) when its lifetime runs out
 ## 12-10: angular acceleration limit (rad/s^2) for a smooth turn; 0 = off (instant rate, the old behaviour).
 var turn_accel := 0.0
 var _turn_now := 0.0
@@ -464,13 +488,17 @@ func _physics_process(delta: float) -> void:
 	if _age >= deploy_time:
 		speed = move_toward(speed, max_speed, accel * delta)
 		var aim := _aim_point()
+		if point_at_deploy and not _pointed:
+			_pointed = true
+			if (aim - global_position).length_squared() > 1.0 and absf((aim - global_position).normalized().y) < 0.999:
+				look_at(aim, Vector3.UP)
 		var fwd := -global_transform.basis.z
 		var to_aim := aim - global_position
 		if to_aim.length_squared() > 0.0001:
 			var desired := to_aim.normalized()
 			var axis := fwd.cross(desired)
 			var angle := fwd.angle_to(desired)
-			var rate := maxf(turn_rate - turn_decay * _age, TURN_FLOOR)
+			var rate := maxf(turn_rate - turn_decay * _age, turn_floor)
 			if turn_accel > 0.0: # 12-10 smooth turn: rate ramps up, and eases off near the aim (no kink)
 				var want := minf(rate, sqrt(2.0 * turn_accel * angle))
 				_turn_now = move_toward(_turn_now, want, turn_accel * delta)
@@ -495,6 +523,12 @@ func _physics_process(delta: float) -> void:
 	var hit := space.intersect_ray(q)
 	if not hit.is_empty():
 		global_position = hit.get("position", global_position + step_vec)
+		preload("res://scripts/combat/missile_spatial_index.gd").moved(self)
+		_detonate(true, null, true, true)
+		return
+	# 12-18 user: the sea (y = 0 on ground maps) has no collider; a round that reaches it bursts on the surface.
+	if FlightBody.map_has_ground() and global_position.y + step_vec.y <= 0.0 and step_vec.y < 0.0:
+		global_position += step_vec * clampf(global_position.y / -step_vec.y, 0.0, 1.0)
 		preload("res://scripts/combat/missile_spatial_index.gd").moved(self)
 		_detonate(true, null, true, true)
 		return
@@ -724,6 +758,17 @@ func forward_dir() -> Vector3:
 
 
 func _nearest_victim() -> Node3D:
+	if proximity_any and shooter != null and is_instance_valid(shooter):
+		var best: Node3D = null
+		var best_d := INF
+		var a := _prev_pos if _prev_pos != Vector3.ZERO else global_position
+		for u: Node3D in Game.live_hostiles_of(shooter):
+			var hull: float = u.hull_radius() if u.has_method("hull_radius") else 0.0
+			var d := Geometry3D.get_closest_point_to_segment(u.global_position, a, global_position).distance_to(u.global_position) - hull
+			if d < best_d:
+				best_d = d
+				best = u
+		return best
 	if target != null and is_instance_valid(target) and target.has_method("is_alive") and target.is_alive():
 		return target
 	return null
@@ -745,7 +790,7 @@ func intercept() -> void:
 ## `_detonate(true)`，那时 `victim` 会退回"锁定的敌机"，于是**打掉一颗飞来的弹
 ## 反而扣了敌机/自己的血**。
 func shot_down() -> void:
-	_detonate(true, null, false)
+	_detonate(true, null, false, false, true)
 
 
 ## 对撞判定（1.2）：只对**可拦截**的导弹生效。
@@ -813,7 +858,7 @@ func _check_intercept() -> void:
 			# 对撞：两发一起炸，弹体不留。12-11 用户：4 键拦截击毁要正常爆炸且伤人；
 			# 来袭弹的爆炸记在拦截方名下，只伤拦截方的敌人（不炸到自己）
 			o.shooter = shooter
-			o._detonate(true)
+			o._detonate(true, null, true, false, true)
 			_detonate(true)
 			return
 
@@ -826,7 +871,7 @@ func _check_intercept() -> void:
 ## GUS-W1: hit accounting for straight rounds (victim = the unit struck, null = fuse / timeout).
 signal detonated(victim: Node3D)
 
-func _detonate(explosive: bool, victim: Node3D = null, hurt := true, fx_surface := false) -> void:
+func _detonate(explosive: bool, victim: Node3D = null, hurt := true, fx_surface := false, intercepted := false) -> void:
 	detonated.emit(victim)
 	# 弹没了 —— 烟带**留下来自己淡出**（`MissileRibbon.release()`）。
 	# ⚠️ 放在**所有出口之前**：本函数有三条 return（`not hurt` / 末尾），漏一条就是
@@ -838,7 +883,7 @@ func _detonate(explosive: bool, victim: Node3D = null, hurt := true, fx_surface 
 	if blast_radius <= 0.0:
 		blast_radius = FX.MISSILE_EXPL_R.get(kind, FX.MISSILE_EXPL_R["std"])
 	if explosive and parent != null:
-		FX.missile_explosion(parent, global_position, kind, fx_surface, blast_radius)
+		FX.missile_explosion(parent, global_position, kind, fx_surface, blast_radius, intercepted)
 		# 「冲进烟里炸掉」这件事本身应该把烟**搅大一圈**（DESIGN §4.4「另加两处小东西」②）。
 		# 判据刻意用 `decoy`：它正好是"被干扰弹骗走的弹"这个语义的唯一标志。
 		# ⚠️ 不要改成"所有爆炸都叠烟" —— 那会让正常近炸也冒一团烟，

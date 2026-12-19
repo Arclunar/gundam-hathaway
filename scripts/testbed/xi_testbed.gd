@@ -37,12 +37,19 @@ var simulation_mode := false
 var enemies_enabled := false
 var enemy_nodes: Array[BanditAI] = []
 var enemy_locks: Array[LockOnSystem] = []
+## 12-18 user: enemies that run the full player stack (XiSimulationPlayer + auto_pilot), e.g. enemy Penelope.
+var sim_enemies: Array[Node3D] = []
 var enemy_shots := 0
 var player_hits := 0
 var hit_reactions := 0
 var launch_settings: Dictionary = {}
 var launch_args := PackedStringArray()
 var _from_sortie := false
+## 12-19 user: "重选敌人" on the defeat page reloads into the sortie menu (also for launcher starts) and keeps
+## the launcher-only options (difficulty, test mode) the sortie menu doesn't offer.
+static var _resortie := false
+static var _carry_args := PackedStringArray()
+var _defeat_page
 var enemy_label := "古斯塔夫00"
 @export var alarm_range := 3000.0 # m, V2-01 auto alarm distance
 const ALARM_APPROACH_HOLD_S := 0.5 # s, enemy must keep closing inside alarm_range
@@ -98,14 +105,17 @@ func _ready() -> void:
 	Settings.effect_lighting = Settings.EffectLighting.OFF
 	Settings.contact_closeups = false
 	Settings.first_person = true
-	var args := OS.get_cmdline_user_args()
-	_from_sortie = "--sortie" in args
+	var args := Replay.launch_args()
+	_from_sortie = "--sortie" in args or _resortie
+	_resortie = false
 	if _from_sortie:
 		set_process(false)
 		set_process_input(false)
 		var menu := preload("res://scripts/testbed/sortie_menu.gd").new()
 		add_child(menu)
 		args = await menu.depart
+		args.append_array(_carry_args)
+		_carry_args = PackedStringArray()
 		menu.queue_free()
 		set_process(true)
 		set_process_input(true)
@@ -118,14 +128,16 @@ func _ready() -> void:
 		push_error(launch_settings.error)
 		get_tree().quit(2)
 		return
-	enemy_label = SuitProfile.by_id(launch_settings.suit).display_name
+	_groups = preload("res://scripts/testbed/combat_launch_config.gd").groups(launch_settings)
+	enemy_label = " + ".join(_groups.map(func(g): return "%s ×%d" % [SuitProfile.by_id(g.suit).display_name, g.count])) if not _groups.is_empty() else "无"
 	build_id = git_build_id()
 	enemies_enabled = "--enemies" in args
 	var output_index := args.find("--output")
 	if output_index >= 0 and args.size() > output_index + 1:
 		out_dir = args[output_index + 1]
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(out_dir))
-	DisplayServer.window_set_title(("GUSTAV 00 / " if _gustav_player() else "XI / ") + MapDef.by_id(launch_settings.map).name_cn)
+	var pilot_title := "GUSTAV 00" if _gustav_player() else ("ARIZEUS" if _arizeus_player() else "XI")
+	DisplayServer.window_set_title(pilot_title + " / " + MapDef.by_id(launch_settings.map).name_cn)
 	Game.reset()
 	Replay.setup(self) # 12-11 --record / --replay <file>: movie recorder / viewer
 	if Replay.mode == "play":
@@ -215,6 +227,12 @@ func _ready() -> void:
 	_pause_menu.resume_requested.connect(_set_pause_menu.bind(false))
 	if _from_sortie:
 		_pause_menu.enable_sortie_return(_return_to_sortie)
+	if Replay.mode == "play":
+		_pause_menu.enable_replay_picker(Replay.recent(), Replay.current_path, func(path: String): Replay.open_other(get_tree(), path))
+	_defeat_page = preload("res://scripts/testbed/defeat_page.gd").new()
+	score_layer.add_child(_defeat_page)
+	_defeat_page.retry_requested.connect(func(): if not resetting: _reset())
+	_defeat_page.reselect_requested.connect(_reselect_enemies)
 	_spawn_player()
 	if Replay.mode == "play": Replay.current.begin_movie()
 	await _frames(10)
@@ -291,7 +309,24 @@ func _ready() -> void:
 		if simulation_mode: await _flight_smoke_run()
 		else: await _smoke_run()
 
+## 12-19 user: shot down -> stop (save) the recording like a wave cut, then offer retry / pick other enemies.
+func _on_player_destroyed(_killer, who) -> void:
+	if Replay.mode == "play": return
+	await get_tree().create_timer(2.5, false).timeout # let the wreck fall on camera (and on the recording)
+	if resetting or who != player or not is_instance_valid(player) or player.alive: return
+	if Replay.mode == "record" and is_instance_valid(Replay.current): Replay.current.save()
+	if is_instance_valid(_defeat_page): _defeat_page.open()
+
+func _reselect_enemies() -> void:
+	_carry_args = PackedStringArray()
+	for flag in ["--difficulty", "--test-mode"]:
+		var i := launch_args.find(flag)
+		if i >= 0 and i + 1 < launch_args.size(): _carry_args.append_array([flag, launch_args[i + 1]])
+	_resortie = true
+	_return_to_sortie()
+
 func _return_to_sortie() -> void:
+	_resortie = true
 	if resetting: return
 	if Replay.mode == "record":
 		Replay.current.save()
@@ -303,12 +338,40 @@ func _return_to_sortie() -> void:
 func _gustav_player() -> bool:
 	return simulation_mode and "--player-gustav" in launch_args
 
+func _arizeus_player() -> bool:
+	return simulation_mode and "--player-arizeus" in launch_args
+
+# Both teams use Penelope's combat and pose logic on the Arizeus jet-powered rig.
+func _arizeus_profile(unit, own: SuitProfile) -> SuitProfile:
+	var suit := SuitProfile.penelope()
+	for f in ["display_name", "model_name", "model_path", "model_native_height", "target_height", "engine_plumes", "engine_plume_color", "engine_plume_radius", "accent"]:
+		suit.set(f, own.get(f))
+	suit.engine_plume_dirs = []
+	suit.model_form_curve = ""
+	unit.prepared_clips = {"retarget:penelope": preload("res://scripts/flight/model_anim.gd").retarget_clips(
+		preload("res://scripts/flight/penelope_movie_motion.gd").TEST_MODEL, suit.model_anim_files, own.model_path)}
+	# Mechanical channels are sampled from cruise_morph after the combat mixer.
+	# Do not layer the donor's full-body transformation onto the Arizeus hinges.
+	suit.model_anim_form_on = ""
+	suit.model_anim_form_off = ""
+	suit.model_anim_idle_cruise = ""
+	suit.model_anim_files = ["retarget:penelope"]
+	unit.jet_drive = true
+	return suit
+
 func _spawn_player() -> void:
 	player = preload("res://scripts/simulation/gustav_simulation_player.gd").new() if _gustav_player() else (preload("res://scripts/simulation/xi_simulation_player.gd").new() if simulation_mode else preload("res://scripts/testbed/classic_test_player.gd").new())
 	player.name = "GustavPlayer" if _gustav_player() else "XiPlayer"
-	player.profile = preload("res://scripts/simulation/gustav_simulation_player.gd").player_profile() if _gustav_player() else (SuitProfile.penelope() if "--penelope" in launch_args else SuitProfile.xi()) # independent fresh player instance
-	if simulation_mode and player.profile.id == SuitProfile.Id.PENELOPE:
-		player.profile.model_path = preload("res://scripts/flight/penelope_movie_motion.gd").TEST_MODEL
+	if _gustav_player():
+		player.profile = preload("res://scripts/simulation/gustav_simulation_player.gd").player_profile()
+	elif _arizeus_player():
+		player.profile = _arizeus_profile(player, SuitProfile.arizeus())
+	elif "--penelope" in launch_args:
+		player.profile = SuitProfile.penelope()
+		if simulation_mode:
+			player.profile.model_path = preload("res://scripts/flight/penelope_movie_motion.gd").TEST_MODEL
+	else:
+		player.profile = SuitProfile.xi()
 	player.team = 0
 	player.is_player = true
 	player.display_name = player.profile.display_name
@@ -316,6 +379,7 @@ func _spawn_player() -> void:
 	# Simulation models do not share the placeholder wing and backpack anchors.
 	player.use_rig_nav_lights = not simulation_mode
 	units.add_child(player)
+	player.destroyed.connect(_on_player_destroyed.bind(player))
 	player.global_position = Vector3(3000, 1800, 1500)
 	if launch_settings.map != MapDef.Id.PACIFIC:
 		player.global_position = world.spawn_point(-95.0, world.match_spawn_radius(), world.match_player_alt())
@@ -323,7 +387,7 @@ func _spawn_player() -> void:
 	if simulation_mode:
 		player.require_window_focus = not focus_free
 		player.initialize_simulation()
-		if not _gustav_player():
+		if not _gustav_player() and not launch_settings.get("normal_mode", false): # normal mode (12-18): profile magazine, finite ammo
 			player.combat.capacity = TESTBED_MAGAZINE
 			player.combat.ammo = TESTBED_MAGAZINE
 			player.infinite_ammo = "--finite-ammo" not in OS.get_cmdline_user_args() # original routes unchanged
@@ -350,7 +414,10 @@ func _spawn_player() -> void:
 		if Replay.mode != "play": player.start_player_pedal()
 		player.show_prop(gustav_prop)
 	if enemies_enabled:
-		player.invincible = not _gustav_player() # hits still give feedback (flash, damaged signal) but never reduce hp
+		player.invincible = not _gustav_player() and not launch_settings.get("normal_mode", false) # hits still give feedback (flash, damaged signal) but never reduce hp
+		if player.profile.id == SuitProfile.Id.XI: # 12-18 user: Xi hull 10000 (player and enemy)
+			player.max_hp = XI_TEST_HP
+			player.hp = XI_TEST_HP
 		player.damaged.connect(func(_a, _s, _t): player_hits += 1; _on_player_hit_fx(_s, _t))
 		player.ifield_hit.connect(func(_a, _s, _t): player_hits += 1; _on_player_hit_fx(_s, _t)) # I-field absorbs first
 		player.damaged.connect(func(_a, _s, _t): hit_reactions = maxi(hit_reactions, int(player.melee_hit_reaction.peak.length() > 0.5)))
@@ -362,7 +429,7 @@ func _spawn_player() -> void:
 func _spawn_enemies() -> void:
 	_wave_assets.clear()
 	_clear_enemies()
-	for i in int(launch_settings.count):
+	for i in _enemy_total():
 		_spawn_enemy(i)
 
 ## Keep the one-unit-per-frame cadence on average, including two-seat platforms. A reset cancels the old wave.
@@ -415,11 +482,11 @@ func _spawn_wave_staggered() -> void:
 	_clear_enemies()
 	_changing_wave = false
 	var epoch:=wave_epoch
-	for i in int(launch_settings.count):
+	for i in _enemy_total():
 		_spawn_enemy(i)
 		# A fully prepared two-seat platform must enter with both crew members.
-		var board := enemy_nodes[i].pedal_owner()
-		var paired := is_instance_valid(board) and board.riders.size() == 2
+		var board = enemy_nodes[i].pedal_owner() if i < enemy_nodes.size() else null # sim enemies (12-18) have no pedal
+		var paired: bool = is_instance_valid(board) and board.riders.size() == 2
 		if paired and i % 2 == 0: continue
 		for step in (2 if paired else 1):
 			if Replay.mode != "":
@@ -433,8 +500,26 @@ var _wave_dir := Vector3.FORWARD # direction of the current wave (picked by its 
 var _wave_drop := Vector2(5500.0, 1500.0) # upgraded Gustav waves: horizontal distance, height above the Xi
 var gustav_team
 
+## 12-18 user: two enemy types, each with its own count (combat_launch_config.groups; Gustav group first).
+var _groups: Array = []
+func _enemy_total() -> int:
+	var n := 0
+	for g in _groups: n += g.count
+	return n
+func _group_at(i: int) -> Dictionary:
+	for g in _groups:
+		if i < g.count: return g
+		i -= g.count
+	return _groups.back()
+func _difficulty() -> Difficulty:
+	return Difficulty.make(int(launch_settings.get("difficulty", Difficulty.Level.NORMAL)))
+
 func _spawn_enemy(i: int) -> void:
-		var suit := SuitProfile.by_id(launch_settings.suit)
+		var group := _group_at(i)
+		var suit := SuitProfile.by_id(group.suit)
+		if simulation_mode and suit.id in [SuitProfile.Id.PENELOPE, SuitProfile.Id.XI, SuitProfile.Id.ARIZEUS]: # 12-18 user: AI Xi / Penelope (12-19: + Arizeus) run the player stack
+			_spawn_sim_enemy(i, suit)
+			return
 		var slowed := simulation_mode and suit.id == SuitProfile.Id.GUSTAV00
 		if slowed: suit.turn_scale *= GUSTAV_SPEED_FACTOR # R11: Gustav only
 		if slowed: suit.ifield_hp = 0.0 # 12-11 user: Gustav I-field off
@@ -451,7 +536,7 @@ func _spawn_enemy(i: int) -> void:
 			var model_path := preload("res://scripts/flight/low_texture_models.gd").resolve_model(suit.model_path)
 			if ResourceLoader.exists(model_path): _wave_model = load(model_path) as PackedScene
 		var use_board:bool=Replay.mode != "play" and upgraded and launch_settings.get("enemy_pedal","PAIR")!="OFF" and (not focus_free or "--sfs-check" in OS.get_cmdline_user_args()) and not " ".join(OS.get_cmdline_user_args()).contains("-smoke")
-		var cooperative:bool=Replay.mode != "play" and upgraded and launch_settings.count>=2 and launch_settings.get("gustav_team",false) and (not focus_free or "--gustav-team" in OS.get_cmdline_user_args() or "--sfs-check" in OS.get_cmdline_user_args())
+		var cooperative:bool=Replay.mode != "play" and upgraded and int(group.count)>=2 and launch_settings.get("gustav_team",false) and (not focus_free or "--gustav-team" in OS.get_cmdline_user_args() or "--sfs-check" in OS.get_cmdline_user_args())
 		if cooperative and not is_instance_valid(gustav_team):
 			gustav_team=preload("res://scripts/testbed/gustav_team.gd").new()
 			gustav_team.process_physics_priority=-1
@@ -462,7 +547,8 @@ func _spawn_enemy(i: int) -> void:
 		ai.name = ("Gustav%d" if suit.id == SuitProfile.Id.GUSTAV00 else "Enemy%d") % i
 		ai.team = 1
 		ai.profile = suit
-		ai.difficulty = Difficulty.make(Difficulty.Level.NORMAL)
+		ai.difficulty = _difficulty()
+		if ai.is_inside_tree(): ai._apply_difficulty() # staged wave units already ran _ready
 		ai.display_name = suit.display_name
 		ai.min_separation = ENEMY_MIN_SEPARATION if suit.id == SuitProfile.Id.GUSTAV00 and not upgraded else 0.0
 		ai.projectile_container = projectiles
@@ -489,7 +575,7 @@ func _spawn_enemy(i: int) -> void:
 			ai.set_enemy_speed_mult(enemy_speed_mult) # top speed (+ accel / brake, rederived)
 			ai.wreck_show = true # 12-09: airburst or burning fall (FX.wreck_*)
 			if ai.has_method("setup_loadout"): ai.setup_loadout(0 if Replay.mode == "play" else _gus_loadout()) # GUS-W1
-		var lateral := (float(i) - float(launch_settings.count - 1) * 0.5) * 700.0
+		var lateral := (float(i) - float(_enemy_total() - 1) * 0.5) * 700.0
 		var spawn_dist := 2200.0 if focus_free else 5500.0
 		var pos: Vector3 = player.global_position + player.right()*lateral + Vector3.UP*(40.0*i) + player.forward()*spawn_dist
 		# 12-11 user: each wave appears as one group from a random direction, not in front of the Xi's view
@@ -508,7 +594,7 @@ func _spawn_enemy(i: int) -> void:
 				pos.y = maxf(player.global_position.y + _wave_drop.y, 2400.0) + 40.0 * i
 		if launch_settings.map == MapDef.Id.COLONY_RUINS:
 			var base_foe: Vector3 = world.spawn_point_foe(player.global_position, 85.0, world.match_spawn_radius())
-			var col_offset := float(i) - float(launch_settings.count - 1) * 0.5
+			var col_offset := float(i) - float(_enemy_total() - 1) * 0.5
 			var row_depth := float(i % 2) * 260.0
 			pos = base_foe + Vector3(clampf(col_offset * 32.0, -110.0, 110.0), (float(i % 3) - 1.0) * 35.0, -row_depth)
 		elif launch_settings.map != MapDef.Id.PACIFIC:
@@ -530,7 +616,7 @@ func _spawn_enemy(i: int) -> void:
 			elif policy!="OFF":
 				var board = _wave_assets.take_board(i)
 				if board == null: board = preload("res://scripts/testbed/gustav_support_pedal.gd").new()
-				var single:bool=policy=="SOLO" or i+1==launch_settings.count
+				var single:bool=policy=="SOLO" or i+1==int(group.count) # Gustav group spawns first, so i is its group index
 				_retain_board_scene(FlightPedal.Kind.GUSTAV_SINGLE if single else FlightPedal.Kind.KILCE, FlightPedal.Vis.SLOT0_ONLY if single else FlightPedal.Vis.BOTH)
 				board.platform_paint = _platform_paint
 				board.launch(self,ai,single)
@@ -549,6 +635,78 @@ func _spawn_enemy(i: int) -> void:
 		ai.destroyed.connect(func(_killer): total_kills += 1)
 		enemy_nodes.append(ai)
 		enemy_locks.append(lk)
+
+## 12-19: replay slots after the player - Gustav-type enemies, then the player-stack enemies (Penelope / Xi / Arizeus).
+## Waves spawn Gustav first, so the order matches between recording and playback.
+func replay_units() -> Array:
+	var out: Array = []
+	out.append_array(enemy_nodes)
+	out.append_array(sim_enemies)
+	return out
+
+## Dead but still falling. In replay playback the hull is not simulated - the movie sets the meta from the recording.
+func _falling(u) -> bool:
+	return is_instance_valid(u) and not u.alive and ((u.has_method("crashing") and u.crashing()) or u.get_meta(&"replay_crashing", false))
+
+func _sim_enemies_alive() -> int:
+	return sim_enemies.filter(func(e): return is_instance_valid(e) and e.alive).size()
+
+## 12-18 user: enemy Penelope / Xi = the player's suit (flight, weapons, model) driven by the same auto_pilot as
+## the K takeover, on team 1. Same wave placement as the other enemies.
+const ENEMY_PENELOPE_HP := 10000.0
+const XI_TEST_HP := 10000.0
+func _spawn_sim_enemy(i: int, suit: SuitProfile) -> void:
+	var e = preload("res://scripts/simulation/xi_simulation_player.gd").new()
+	e.name = ("EnemyPenelope%d" if suit.id == SuitProfile.Id.PENELOPE else ("EnemyArizeus%d" if suit.id == SuitProfile.Id.ARIZEUS else "EnemyXi%d")) % i
+	var arizeus := suit.id == SuitProfile.Id.ARIZEUS
+	if arizeus:
+		suit = _arizeus_profile(e, suit)
+	e.profile = suit
+	if suit.id == SuitProfile.Id.PENELOPE and not arizeus: e.profile.model_path = preload("res://scripts/flight/penelope_movie_motion.gd").TEST_MODEL
+	e.team = 1
+	e.is_player = false
+	e.ai_enemy = true
+	e.display_name = suit.display_name
+	e.projectile_container = projectiles
+	e.use_rig_nav_lights = false
+	e.require_window_focus = false
+	e.difficulty = _difficulty() # aim lag / wobble
+	e.wreck_show = true # same airburst / burning fall as the other Simulation enemies
+	if suit.id == SuitProfile.Id.PENELOPE: # 12-18 user: never explodes, always falls smoking to the ground / sea
+		e.wreck_show = false
+		e.crash_fall = true
+		e.crash_quiet = true
+	units.add_child(e)
+	if suit.id in [SuitProfile.Id.PENELOPE, SuitProfile.Id.XI]: # 12-18 user: 10000 hull
+		e.max_hp = ENEMY_PENELOPE_HP if suit.id == SuitProfile.Id.PENELOPE else XI_TEST_HP
+		e.hp = e.max_hp
+	var lateral := (float(i) - float(_enemy_total() - 1) * 0.5) * 700.0
+	var spawn_dist := 2200.0 if focus_free else 5500.0
+	var pos: Vector3 = player.global_position + player.right() * lateral + Vector3.UP * (40.0 * i) + player.forward() * spawn_dist
+	if not focus_free and not " ".join(OS.get_cmdline_user_args()).contains("-smoke"):
+		if i == 0: _wave_dir = Vector3.FORWARD.rotated(Vector3.UP, randf() * TAU) + Vector3.UP * randf_range(-0.05, 0.05)
+		pos = player.global_position + _wave_dir * spawn_dist + _wave_dir.cross(Vector3.UP).normalized() * lateral + Vector3.UP * (40.0 * i)
+	if launch_settings.map != MapDef.Id.PACIFIC:
+		pos = world.spawn_point_foe(player.global_position, rad_to_deg(atan2(pos.z, pos.x)), Vector2(pos.x, pos.z).length())
+	e.global_position = pos
+	e.look_at(player.global_position, Vector3.UP)
+	e.initialize_simulation()
+	e.controls_enabled = true
+	var lk := LockOnSystem.new()
+	lk.name = "%sLockOn" % e.name
+	lk.process_mode = Node.PROCESS_MODE_PAUSABLE
+	add_child(lk)
+	lk.setup(e)
+	Game.register_lock(e, lk)
+	e.setup_refs(lk, null)
+	e.auto_pilot = preload("res://scripts/testbed/auto_pilot.gd").new()
+	e.gun_fired.connect(func(): enemy_shots += 1; _on_enemy_attack(e))
+	e.beam_fired.connect(func(): enemy_shots += 1; _on_enemy_attack(e))
+	e.damaged.connect(func(amount, source, _dmg_type): _on_enemy_damaged(e, amount, source, false))
+	e.ifield_hit.connect(func(absorbed, source, _dmg_type): _on_enemy_damaged(e, absorbed, source, true))
+	e.destroyed.connect(func(_killer): total_kills += 1)
+	sim_enemies.append(e)
+	enemy_locks.append(lk)
 
 func _on_player_hit_fx(source: Node3D, damage_type: int) -> void:
 	if damage_type != Damage.Type.BEAM or not is_instance_valid(source) or not is_instance_valid(player) or projectiles == null: return
@@ -664,7 +822,13 @@ func _clear_enemies() -> void:
 	if projectiles != null: # N / F7: enemy rounds go with their shooters
 		for p in projectiles.get_children():
 			var owner_unit = p.get("shooter")
-			if is_instance_valid(owner_unit) and owner_unit is BanditAI and owner_unit in enemy_nodes: p.free()
+			if is_instance_valid(owner_unit) and ((owner_unit is BanditAI and owner_unit in enemy_nodes) or owner_unit in sim_enemies): p.free()
+	for e in sim_enemies:
+		if is_instance_valid(e):
+			Game.forget_locks_of(e)
+			if _changing_wave and not e.alive: continue # still falling: it frees itself after the impact
+			e.free()
+	sim_enemies.clear()
 	for ai in enemy_nodes:
 		if is_instance_valid(ai):
 			Game.forget_locks_of(ai)
@@ -731,7 +895,7 @@ func _process(delta: float) -> void:
 		_pilot_status.visible = is_instance_valid(player) and player.alive and player.auto_pilot != null and not get_tree().paused
 		if _pilot_status.visible: _pilot_status.text = "AI 接管  ·  %s     [K] 手动" % player.auto_pilot.state
 	if pause_menu_open(): return
-	if not _retired_wrecks.is_empty() and (not enemies_enabled or enemy_nodes.size() >= int(launch_settings.count)):
+	if not _retired_wrecks.is_empty() and (not enemies_enabled or enemy_nodes.size() + sim_enemies.size() >= _enemy_total()):
 		_release_wreck_slice()
 	if not is_instance_valid(player): return
 	if Replay.mode != "play" and not get_tree().paused:
@@ -761,7 +925,7 @@ func _process(delta: float) -> void:
 		var can_capture: bool = Replay.mode != "play" and adapter.mouse_flight and player.controls_enabled and not get_tree().paused and get_window().has_focus() and Settings.can_capture_mouse()
 		# Automated runs never capture: capturing warps the OS cursor and the jump arrives as a real
 		# mouse-motion event that steers the hull (this was the V2-B-r1 window-only failure).
-		if not can_capture and Input.mouse_mode != Input.MOUSE_MODE_VISIBLE:
+		if not can_capture and Input.mouse_mode != Input.MOUSE_MODE_VISIBLE and Replay.mode != "play": # playback: replay.gd owns the cursor
 			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 		elif can_capture and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
@@ -777,17 +941,17 @@ func _process(delta: float) -> void:
 		caption = ("模拟操控 V0.2 | F6 切到经典 | F7 重置 | F1 视角 | F8 截图 | F9 双屏 | F12/End 结束计分 | F10 退出\n\n" +
 			"W/S/A/D/Q/E 推进（%s）· Space+A/D 滚转 · 鼠标 = 目标姿态 · Z 巡航形态 %s\n\n" +
 			"Shift 加大推力 · Ctrl 制动 · X 干扰弹 · 1 霰弹 · 4 拦截弹 · F4 鼠标飞行 %s · 按住中键 转头 · F2 舱内显示机身 · F3 散布圈 · F11 舱内中控\n\n" +
-			"左键 步枪（滚轮切模式：%s）· 1 拦截瞄准模式（Tab 切换来袭弹）· 2 防空弹· 3 光束军刀（再按连击）· F 导弹（Space+F 单发/连发）") % ["俯冲增速，爬升减速" if player.map_has_atmosphere() else "太空惯性滑行", "开" if adapter.cruise else "关", "开" if adapter.mouse_flight else "关", player.combat.MODE_NAMES[player.combat.mode]]
+			"左键 步枪（滚轮切模式：%s）· 1 拦截优先模式（Tab 切换来袭弹）· 2 防空弹· 3 光束军刀（再按连击）· F 导弹（Space+F 单发/连发）") % ["俯冲增速，爬升减速" if player.map_has_atmosphere() else "太空惯性滑行", "开" if adapter.cruise else "关", "开" if adapter.mouse_flight else "关", player.combat.MODE_NAMES[player.combat.mode]]
 		telemetry = "Tab 切目标 · 后侧键 举盾 · 右键 瞄准 · 前侧键 按住火神炮· F5 瞄准 %s · C 火控锁定 %s · R 换弹 | %.1f m/s / %.2f rad/s" % [["混合","独立","完全跟随"][adapter.aim_mode], "开" if adapter.automatic_fire_control else "关", player.dynamics.linear_velocity.length(), player.dynamics.angular_velocity.length()]
 	if enemies_enabled:
-		var alive_count := 0
+		var alive_count := _sim_enemies_alive()
 		for ai in enemy_nodes:
 			if is_instance_valid(ai) and ai.alive: alive_count += 1
-		status += "\n敌机 %s ×%d | 存活 %d | 已击毁 %d | N 重生 | 敌方射击 %d | 命中 Xi %d（Xi 无敌）" % [enemy_label, launch_settings.count, alive_count, total_kills, enemy_shots, player_hits]
+		status += "\n敌机 %s | 存活 %d | 已击毁 %d | N 重生 | 敌方射击 %d | 命中 Xi %d（%s）" % [enemy_label, alive_count, total_kills, enemy_shots, player_hits, "Xi 无敌" if player.invincible else "Xi %d/%d" % [roundi(player.hp), roundi(player.max_hp)]]
 	if _gustav_player():
 		telemetry = ""
 		caption = player.player_status()
-		status = "\n敌机 %s ×%d | 击毁 %d | 命中玩家 %d" % [enemy_label,launch_settings.count,total_kills,player_hits]
+		status = "\n敌机 %s | 击毁 %d | 命中玩家 %d" % [enemy_label,total_kills,player_hits]
 	if simulation_mode:
 		caption += " · V 放大镜 · 按住 J 回头看"
 		if _xi_salvo_pose() != null:
@@ -949,6 +1113,10 @@ func _input(event: InputEvent) -> void:
 				player.show_prop(gustav_prop)
 				get_viewport().set_input_as_handled()
 		KEY_F6:
+			if _arizeus_player():
+				player.notice.emit("阿利宙斯测试仅支持模拟驾驶", 2.0)
+				get_viewport().set_input_as_handled()
+				return
 			if _gustav_player():
 				player.notice.emit("古斯塔夫入口使用模拟驾驶；经典对照请使用原入口",2.0)
 				get_viewport().set_input_as_handled()
@@ -995,6 +1163,7 @@ func _input(event: InputEvent) -> void:
 
 func _reset() -> void:
 	resetting = true
+	if is_instance_valid(_defeat_page): _defeat_page.hide()
 	_wave_assets.clear()
 	_wave_assets = preload("res://scripts/testbed/gustav_wave_assets.gd").new()
 	_toggle_scoreboard(false)
@@ -1029,11 +1198,13 @@ func _reset() -> void:
 	print("XI_TESTBED_RESET")
 
 func _tick_wave_respawn(delta: float) -> void:
-	if not enemies_enabled or int(launch_settings.get("count", 0)) <= 0 or focus_free or scoreboard_open or resetting:
+	if not enemies_enabled or _enemy_total() <= 0 or focus_free or scoreboard_open or resetting:
 		return
-	var alive_count := 0
+	var alive_count := _sim_enemies_alive()
 	for ai in enemy_nodes:
 		if is_instance_valid(ai) and ai.alive: alive_count += 1
+	for u in replay_units(): # 12-19 user: the countdown waits until every falling wreck has blown up / hit the sea
+		if _falling(u): alive_count += 1
 	for board in support_boards:
 		if is_instance_valid(board) and board.alive and not board.is_queued_for_deletion(): alive_count += 1
 	if alive_count > 0:
@@ -1041,19 +1212,22 @@ func _tick_wave_respawn(delta: float) -> void:
 		return
 	if _wave_respawn_left < 0.0:
 		waves_cleared += 1
+		if launch_settings.get("normal_mode", false) and is_instance_valid(player) and player.alive and player.has_method("rearm"):
+			player.rearm() # 12-18 user: normal mode, ammo and hull back to full when a wave is cleared
 		_wave_respawn_left = WAVE_RESPAWN_DELAY_S
 		if is_instance_valid(hud):
 			hud.notify.push("wave_clear", hud.notify.Kind.INFO, "WAVE %d CLEARED" % wave_number, "本批敌人已全部消灭，新的敌人即将接近…", WAVE_RESPAWN_DELAY_S)
 		return
-	_wave_assets.prepare(self, int(launch_settings.count), launch_settings.get("enemy_pedal","PAIR"))
+	_wave_assets.prepare(self, int(_groups[0].count) if not _groups.is_empty() and _groups[0].suit == SuitProfile.Id.GUSTAV00 else 0, launch_settings.get("enemy_pedal","PAIR"))
 	_wave_respawn_left -= delta
 	if _wave_respawn_left <= 0.0:
 		_wave_respawn_left = -1.0
 		wave_number += 1
+		if Replay.mode == "record" and is_instance_valid(Replay.current): Replay.current.split_segment(wave_number)
 		_spawn_wave_staggered()
 		Audio.play_self("ui_confirm", -4.0)
 		if is_instance_valid(hud):
-			hud.notify.push("wave_new", hud.notify.Kind.HIT, "NEW ENEMIES DETECTED", "新的敌人出现了！（第 %d 波 · %s ×%d）" % [wave_number, enemy_label, int(launch_settings.count)], 3.0)
+			hud.notify.push("wave_new", hud.notify.Kind.HIT, "NEW ENEMIES DETECTED", "新的敌人出现了！（第 %d 波 · %s）" % [wave_number, enemy_label], 3.0)
 
 func _build_scoreboard(layer: CanvasLayer) -> void:
 	var bg := ColorRect.new()
@@ -1142,14 +1316,14 @@ func _toggle_scoreboard(open: bool) -> void:
 		var map_name := MapDef.by_id(launch_settings.map).name_cn
 		_scoreboard_body.text = (
 			"作战环境：%s\n" +
-			"敌机配置：%s ×%d\n" +
+			"敌机配置：%s · %s\n" +
 			"战斗用时：%02d:%02d\n" +
 			"当前波次：第 %d 波（已全灭 %d 波）\n" +
 			"击毁敌机：%d 台\n" +
 			"累计伤害：%d\n" +
 			"武器发射：光束 %d 发  /  导弹 %d 发\n" +
 			"敌方射击：%d 次  /  受击 %d 次"
-		) % [map_name, enemy_label, int(launch_settings.count), mins, secs, wave_number, waves_cleared, total_kills, roundi(total_damage_dealt), Game.beam_shots, msl_fired, enemy_shots, player_hits]
+		) % [map_name, enemy_label, _difficulty().name_cn, mins, secs, wave_number, waves_cleared, total_kills, roundi(total_damage_dealt), Game.beam_shots, msl_fired, enemy_shots, player_hits]
 	else:
 		get_tree().paused = false
 
@@ -2102,16 +2276,13 @@ func _threat_mode_smoke(g0: BanditAI) -> void:
 	await _key(KEY_1, true)
 	await _frames(2)
 	await _key(KEY_1, false)
-	_check(not player.threat_mode, "12-18: key 1 with nothing incoming stays in suit aiming")
+	_check(player.threat_mode and player.threat_lock == null and player._weapon_target() == (player.lock.target if is_instance_valid(player.lock.target) and player.lock.target.alive else null), "12-18: key 1 enters intercept priority mode with nothing incoming; weapons keep the suit lock")
 	var inc: Array = []
 	for k in 3:
 		inc.append(Missile.spawn(projectiles, player.global_position + player.forward() * (2500.0 + 150.0 * k) + player.right() * (120.0 * (k - 1)), -player.forward(), player, g0, 0.0))
 	await _frames(2)
 	var suit_lock = player.lock.target
-	await _key(KEY_1, true)
-	await _frames(2)
-	await _key(KEY_1, false)
-	_check(player.threat_mode and inc.has(player.threat_lock), "12-18: key 1 switches the aim object to an incoming round (mode %s)" % player.threat_mode)
+	_check(player.threat_mode and inc.has(player.threat_lock), "12-18: an incoming round is picked up automatically in intercept mode (mode %s)" % player.threat_mode)
 	var first = player.threat_lock
 	await _key(KEY_TAB, true)
 	await _frames(2)
@@ -2130,7 +2301,11 @@ func _threat_mode_smoke(g0: BanditAI) -> void:
 	_check(on_inc.size() >= 2 and eng.has(cur), "12-18: G pair goes 1:1 to two different rounds, the current one included (engaged %d)" % on_inc.size())
 	for m in get_tree().get_nodes_in_group("missiles"): m.queue_free()
 	await _frames(3)
-	_check(not player.threat_mode, "12-18: mode drops back to suit aiming when nothing is left to intercept")
+	_check(player.threat_mode and player.threat_lock == null, "12-18: mode stays on (no target) when nothing is left to intercept")
+	await _key(KEY_1, true)
+	await _frames(2)
+	await _key(KEY_1, false)
+	_check(not player.threat_mode, "12-18: key 1 again leaves intercept mode")
 
 func _enemy_smoke() -> void:
 	player.infinite_ammo = false # rifle / flare consumption checks

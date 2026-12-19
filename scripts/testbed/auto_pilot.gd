@@ -9,11 +9,15 @@ var _side := 1.0
 var _dodge := 0.0
 var _flare := 0.0
 var _secondary := 0.0
+const FUNNEL_RESERVE := 12 # 12-19 user: Penelope keeps these funnels for attacking, not intercepting
 var _cooling := false
 var _travel := false
 var _clear := false
 var _avoid := Vector3.ZERO
 var _burst_wait := 0.0
+var _icpt_idle := 0.0
+var _flak_wait := 0.0
+var _run_out := false
 
 func _choose(p: PlayerController, sim: bool) -> void:
 	var best := -INF
@@ -60,14 +64,16 @@ func sample(p: PlayerController, dt: float, sim := true):
 	_flare -= dt
 	_dodge -= dt
 	_burst_wait -= dt
+	_flak_wait -= dt
 	if _scan <= 0.0:
 		_scan = 0.15
 		_choose(p, sim)
 	var gustav := p.profile.id == SuitProfile.Id.GUSTAV00
 	var mounted := gustav and p.has_pedal()
 	var contacts := p.threats()
+	var urgency := INF
 	if not contacts.is_empty():
-		var urgency := float(contacts[0].get("tti", INF))
+		urgency = float(contacts[0].get("tti", INF))
 		cmd.defend_held = true
 		if urgency < 1.6 and _dodge <= 0.0:
 			_side *= -1.0
@@ -113,6 +119,21 @@ func sample(p: PlayerController, dt: float, sim := true):
 		elif distance < 650.0: _travel = false
 		cmd.cruise = not gustav and (_travel or danger)
 		cmd.boost = danger or far or close
+		if sim and p.profile.id == SuitProfile.Id.PENELOPE: # 12-19 user: Penelope never loiters - high-speed passes
+			if distance < 450.0: _run_out = true # past the target: extend
+			elif distance > 1700.0 and _run_out: # far enough: turn back in from the other side
+				_run_out = false
+				_side *= -1.0
+			var run_dir: Vector3
+			if _run_out:
+				run_dir = ((v.normalized() if v.length() > 50.0 else -face) - face * 0.3).normalized()
+				face = run_dir # no shooting on the way out
+			else:
+				run_dir = (target.global_position + lateral * _side * 350.0 + Vector3.UP * 60.0 * _side - here).normalized()
+			wanted = run_dir * 600.0 + (lateral * _side * 220.0 if danger else Vector3.ZERO)
+			state = "规避" if danger else ("高速脱离" if _run_out else "高速突击")
+			cmd.cruise = true
+			cmd.boost = true
 		var aligned := p.forward().dot(face)
 		if visible and p.lock.target == target and not low and _avoid.is_zero_approx():
 			var good := aligned > (0.998 if mounted else 0.96)
@@ -124,7 +145,15 @@ func sample(p: PlayerController, dt: float, sim := true):
 				if p.combat.mode == p.combat.Mode.CHARGE and p.combat.charge > 0.72 and good:
 					cmd.primary_held = false
 					cmd.primary_released = true
-			if aligned > 0.90 and _secondary <= 0.0 and p.lock.is_locked():
+			var pen := sim and p.profile.id == SuitProfile.Id.PENELOPE
+			if pen and _secondary <= 0.0 and p.lock.is_locked() and not _run_out: # 12-19 user: Penelope leads with homing funnels
+				if aligned > 0.5 and p.skirt_funnels_left > 0: # they home - ~60 deg off the nose is enough
+					cmd.funnel_pressed = true
+					_secondary = 3.5
+				elif aligned > 0.90 and distance < 600.0 and p.salvo_charges > 0: # straight rounds only point-blank, head-on
+					cmd.missile_salvo = true
+					_secondary = 3.5
+			elif aligned > 0.90 and _secondary <= 0.0 and p.lock.is_locked():
 				if mounted: cmd.missile_single = true
 				elif not gustav:
 					cmd.missile_salvo = not sim or p.salvo_charges > 0
@@ -139,6 +168,7 @@ func sample(p: PlayerController, dt: float, sim := true):
 		state = "搜索"
 		face = p.forward().rotated(Vector3.UP, 0.4)
 		cmd.brake = v.length() > 30.0
+	if sim and not gustav and p.has_method("intercepting"): _missile_defense(p, cmd, contacts, urgency, dt)
 	if low or not _avoid.is_zero_approx():
 		state = "避障"
 		cmd.brake = false
@@ -155,3 +185,34 @@ func sample(p: PlayerController, dt: float, sim := true):
 	cmd.translation = Vector3(thrust.x, 0.0, thrust.z)
 	cmd.vertical = thrust.y
 	return cmd
+
+## 12-18 user: AI Xi / Penelope defend like the player: key 1 intercept priority mode while rounds are incoming
+## (rifle / missiles / vulcan go for the round), key 2 flak against several or close rounds, missiles at rounds.
+## Runs after the attack logic and overrides its fire commands while intercepting.
+func _missile_defense(p: PlayerController, cmd, contacts: Array, urgency: float, dt: float) -> void:
+	contacts = p.threat_candidates() # 12-19 user: only rounds that will actually reach us
+	if not contacts.is_empty():
+		_icpt_idle = 0.0
+		if not p.threat_mode: cmd.threat_mode_pressed = true
+	elif p.threat_mode:
+		_icpt_idle += dt
+		if _icpt_idle > 1.0: # stay a moment for the next round of a ripple
+			cmd.threat_mode_pressed = true
+			_icpt_idle = 0.0
+	if not p.intercepting(): return
+	var m: Node3D = p.threat_lock
+	var to_m: Vector3 = m.global_position - p.global_position
+	if _flak_wait <= 0.0 and p.flak_ammo > 0 and (contacts.size() >= 2 or urgency < 2.5):
+		cmd.flak_pressed = true
+		_flak_wait = 1.5
+	cmd.missile_salvo = false # 12-19: ordinary missiles fly nearly straight - funnel missiles do the intercepting
+	cmd.missile_single = false
+	cmd.funnel_pressed = false
+	if _secondary <= 0.0 and to_m.length() > 250.0 and p.skirt_funnels_left > (FUNNEL_RESERVE if p.profile.id == SuitProfile.Id.PENELOPE else 0):
+		cmd.funnel_pressed = true # 2 rounds, 1:1 over the threats
+		_secondary = 1.5
+	# Rifle: quick uncharged shots while the round is inside the arm's reach (70 deg), else hold fire.
+	var in_arc := p.forward().angle_to(to_m) < deg_to_rad(60.0)
+	cmd.primary_held = in_arc and (p.combat.mode != p.combat.Mode.CHARGE or p.combat.charge < 0.08)
+	cmd.primary_released = in_arc and p.combat.mode == p.combat.Mode.CHARGE and not cmd.primary_held
+	cmd.primary_pressed = cmd.primary_held and p.combat.mode == p.combat.Mode.BURST

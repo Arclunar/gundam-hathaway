@@ -319,9 +319,11 @@ var hull_hp: float:
 
 var _ifield_hp := 190.0
 ## I 立场护盾的独立血条（消耗完不恢复，之后才开始掉机体血）。同样吃 `DURABILITY_MULT`。
+## 12-18 user: I-field removed for every suit (player and enemies). Authored values are kept but read as 0.
+const IFIELD_ENABLED := false
 var ifield_hp: float:
 	get:
-		return _ifield_hp
+		return _ifield_hp if IFIELD_ENABLED else 0.0
 	set(v):
 		_ifield_hp = maxf(v * DURABILITY_MULT, 0.0)
 ## **主动举盾**（按住 T）时的固定减伤率 —— **全机体统一**（★63-9 B6）。

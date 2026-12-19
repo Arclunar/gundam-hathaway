@@ -4,7 +4,7 @@ signal depart(args: PackedStringArray)
 const V := preload("res://scripts/ui/menu_visuals.gd")
 const Config := preload("res://scripts/testbed/combat_launch_config.gd")
 const PAGES := ["选择自机", "敌机编组", "作战环境", "试飞设置"]
-const PLAYERS := ["XI", "PENELOPE", "GUSTAV00"]
+const PLAYERS := ["XI", "PENELOPE", "GUSTAV00", "ARIZEUS"]
 const SETTINGS := ["画质预设", "三渲二", "动态光照", "新敌特写", "音效音量", "引擎音量", "警报音量"]
 const BUSES := [Settings.BUS_SFX, Settings.BUS_ENGINE, Settings.BUS_ALARM]
 const GOLD := V.FOCUS
@@ -94,6 +94,7 @@ func _launch() -> void:
 		"--enemy-type", catalog.suits[opponent].code, "--enemy-count", str(count)])
 	if count > 0: args.append("--enemies")
 	if PLAYERS[pilot] == "PENELOPE": args.append("--penelope")
+	if PLAYERS[pilot] == "ARIZEUS": args.append("--player-arizeus")
 	if PLAYERS[pilot] == "GUSTAV00": args.append("--player-gustav")
 	starting = true
 	Audio.play_ui("ui_confirm")

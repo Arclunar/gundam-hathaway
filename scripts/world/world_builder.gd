@@ -9488,7 +9488,9 @@ func _build_pacific_banks(density: float, altitude_offset: float) -> void:
 func _build_clouds(density := 1.0) -> void:
 	var altitude_offset := map.cloud_altitude_offset if map != null else 0.0
 	var d := maxf(density, 0.05)
-	if map != null and map.id == MapDef.Id.PACIFIC:
+	# 12-19 user: every map with clouds uses the Pacific pre-baked banks (no CloudPass / local volumes: cheaper).
+	# The procedural three-band path below is kept for --procedural-clouds comparisons.
+	if "--procedural-clouds" not in OS.get_cmdline_user_args():
 		_build_pacific_banks(d, altitude_offset)
 		return
 	# Lower cumulus keeps a navigable, translucent base.

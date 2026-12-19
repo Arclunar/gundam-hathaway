@@ -5,6 +5,9 @@ extends Node3D
 const DRIVE = preload("res://assets/audio/sfx/penelope_mf_drive.res")
 const SURGE = preload("res://assets/audio/sfx/penelope_mf_surge.res")
 const COCKPIT_GAIN_DB := -6.0
+## 12-19 user: another Penelope's drive was inaudible at combat range - louder, and it carries further.
+const EXTERNAL_GAIN_DB := 10.0
+const EXTERNAL_UNIT_SIZE := 1400.0
 # Shoulder insets, wingtip vanes and lower flight surfaces on the two imported rigs.
 const INSETS := [16,42,31,36,148,153,
 	89,95,149,151,5,10,87,96,140,163,144,172,28,9,32,39,40,58,72,135,155,
@@ -91,7 +94,7 @@ func _voice(stream:AudioStream) -> AudioStreamPlayer3D:
 	var voice:=AudioStreamPlayer3D.new()
 	voice.stream=stream
 	voice.bus=Settings.BUS_ENGINE
-	voice.unit_size=480
+	voice.unit_size=480 if body.is_player else EXTERNAL_UNIT_SIZE
 	# max_distance still culls a voice with attenuation disabled.
 	voice.max_distance=0.0 if body.is_player else Audio.PENELOPE_DRIVE_RANGE
 	if body.is_player: voice.panning_strength=0.0
@@ -132,8 +135,8 @@ func _apply_feedback() -> void:
 	var breath:=smoothstep(0.0,0.34,phase)*(1.0-smoothstep(0.37,1.0,phase))
 	var power:=lerpf(0.015+0.105*intensity,0.13+1.02*intensity,breath)
 	for panel in panels: panel.set_shader_parameter("power",power)
-	var external_gain:=Settings.ext_engine_volume*0.65
-	var cabin_db := COCKPIT_GAIN_DB if body.is_player and Settings.first_person and not _observer else 0.0
+	var external_gain:=Settings.penelope_drive_volume*0.65 # 12-19 user: own menu setting (ext_engine_volume defaults to silent)
+	var cabin_db := COCKPIT_GAIN_DB if body.is_player and Settings.first_person and not _observer else (0.0 if body.is_player else EXTERNAL_GAIN_DB)
 	loop_voice.pitch_scale=0.88+0.19*intensity
 	loop_voice.volume_db=linear_to_db(maxf(0.0001,intensity*(0.98 if body.is_player else external_gain*0.49))) + cabin_db
 	pass_voice.volume_db=linear_to_db(maxf(0.0001,1.14 if body.is_player else external_gain*0.72)) + cabin_db

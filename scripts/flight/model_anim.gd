@@ -344,7 +344,7 @@ func _graft_extras(prepared_clips: Dictionary = {}) -> void:
 		if prepared_clips.has(path):
 			for pair in prepared_clips[path]:
 				var name: String = pair[0]
-				if not actions.has(name):
+				if not actions.has(name) or path.begins_with("retarget:"): # retargeted clips replace the model's own
 					_add_into_default_library(name, pair[1])
 					actions[name] = true
 			continue
@@ -1014,3 +1014,95 @@ func load_curve_from(path: String, bone_names: PackedStringArray) -> Dictionary:
 	out["t1"] = t1 if is_finite(t1) else 1.0
 	out["bones"] = bones
 	return _cache_curve_result(key,out)
+
+
+## 12-19 user: enemy Arizeus keeps its own model but moves with Penelope's clips. The two rigs share bone names but
+## not rests, so each clip is baked through model space: a source bone's rotation away from its global rest is applied
+## to the target bone's global rest. Rotation only (positions stay at the target rest); bones the target lacks drop out.
+## Feed the result through `prepared_clips` under a "retarget:" key so it replaces the target's own same-named clips.
+const RETARGET_FPS := 30.0
+static var _retarget_cache := {}
+
+static func retarget_clips(src_scene: String, extra_files: Array, dst_scene: String) -> Array:
+	var key := src_scene + ">" + dst_scene
+	if not _retarget_cache.has(key):
+		var src: Node = (load(src_scene) as PackedScene).instantiate()
+		var dst: Node = (load(dst_scene) as PackedScene).instantiate()
+		var ss: Skeleton3D = src.find_children("*", "Skeleton3D", true, false)[0]
+		var ds: Skeleton3D = dst.find_children("*", "Skeleton3D", true, false)[0]
+		var rs := _rot_to_root(ss, src)
+		var rd := _rot_to_root(ds, dst)
+		var dpath := str(dst.get_path_to(ds)) + ":"
+		var clips := {}
+		var ap := find_player(src)
+		for n in ap.get_animation_list():
+			clips[str(n)] = ap.get_animation(n)
+		for p in extra_files:
+			for pair in _extra_anims(str(p)):
+				if not clips.has(pair[0]): clips[pair[0]] = pair[1]
+		var out := []
+		for n in clips:
+			out.append([n, _retarget_one(clips[n], ss, ds, rs, rd, dpath)])
+		src.free()
+		dst.free()
+		_retarget_cache[key] = out
+	return _retarget_cache[key].map(func(p): return [p[0], (p[1] as Animation).duplicate()])
+
+static func _rot_to_root(n: Node, root: Node) -> Quaternion:
+	var q := Quaternion.IDENTITY
+	while n != root and n != null:
+		if n is Node3D: q = (n as Node3D).quaternion * q
+		n = n.get_parent()
+	return q
+
+static func _retarget_one(a: Animation, ss: Skeleton3D, ds: Skeleton3D, rs: Quaternion, rd: Quaternion, dpath: String) -> Animation:
+	var rot_track := {} # source bone index -> rotation track
+	for t in a.get_track_count():
+		var path := a.track_get_path(t)
+		if a.track_get_type(t) != Animation.TYPE_ROTATION_3D or path.get_subname_count() == 0: continue
+		var b := ss.find_bone(str(path.get_subname(0)))
+		if b >= 0: rot_track[b] = t
+	var out := Animation.new()
+	out.length = a.length
+	out.loop_mode = a.loop_mode
+	var pairs := [] # [dst bone, src bone, out track]
+	for i in ds.get_bone_count():
+		var j := ss.find_bone(ds.get_bone_name(i))
+		if j >= 0 and rot_track.has(j):
+			var t := out.add_track(Animation.TYPE_ROTATION_3D)
+			out.track_set_path(t, NodePath(dpath + ds.get_bone_name(i)))
+			pairs.append([i, j, t])
+	var steps := maxi(1, ceili(a.length * RETARGET_FPS))
+	for k in steps + 1:
+		var time := minf(a.length, k / RETARGET_FPS)
+		var sg := {}
+		var dg := {}
+		var dmap := {}
+		for p in pairs:
+			var dq: Quaternion = rd.inverse() * rs * _global_q(ss, p[1], sg, a, rot_track, time) \
+				* ss.get_bone_global_rest(p[1]).basis.get_rotation_quaternion().inverse() * rs.inverse() * rd \
+				* ds.get_bone_global_rest(p[0]).basis.get_rotation_quaternion()
+			dmap[p[0]] = dq.normalized()
+		for p in pairs:
+			var par := ds.get_bone_parent(p[0])
+			var pq := _dst_global_q(ds, par, dmap, dg) if par >= 0 else Quaternion.IDENTITY
+			out.rotation_track_insert_key(p[2], time, (pq.inverse() * dmap[p[0]]).normalized())
+	return out
+
+static func _global_q(s: Skeleton3D, b: int, memo: Dictionary, a: Animation, tracks: Dictionary, time: float) -> Quaternion:
+	if memo.has(b): return memo[b]
+	var local: Quaternion = a.rotation_track_interpolate(tracks[b], time) if tracks.has(b) else s.get_bone_rest(b).basis.get_rotation_quaternion()
+	var par := s.get_bone_parent(b)
+	var q := (_global_q(s, par, memo, a, tracks, time) * local) if par >= 0 else local
+	memo[b] = q
+	return q
+
+## Target bones without a source track follow their parent at rest.
+static func _dst_global_q(s: Skeleton3D, b: int, posed: Dictionary, memo: Dictionary) -> Quaternion:
+	if posed.has(b): return posed[b]
+	if memo.has(b): return memo[b]
+	var par := s.get_bone_parent(b)
+	var local := s.get_bone_rest(b).basis.get_rotation_quaternion()
+	var q := (_dst_global_q(s, par, posed, memo) * local) if par >= 0 else local
+	memo[b] = q
+	return q

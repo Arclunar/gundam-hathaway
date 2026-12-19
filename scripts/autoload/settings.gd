@@ -128,6 +128,15 @@ var engine_volume := 1.0
 ## Not a bus: the sub-bus suite pins every bus default to 100%. Console key: set_ext_engine_volume().
 var ext_engine_volume := 0.0  # 12-07 user: other suits silent by default; console ENG VOL raises it
 
+## 12-19 user: another Penelope's Minovsky-flight drive (the spatial voice heard from outside), linear gain 0..2.
+## Separate from ext_engine_volume (default 0 = silent), so the drive is audible by default.
+var penelope_drive_volume := 1.0
+
+func set_penelope_drive_volume(v: float) -> void:
+	penelope_drive_volume = clampf(v, 0.0, 2.0)
+	save_config()
+	changed.emit()
+
 func set_ext_engine_volume(v: float) -> void:
 	ext_engine_volume = clampf(v, 0.0, 1.0)
 	save_config()
@@ -826,7 +835,7 @@ const PERSISTED_VARS := [
 	# ★63-23：六条音量细分通道。它们**必须**在这张表里，否则隔离期读的是
 	# 玩家自己拖过的值 ⇒ 「默认 100%」这类断言在别人机器上红。
 	"vulcan_volume", "saber_volume", "rifle_volume",
-	"funnel_volume", "alarm_volume", "engine_volume", "ext_engine_volume",
+	"funnel_volume", "alarm_volume", "engine_volume", "ext_engine_volume", "penelope_drive_volume",
 	"alarm_muted",
 ]
 
@@ -926,6 +935,7 @@ func save_config() -> void:
 	cfg.set_value("audio", "alarm_muted", alarm_muted)
 	cfg.set_value("audio", "engine_volume", engine_volume)
 	cfg.set_value("audio", "ext_engine_volume", ext_engine_volume)
+	cfg.set_value("audio", "penelope_drive_volume", penelope_drive_volume)
 	cfg.set_value("camera", "roll_index", cam_roll_index)
 	cfg.set_value("camera", "shake_index", cam_shake_index)
 	cfg.set_value("camera", "reduce_motion", reduce_motion)
@@ -974,6 +984,7 @@ func load_config() -> void:
 		set(vol_key, clampf(float(cfg.get_value("audio", vol_key, get(vol_key))), 0.0, 1.0))
 	alarm_muted = bool(cfg.get_value("audio", "alarm_muted", alarm_muted))
 	ext_engine_volume = clampf(float(cfg.get_value("audio", "ext_engine_volume", ext_engine_volume)), 0.0, 1.0)
+	penelope_drive_volume = clampf(float(cfg.get_value("audio", "penelope_drive_volume", penelope_drive_volume)), 0.0, 2.0)
 	resolution_index = clampi(resolution_index, 0, RESOLUTIONS.size() - 1)
 	# 镜头：**索引必须夹取**，否则老存档里没有这几项、或以后档位数量变了，
 	# 会直接越界（`CAM_ROLL_STEPS[i]` 崩在这里，而设置页一进去就崩）

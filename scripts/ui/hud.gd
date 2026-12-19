@@ -1233,8 +1233,17 @@ func _on_missile_no_target() -> void:
 
 
 func _on_threat_mode_changed(on: bool) -> void:
-	if on: notify.push("threat_mode", notify.Kind.INFO, "INTERCEPT MODE", "拦截模式：瞄准来袭弹 · Tab 切换 · 1 退出", 2.0)
-	else: notify.push("threat_mode", notify.Kind.INFO, "INTERCEPT MODE: OFF", "回到机体瞄准", 1.2)
+	if on: return # 12-18 user: the persistent top-right card (_tick_threat_card) is the indicator
+	notify.release("threat_mode_hold")
+	notify.push("threat_mode", notify.Kind.INFO, "INTERCEPT PRIORITY: OFF", "退出拦截优先模式", 1.2)
+
+## 12-18 user: persistent top-right card while key 1 intercept priority mode is on.
+func _tick_threat_card() -> void:
+	if not _sim_player() or player.get("threat_mode") != true: return
+	var t = player.threat_lock
+	var detail := "NO THREAT · 照常攻击 · 1 退出"
+	if is_instance_valid(t): detail = "ICPT LOCK  %s · Tab 切换 · 1 退出" % preload("res://scripts/ui/xi_aim_markers.gd").dist_text(player.global_position.distance_to(t.global_position))
+	notify.hold("threat_mode_hold", notify.Kind.INFO, "INTERCEPT PRIORITY", detail)
 
 
 func _on_threat_mode_refused() -> void:
@@ -1250,6 +1259,7 @@ func push_notice(text: String, seconds := 1.4) -> void:
 
 func _process(delta: float) -> void:
 	_time += delta
+	_tick_threat_card()
 	notify.tick(delta)
 	_feed_guard_cards()
 	_flash += delta

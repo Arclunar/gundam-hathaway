@@ -111,10 +111,14 @@ func map_has_atmosphere() -> bool:
 	return Game.active_map == null or Game.active_map.time_of_day.preset != TimeOfDay.Preset.SPACE
 
 func initialize_simulation() -> void:
+	if jet_drive and is_instance_valid(_model_skel) and not is_instance_valid(_arizeus_cruise):
+		_arizeus_cruise = ArizeusCruise.new()
+		_arizeus_cruise.setup(self)
 	dynamics.environment_mode = Dynamics.EnvironmentMode.LIFT if map_has_atmosphere() else Dynamics.EnvironmentMode.SPACE
 	dynamics.config.top_speed = profile.player_top_speed()
 	profile.vulcan_damage *= Tuning.f("xi.vulcan_damage_mult", 5.0) # 12-11 user: stronger vulcan
 	dynamics.reset(global_position, global_basis)
+	_transformed = true # 12-18: no shell-burst second life here (this route never runs _tick_transform, so hp 0 left the suit stuck mid-transform and unkillable)
 	input_adapter.mouse_sensitivity = dynamics.config.mouse_sensitivity
 	assist_on = false
 	combat.capacity = profile.rifle_magazine
@@ -123,6 +127,12 @@ func initialize_simulation() -> void:
 	combat.reload_seconds = profile.rifle_reload_time
 	weapon_pose.bind(self)
 	funnel_launch_sound = "xi_missile_launch"
+	if profile.id == SuitProfile.Id.PENELOPE:
+		launcher_rounds = PENELOPE_MISSILES / missile_ammo.size()
+		funnel_rounds = PENELOPE_FUNNELS
+	for k in missile_ammo: missile_ammo[k] = launcher_rounds
+	skirt_funnels_left = funnel_rounds
+	missiles_left = missile_ammo_total()
 	funnel_count = missile_ammo_total() # Classic HUD rows read funnel_count
 	# Penelope has no knee/arm fold. Preserve ripple timing and live anchors.
 	salvo_pose = null if profile.id == SuitProfile.Id.PENELOPE else MissileSalvoModifier.setup(_model_skel)
@@ -152,6 +162,41 @@ const Y_RETICLE_SCREEN_FRAC := 0.06 # sprite height as a fraction of screen heig
 var y_reticle_3d_enabled := true
 var y_reticle_3d: Sprite3D
 var _replay_observer := false
+## 12-18 user: an enemy running the full player stack (flight, weapons, model) driven by auto_pilot.
+## No keyboard / window focus / camera / cockpit / HUD; sounds are positional.
+var ai_enemy := false
+const ArizeusCruise = preload("res://scripts/flight/arizeus_sim_cruise.gd")
+var _arizeus_cruise: ArizeusCruise
+var jet_drive := false
+
+func arizeus_thrust() -> bool:
+	return fm.boosting or velocity.length() > 60.0 or (command != null and (command.translation.length_squared() > 0.0025 or absf(command.vertical) > 0.05))
+
+func sync_arizeus_cruise(active: bool) -> void:
+	if is_instance_valid(_arizeus_cruise):
+		_arizeus_cruise.sync(self, active)
+## 12-18 user: AI enemy aim skill. The snapped aim point trails the target by ai_reaction_lag and wobbles by
+## ai_point_noise_deg (same Difficulty fields BanditAI uses). null = exact aim.
+var difficulty: Difficulty = null
+var _ai_aim_of: Node3D
+var _ai_aim_pos := Vector3.ZERO
+var _ai_aim_phase := 0.0
+
+func _ai_aim(t: Node3D, delta: float) -> Vector3:
+	if t != _ai_aim_of:
+		_ai_aim_of = t
+		_ai_aim_pos = t.global_position
+	_ai_aim_pos = _ai_aim_pos.lerp(t.global_position, 1.0 - exp(-delta / maxf(difficulty.ai_reaction_lag, 0.02)))
+	_ai_aim_phase += delta
+	var to := _ai_aim_pos - global_position
+	var side := to.cross(Vector3.UP).normalized()
+	var up := side.cross(to).normalized()
+	var amp := to.length() * tan(deg_to_rad(difficulty.ai_point_noise_deg))
+	return _ai_aim_pos + (side * sin(_ai_aim_phase * 1.7) + up * sin(_ai_aim_phase * 1.1 + 1.3)) * amp
+
+func _sfx(name: String, vol_db := 0.0, pitch := 1.0) -> void:
+	if ai_enemy: Audio.play_3d(name, global_position, vol_db, pitch)
+	else: Audio.play_self(name, vol_db, pitch)
 
 func set_replay_observer(enabled: bool) -> void:
 	_replay_observer = enabled
@@ -160,8 +205,10 @@ func set_replay_observer(enabled: bool) -> void:
 
 func _process(_delta: float) -> void:
 	if not simulation_ready: return
+	if jet_drive and command != null and preload("res://scripts/testbed/replay.gd").mode != "play":
+		sync_arizeus_cruise(arizeus_thrust())
 	var cam := get_viewport().get_camera_3d()
-	var show: bool = not _replay_observer and y_reticle_3d_enabled and alive and not Settings.first_person and cam != null and desired_aim_point != Vector3.ZERO
+	var show: bool = not ai_enemy and not _replay_observer and y_reticle_3d_enabled and alive and not Settings.first_person and cam != null and desired_aim_point != Vector3.ZERO
 	if y_reticle_3d == null:
 		y_reticle_3d = Sprite3D.new()
 		y_reticle_3d.name = "YReticle3D"
@@ -181,7 +228,7 @@ func _process(_delta: float) -> void:
 
 func _input(event: InputEvent) -> void:
 	# No parent input: the production handler would independently write aim state.
-	if not simulation_ready or not controls_enabled or get_tree().paused: return
+	if ai_enemy or not simulation_ready or not controls_enabled or get_tree().paused: return
 	if event is InputEventFromWindow and event.window_id != get_window().get_window_id(): return
 	# During playback V belongs to the free camera. Recorded HUD state comes from the adapter snapshot.
 	if event is InputEventKey and event.physical_keycode == KEY_V and preload("res://scripts/testbed/replay.gd").mode == "play":
@@ -202,8 +249,9 @@ func _notification(what: int) -> void:
 		clear_simulation_input()
 
 func _physics_process(delta: float) -> void:
+	if not alive and ai_enemy: _tick_dead(delta) # 12-18: the wreck falls / hides / frees like other units (an AI enemy dies here)
 	if not simulation_ready or not alive: return
-	var allowed := controls_enabled and (get_window().has_focus() or not require_window_focus)
+	var allowed := controls_enabled and (ai_enemy or get_window().has_focus() or not require_window_focus)
 	if not allowed:
 		input_adapter.clear()
 		combat.cancel_requests()
@@ -223,6 +271,9 @@ func _physics_process(delta: float) -> void:
 		command.aim_ray_origin = view.origin
 		command.aim_ray_direction = -global_basis.z
 		if not command.head_look: view_direction = -view.basis.z
+	else: # 12-18: no camera (AI enemy) - aim from the hull along the nose
+		command.aim_ray_origin = global_position
+		command.aim_ray_direction = -global_basis.z
 	# Independent ADS view/aim: world-frame aim; body assist only writes turn_request.
 	if command.fps_aim and not aim.active:
 		aim.begin(view_direction)
@@ -249,7 +300,7 @@ func _physics_process(delta: float) -> void:
 	if flak_pose != null and flak_pose.advance(delta): _launch_flak()
 	melee_guard.tick(self, delta) # R7-H: FlightBody ticks it in the _physics_process this one replaces (guard card froze at 2.0 s)
 	_tick_threat_mode()
-	targeting.update(self, command.cycle_target and not threat_mode)
+	targeting.update(self, command.cycle_target and not intercepting())
 	if command.pilot_track > 0: targeting.select(self, command.pilot_track)
 	# R3: Simulation skips PlayerController._think, so refresh the incoming-missile table here (intercept, HUD).
 	_refresh_threats()
@@ -292,11 +343,11 @@ func _physics_process(delta: float) -> void:
 	assist_locked = command.automatic_fire_control and is_instance_valid(lock) and lock.is_locked()
 	if assist_locked and not _was_assist_locked:
 		lock_tones += 1
-		Audio.play_self("ui_confirm", -6.0) # D8 lock tone
+		if not ai_enemy: Audio.play_self("ui_confirm", -6.0) # D8 lock tone
 	_was_assist_locked = assist_locked
-	var snap: Node3D = _weapon_target() if threat_mode else (lock.target if is_instance_valid(lock) and is_instance_valid(lock.target) else null)
+	var snap := _weapon_target()
 	if not command.fps_aim and command.automatic_fire_control and snap != null:
-		aim_target = snap.global_position # D8 semi-auto: snap the aim point to the target (key 1 mode: the threat)
+		aim_target = _ai_aim(snap, delta) if ai_enemy and difficulty != null and not snap is Missile else snap.global_position # D8 semi-auto: snap the aim point to the target (key 1 mode: the threat)
 		assist_snapped = true
 	desired_aim_point = aim_target
 	_tick_fire_control_lock(delta)
@@ -325,8 +376,9 @@ func _physics_process(delta: float) -> void:
 	rifle_reloading = combat.reload_left > 0.0
 	reload_timer = combat.reload_left
 
-## 12-11 user: STREAM rifle mode, a continuous beam that destroys a Gustav in about STREAM_KILL_S of contact.
-const STREAM_KILL_S := 0.5
+## 12-11 user: STREAM rifle mode, a continuous beam. 12-18 user: fixed damage per second for every enemy
+## (was max_hp / 0.5 s); 500/s still burns an armed Gustav (240 hull, no I-field) in about 0.5 s.
+var STREAM_DPS: float = Tuning.f("xi.stream_dps", 500.0)
 const STREAM_TRACK_RAD_S := 1.5 # max sweep rate of the stream beam toward its target (~86 deg/s)
 var _stream_dir := Vector3.ZERO
 var _stream_target: Node3D
@@ -334,7 +386,7 @@ var _stream_had_target := false
 var _stream_beam: Node3D # one continuous beam (XiBeam.sustain), freed by its own fade once firing stops
 ## 12-11 user: one continuous beam sound. The shot's attack plays once, then its steady middle (0.42-0.72 s of
 ## 光束发射.wav) ping-pong loops until the beam stops. shortcut: no dedicated hum asset; swap the stream when art supplies one.
-var _stream_hum: AudioStreamPlayer
+var _stream_hum: Node # AudioStreamPlayer; AudioStreamPlayer3D on an AI enemy (12-18)
 var _stream_hum_left := 0.0 # beam must be refreshed within this time or the hum stops
 
 func _stream_hum_on() -> void:
@@ -342,7 +394,8 @@ func _stream_hum_on() -> void:
 	if _stream_hum == null:
 		var s := Audio.rifle_hum_stream()
 		if s == null: return
-		_stream_hum = AudioStreamPlayer.new()
+		_stream_hum = AudioStreamPlayer3D.new() if ai_enemy else AudioStreamPlayer.new()
+		if ai_enemy: _stream_hum.max_distance = 4500.0
 		_stream_hum.stream = s
 		_stream_hum.volume_db = -6.0 + SoundBank.gain_db("xi_beam_rifle")
 		_stream_hum.bus = Audio._bus_for("xi_beam_rifle")
@@ -367,7 +420,7 @@ func _tick_stream(delta: float) -> void:
 		_stream_target = fc_target if fc_locked() else _weapon_target()
 		_stream_had_target = _stream_target != null
 	var goal := Vector3.ZERO
-	if _target_live(_stream_target): goal = _stream_target.global_position
+	if _target_live(_stream_target) and not _smoke_between(_stream_target): goal = _stream_target.global_position
 	elif not _stream_had_target and desired_aim_point != Vector3.ZERO: goal = desired_aim_point
 	var want: Vector3 = (goal - origin).normalized() if goal != Vector3.ZERO else _stream_dir
 	var ang := _stream_dir.angle_to(want)
@@ -380,8 +433,7 @@ func _tick_stream(delta: float) -> void:
 		result = {"point": downed.global_position, "collider": null}
 	var victim = result["collider"]
 	if victim != null and victim != self and (not victim.has_method("is_hostile_to") or victim.is_hostile_to(self)):
-		var hp_max: float = float(victim.get("max_hp")) if victim.get("max_hp") != null else 500.0
-		if victim.has_method("take_damage"): victim.take_damage(hp_max / STREAM_KILL_S * delta * damage_mult, self, Damage.Type.BEAM)
+		if victim.has_method("take_damage"): victim.take_damage(STREAM_DPS * delta * damage_mult, self, Damage.Type.BEAM)
 		last_hit_msec = Time.get_ticks_msec()
 		last_hit_tick = command.tick_id
 	else: victim = null
@@ -462,11 +514,11 @@ var _fc_prev_los := Vector3.ZERO
 var _lock_tone_left := 0.0
 
 func fc_locked() -> bool:
-	return lock_progress >= 1.0 and is_instance_valid(fc_target) and fc_target.alive
+	return lock_progress >= 1.0 and is_instance_valid(fc_target) and fc_target.alive and not _smoke_between(fc_target)
 
 func _tick_fire_control_lock(delta: float) -> void:
 	var t: FlightBody = null
-	if fire_control_lock and not threat_mode and command.automatic_fire_control and not command.fps_aim and is_instance_valid(lock) and lock.target is FlightBody and lock.target.alive:
+	if fire_control_lock and not intercepting() and command.automatic_fire_control and not command.fps_aim and is_instance_valid(lock) and lock.target is FlightBody and lock.target.alive:
 		t = lock.target
 	if t != fc_target:
 		fc_target = t
@@ -495,13 +547,14 @@ func _tick_fire_control_lock(delta: float) -> void:
 	if fc_locked():
 		_lock_tone_left -= delta
 		if _lock_tone_left <= 0.0:
-			Audio.play_self(LOCK_TONE, -2.0)
+			if not ai_enemy: Audio.play_self(LOCK_TONE, -2.0)
 			fc_lock_tones += 1
 			_lock_tone_left = LOCK_TONE_INTERVAL_S
 	else:
 		_lock_tone_left = 0.0
 
 func _fc_clear(t: Node3D) -> bool:
+	if _smoke_between(t): return false
 	var q := PhysicsRayQueryParameters3D.create(global_position, t.global_position)
 	q.exclude = [get_rid()]
 	var hit := get_world_3d().direct_space_state.intersect_ray(q)
@@ -545,7 +598,7 @@ func _release_beam() -> void:
 	weapon_pose.fire_recoil()
 	Game.shots_fired += 1
 	Game.beam_shots += 1
-	Audio.play_self("xi_beam_rifle", -4.0)
+	_sfx("xi_beam_rifle", -4.0)
 	beam_fired.emit()
 
 ## V2-08 / D4: rifle = LMB, vulcan = hold 2 (with LMB too), saber = 3 (combo), missiles (F), shield (back side button).
@@ -647,7 +700,7 @@ func _tick_mega_cannons(delta: float) -> void:
 			victim.take_damage(MEGA_DAMAGE * damage_mult, self, Damage.Type.BEAM)
 			last_hit_msec = Time.get_ticks_msec()
 		XiBeam.spawn(projectile_container, self, origin, dir, result["point"], hit, MEGA_WIDTH, true, false)
-	Audio.play_self("xi_beam_rifle", 0.0, 0.8)
+	_sfx("xi_beam_rifle", 0.0, 0.8)
 
 ## D2 / mot006 §6: in cruise form the shield plays the *_cruise clips so the wings stay deployed.
 func _shield_clip(base: String) -> String:
@@ -698,11 +751,11 @@ func _start_slash_stage(stage: int) -> void:
 	lunge_target = null
 	if stage >= 2:
 		var t: Node3D = lock.target if is_instance_valid(lock) and is_instance_valid(lock.target) else null
-		if t != null and global_position.distance_to(t.global_position) <= LUNGE_MAX_M: lunge_target = t
+		if t != null and global_position.distance_to(t.global_position) <= LUNGE_MAX_M and not _smoke_between(t): lunge_target = t
 	play_model_action(SaberMotion.clip_name(model_anim, stage, in_cruise_form()))
 	# R7: Simulation never enters FlightBody's saber CHARGE state, so light the blade here (kept across stages).
 	if _blade == null or not is_instance_valid(_blade): _show_blade()
-	Audio.play_self("beam_saber", -3.0)
+	_sfx("beam_saber", -3.0)
 
 ## Moves the hull toward lunge_target until LUNGE_STOP_M; the CharacterBody commit in _physics_process collides it.
 func _tick_lunge(delta: float) -> void:
@@ -739,7 +792,7 @@ const MUZZLE_OUT_M := 0.3
 ## Design launch directions [fwd, up, out] in the body frame (motion spec; R7-I elbows). Only a fallback when a
 ## launcher has no port decal, and the reference the tests compare the decal normals against.
 const LAUNCHER_DIR := {"knee": [0.98, -0.17, 0.0], "arm": [0.95, -0.29, 0.10]}
-const LAUNCHER_ROUNDS := 21 # 3 tubes x 7 loads
+const LAUNCHER_ROUNDS := 3 # 12-19 user: Xi spec, 3 per elbow / knee launcher, 12 total (was 21 = 3 tubes x 7 loads, 84)
 const SALVO_ORDER := ["msl_knee_L", "msl_knee_R", "msl_arm_L", "msl_arm_R"]
 const SALVO_TUBES_PER_LAUNCHER := 1 # 4 launchers x 1 = 4 rounds per F salvo
 const SALVO_MAX_CHARGES := 2 # allow 2 consecutive full salvos before cooldown
@@ -754,6 +807,13 @@ var salvo_first_shot_s := 0.0
 ## HUD (read-only): rounds left per launcher, rear-skirt funnel rounds, salvo cooldown.
 var missile_ammo := {"msl_knee_L": LAUNCHER_ROUNDS, "msl_knee_R": LAUNCHER_ROUNDS, "msl_arm_L": LAUNCHER_ROUNDS, "msl_arm_R": LAUNCHER_ROUNDS}
 var skirt_funnels_left := FUNNEL_ROUNDS
+## 12-19 user: loads follow the suit's spec. Xi: rear-skirt funnel missiles 10 (official), forearm / knee
+## launchers 4 x 3 = 12 (official: elbows and knees 3 each). Penelope (official): missiles 32 (8 per launcher
+## slot here), funnel missiles 34.
+var launcher_rounds := LAUNCHER_ROUNDS
+var funnel_rounds := FUNNEL_ROUNDS
+const PENELOPE_MISSILES := 32
+const PENELOPE_FUNNELS := 34
 ## R9 (user): testbed infinite ammo - missiles, funnels, flares, rifle magazine never run out; cooldowns stay.
 var infinite_ammo := false
 var missiles_left := LAUNCHER_ROUNDS * 4 # sum of missile_ammo (HUD F row)
@@ -768,6 +828,18 @@ var _single_side := 0
 var _single_timer := 0.0
 var _single_pending := "" # launcher waiting for the single-shot fold
 var _funnel_timer := 0.0
+
+## 12-18 user (normal test mode): a cleared wave brings ammo and hull back to full.
+func rearm() -> void:
+	for k in missile_ammo: missile_ammo[k] = launcher_rounds
+	skirt_funnels_left = funnel_rounds
+	flak_ammo = FLAK_ROUNDS
+	flare_count = flare_mag_size()
+	combat.ammo = combat.capacity
+	salvo_charges = SALVO_MAX_CHARGES
+	missiles_left = missile_ammo_total()
+	funnel_count = missiles_left
+	hp = max_hp
 
 func missile_ammo_total() -> int:
 	var n := 0
@@ -791,6 +863,8 @@ func _tick_missiles(delta: float, target: Node3D) -> void:
 	var ready_ := alive and not weapons_locked() and not is_staggered() and projectile_container != null and not in_transform()
 	var busy := slash_left > 0.0 or shield_up # arms / legs committed elsewhere
 	var picks: Array = targeting.pick_units() # 12-10: console multi-select, round-robin over the salvo
+	for i in range(picks.size() - 1, -1, -1):
+		if _smoke_between(picks[i]): picks.remove_at(i)
 	if command.missile_salvo:
 		if target == null and picks.is_empty():
 			missile_no_target.emit()
@@ -812,7 +886,7 @@ func _tick_missiles(delta: float, target: Node3D) -> void:
 				if not _salvo_threat_picks.is_empty(): # 12-18: key 1 mode, one round per threat
 					aim_at = _salvo_threat_picks[_salvo_pick_i % _salvo_threat_picks.size()]
 					_salvo_pick_i += 1
-					if not _target_live(aim_at): aim_at = target
+					if not _target_live(aim_at) or _smoke_between(aim_at): aim_at = target
 				elif not picks.is_empty():
 					aim_at = picks[_salvo_pick_i % picks.size()]
 					_salvo_pick_i += 1
@@ -837,15 +911,15 @@ func _tick_missiles(delta: float, target: Node3D) -> void:
 			if keep != "" and salvo_pose != null: salvo_pose.single(keep.begins_with("msl_knee_"))
 			if _single_pending != "" and (salvo_pose == null or salvo_pose.single_ready()):
 				var single := _launch_single(_single_pending, target)
-				if threat_mode and single != null: single.arm_intercept(target) # 12-18: key 1 mode
+				if single != null and target is Missile: single.arm_intercept(target) # 12-18: key 1 mode, intercepting
 				_single_pending = ""
 	if ready_ and (command.funnel_pressed or (command.funnel_held and _funnel_timer <= 0.0)) and skirt_funnels_left > 0:
 		_funnel_timer = FUNNEL_INTERVAL_S
-		var spread: Array = _threat_spread(2) if threat_mode else [target, target]
+		var spread: Array = _threat_spread(2) if intercepting() else [target, target]
 		for k in 2:
 			if skirt_funnels_left > 0 and k < spread.size():
 				var fm_ := _launch_one(["funnel_L", "funnel_R"][k], 0, spread[k], "funnel")
-				if threat_mode: fm_.arm_intercept(spread[k]) # 12-18: 1:1 over the threats
+				if spread[k] is Missile: fm_.arm_intercept(spread[k]) # 12-18: 1:1 over the threats
 	missiles_left = missile_ammo_total()
 	funnel_count = missiles_left
 
@@ -856,7 +930,7 @@ func _start_salvo() -> void:
 	var added := 0
 	var cap := 1 << 20
 	if was_empty: _salvo_threat_picks = []
-	if threat_mode:
+	if intercepting():
 		_salvo_threat_picks = _threat_spread(SALVO_TUBES_PER_LAUNCHER * SALVO_ORDER.size()) if was_empty else _salvo_threat_picks
 		cap = _salvo_threat_picks.size() - (salvo_queue.size() if not was_empty else 0)
 	for t in SALVO_TUBES_PER_LAUNCHER:
@@ -885,7 +959,7 @@ func _launch_single(l: String, target: Node3D) -> Missile:
 	var side := l.right(1)
 	_single_side = 0 if side == "R" else 1 # next round starts from the other side
 	_single_timer = SINGLE_INTERVAL_S
-	var m := _launch_one(l, (LAUNCHER_ROUNDS - missile_ammo[l]) % 3, target)
+	var m := _launch_one(l, (launcher_rounds - missile_ammo[l]) % 3, target)
 	if salvo_pose != null and l.begins_with("msl_knee_"): salvo_pose.kick("Thigh." + side, global_basis.z)
 	return m
 
@@ -924,6 +998,9 @@ func _launch_one(slot: String, tube: int, target: Node3D, body_kind := "micro") 
 	m.accel_time = 0.8
 	m.accel = maxf(m.max_speed - m.speed, 1.0) / m.accel_time
 	m.arc_offset = right() * (lr * randf_range(190.0, 320.0)) + up() * (ud * randf_range(110.0, 220.0))
+	if not floating: # 12-19 user: ordinary missiles per spec - eject, point at the lead point, fly fast and nearly straight
+		m.make_straight()
+		m.accel = maxf(m.max_speed - m.speed, 1.0) / m.accel_time
 	if infinite_ammo: pass
 	elif body_kind == "funnel": skirt_funnels_left -= 1
 	else: missile_ammo[slot] -= 1
@@ -931,7 +1008,7 @@ func _launch_one(slot: String, tube: int, target: Node3D, body_kind := "micro") 
 	missiles_launched += 1
 	Game.missiles_fired += 1
 	FX.launch_flash(projectile_container, origin) # R6-A: ~1 m puff + 60 ms flash + small light (no 10 m smoke ball)
-	Audio.play_self(funnel_launch_sound, -3.0) # R7-H: per round; AudioDirector's thunder gap thins a salvo to ~4 claps
+	_sfx(funnel_launch_sound, -3.0) # R7-H: per round; AudioDirector's thunder gap thins a salvo to ~4 claps
 	_on_funnel_launch()
 	return m
 
@@ -957,17 +1034,31 @@ func _incoming(defense_only:=false) -> Array:
 		if defense_only:
 			if not m is Missile or not is_instance_valid(m.shooter) or not m.shooter is FlightBody or not is_hostile_to(m.shooter): continue
 			if m.speed<=0 or (-m.global_basis.z*m.speed+m.launch_vel*m.inherit_factor(m._age)-velocity).dot(global_position-m.global_position)<=0: continue
-		if m.get("target") == self or (m.get("target") == null and XiAimMarkersLib._unguided_threat(self, m)): incoming.append(m)
+		if (m.get("target") == self and _threatens(m)) or (m.get("target") == null and XiAimMarkersLib._unguided_threat(self, m)):
+			if not _smoke_between(m): incoming.append(m)
 	return incoming
+
+## 12-19 user: key 1 mode only takes rounds that are a real threat. A homing round aimed at us always is; a
+## straight (non-tracking, proximity-fused) round only if its line, relative to our motion, passes within its
+## fuse + our hull (+ THREAT_MARGIN_M for our own manoeuvre) before it burns out. During the eject it has no
+## final heading yet, so it counts.
+const THREAT_MARGIN_M := 30.0
+func _threatens(m) -> bool:
+	if not (m is Missile) or not m.proximity_any or not m._pointed: return true
+	var vr: Vector3 = -m.global_basis.z * maxf(m.speed, m.max_speed * 0.5) - velocity
+	var rel: Vector3 = m.global_position - global_position
+	var t := clampf(-rel.dot(vr) / maxf(vr.length_squared(), 0.001), 0.0, maxf(m.lifetime, 0.0))
+	return (rel + vr * t).length() <= m.fuse_radius + hull_radius() + THREAT_MARGIN_M
 
 ## 12-18 user: key 1 = intercept aim mode. Aiming works as on a suit, but the aim object is an incoming
 ## missile / rocket / grenade; Tab cycles it. Rifle, vulcan and missiles engage it; launches of several rounds
-## (F salvo, G funnels) go 1:1 to different threats, the current one first. Nothing to intercept -> key 1 does
-## nothing; when the last threat is gone the mode drops back to suit aiming.
+## (F salvo, G funnels) go 1:1 to different threats, the current one first. 12-18 user: called "intercept priority
+## mode"; key 1 always enters (even with nothing incoming) and only key 1 leaves; with no threat everything works as
+## normal (suit lock, Tab, fire control); the first incoming round is picked up automatically.
 var threat_mode := false
 var threat_lock: Node3D
 signal threat_mode_changed(on: bool)
-signal threat_mode_refused # key 1 with nothing to intercept
+signal threat_mode_refused # unused since 12-18 (key 1 always enters); kept for the HUD hookup
 const THREAT_BEAM_ASSIST_DEG := 2.0 # rifle shot this close to the threat snaps onto it (like the suit snap)
 
 ## Incoming rounds, most urgent first (HUD / Tab order).
@@ -978,35 +1069,42 @@ func threat_candidates() -> Array:
 		if _target_live(m): out.append(m)
 	return out
 
+func _smoke_between(other: Node3D) -> bool:
+	return preload("res://scripts/combat/smoke_screen.gd").blocks(global_position, other.global_position)
+
 func _target_live(n) -> bool:
 	if not is_instance_valid(n) or n.is_queued_for_deletion(): return false
 	return n is Missile or bool(n.get("alive"))
 
+## 12-18 user: "intercept priority" - in key 1 mode with a live threat the weapons go for it; with none,
+## everything (aim snap, Tab, fire control, salvos) behaves exactly as without the mode.
+func intercepting() -> bool:
+	return threat_mode and _target_live(threat_lock)
+
 ## The object weapons aim at: the intercept target in key 1 mode, else the locked suit.
 func _weapon_target() -> Node3D:
-	if threat_mode: return threat_lock if _target_live(threat_lock) else null
-	return lock.target if is_instance_valid(lock) and is_instance_valid(lock.target) and lock.target.alive else null
+	if intercepting(): return threat_lock
+	if not is_instance_valid(lock) or not _target_live(lock.target): return null
+	return null if _smoke_between(lock.target) else lock.target
 
 func _set_threat_mode(on: bool) -> void:
 	if not on: threat_lock = null
 	if on == threat_mode: return
 	threat_mode = on
 	threat_mode_changed.emit(on)
-	Audio.play_self("ui_confirm", -6.0)
+	if not ai_enemy: Audio.play_self("ui_confirm", -6.0)
 
 func _tick_threat_mode() -> void:
 	if not command.threat_mode_pressed and not threat_mode: return
 	var c := threat_candidates()
 	if command.threat_mode_pressed:
 		if threat_mode: _set_threat_mode(false)
-		elif c.is_empty(): threat_mode_refused.emit()
 		else:
-			threat_lock = c[0]
+			threat_lock = c[0] if not c.is_empty() else null
 			_set_threat_mode(true)
 		return
 	if not c.has(threat_lock): threat_lock = c[0] if not c.is_empty() else null
 	elif command.cycle_target and c.size() > 1: threat_lock = c[(c.find(threat_lock) + 1) % c.size()]
-	if threat_lock == null: _set_threat_mode(false)
 
 ## `n` different threats for a multi-round launch: the current one, then unengaged ones by urgency, then the rest.
 func _threat_spread(n: int) -> Array:
@@ -1040,7 +1138,7 @@ func _fire_intercept() -> bool:
 	var threat := _next_threat()
 	if threat == null: return false
 	_single_timer = SINGLE_INTERVAL_S
-	var m := _launch_one(l, (LAUNCHER_ROUNDS - missile_ammo[l]) % 3, threat)
+	var m := _launch_one(l, (launcher_rounds - missile_ammo[l]) % 3, threat)
 	m.arm_intercept(threat)
 	return true
 const XiAimMarkersLib := preload("res://scripts/ui/xi_aim_markers.gd")
@@ -1079,6 +1177,7 @@ func fire_flak() -> bool:
 		if profile.id not in [SuitProfile.Id.XI, SuitProfile.Id.XI_FINAL]: return false
 		var selected: FlightBody = lock.target if is_instance_valid(lock) else null
 		if not is_instance_valid(selected) or not selected.alive or not is_hostile_to(selected): return false
+		if _smoke_between(selected): return false
 		_flak_area_target = selected
 	flak_ammo -= 1
 	_flak_cd = FLAK_COOLDOWN_S
@@ -1296,7 +1395,7 @@ var cockpit_shield: Node3D
 var _cockpit_shield_src := {} # duplicate -> source part (transform follows the lean every frame)
 
 func _sync_cockpit_shield() -> void:
-	var want: bool = not _replay_observer and alive and Settings.first_person and not input_adapter.cockpit_show_body \
+	var want: bool = not ai_enemy and not _replay_observer and alive and Settings.first_person and not input_adapter.cockpit_show_body \
 		and (shield_up or (model_fsm != null and model_fsm.current_action().begins_with("shield")))
 	if want and cockpit_shield == null and model_root != null and _model_skel != null:
 		cockpit_shield = Node3D.new()
@@ -1345,12 +1444,16 @@ func _update_visuals(delta: float) -> void:
 		elif dir == "d" and not anim_has("fly_d"): vertical_pitch = 10.0
 		_lean = lerpf(_lean, -LEAN_MAX_DEG * sqrt(forward_ratio) + 6.0 * clampf(-speed_ratio / 0.2, 0.0, 1.0) - (6.0 if fm.boosting else 0.0) + vertical_pitch, 1.0 - exp(-LEAN_RESPONSE * delta))
 		var tilt := Vector3(flight_pitch_deg + _lean + intent.z * 5.0, 0.0, -intent.x * 6.0)
+		if profile.id == SuitProfile.Id.XI:
+			# 12-18 user: no back tilt in the normal form. Net pitch 18 + (-36 sqrt r) - 18 (1 - sqrt r) = -18 sqrt r:
+			# upright at hover, the same 18 deg forward at top speed.
+			tilt.x -= flight_pitch_deg * (1.0 - sqrt(forward_ratio))
 		if profile.id == SuitProfile.Id.XI and profile.model_path == "res://assets/models/xi_movie/xi_movie_rigged.scn":
 			# Minovsky flight keeps the torso upright in the flight frame, including boost.
 			tilt.x *= 1.0 - smoothstep(0.0, 1.0, cruise_morph)
 		if profile.id == SuitProfile.Id.PENELOPE: # 12-11 美术师: acceleration pose + tail whip (penelope_accel_pose.gd)
 			# The test rig is authored level in cruise. Fade out the generic MS tilt.
-			if profile.model_path == preload("res://scripts/flight/penelope_movie_motion.gd").TEST_MODEL:
+			if jet_drive or profile.model_path == preload("res://scripts/flight/penelope_movie_motion.gd").TEST_MODEL:
 				tilt.x *= 1.0 - smoothstep(0.0, 1.0, cruise_morph)
 			tilt += _penelope_pose.step(velocity, global_basis, delta, alive)
 			# Pose evaluation advances the same clock later in this tick.

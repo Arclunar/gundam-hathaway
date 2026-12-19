@@ -593,15 +593,13 @@ func _straight_round(origin: Vector3, speed: float, damage: float, seek := false
 	r.blast_radius_override = FX.ROCKET_EXPL_R
 	r.no_reacquire = not seek
 	r.lifetime = BAZOOKA_LIFETIME_S if seek else WRIST_GRENADE_LIFETIME_S
-	if seek:
-		r.turn_rate = BAZOOKA_TURN_RATE
-		r.turn_accel = BAZOOKA_TURN_ACCEL # 12-10 user: smooth turn
-		r.seeker_cone_deg = BAZOOKA_SEEKER_CONE_DEG
-		r.seeker_relock = true
-		r.expire_blast = true
 	r.trail_level = Missile.Trail.HIGH
 	r.speed = speed
 	r.max_speed = speed
+	if seek: # 12-19 user: rockets = the ordinary missile (fast, straight, small correction; speed / range in sim_tuning)
+		r.make_straight()
+		r.speed = r.max_speed
+		r.expire_blast = true
 	r.launch_vel = Vector3.ZERO
 	Missile._attach(projectile_container, r, origin)
 	return r

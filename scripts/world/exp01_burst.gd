@@ -1,6 +1,8 @@
 extends Node3D
 ## One local clock drives the atlas, light, shock front and offset lobes.
 const Budget = preload("res://scripts/world/transient_fx_budget.gd")
+const SmokeScreen = preload("res://scripts/combat/smoke_screen.gd")
+var _blocking := true
 const Fire = preload("res://shaders/exp01_fire.gdshader")
 const Wave = preload("res://shaders/exp01_wave.gdshader")
 const Atlas = preload("res://assets/vfx/exp01/thermal.png")
@@ -86,7 +88,7 @@ static func _mesh(shader: Shader, priority: int) -> QuadMesh:
 	quad.material = mat
 	return quad
 
-func start(parent: Node, at: Vector3, kind: String, size: float, surface: bool, brightness := 1.0) -> void:
+func start(parent: Node, at: Vector3, kind: String, size: float, surface: bool, brightness := 1.0, intercepted := false) -> void:
 	reactor = kind == "reactor"
 	radius = maxf(size, 0.1)
 	ground = surface
@@ -94,6 +96,7 @@ func start(parent: Node, at: Vector3, kind: String, size: float, surface: bool, 
 		fire_speed = 1.28
 	gain = brightness
 	duration = WRECK_LIFE if reactor or kind == "wreck" else (HIT_LIFE if kind == "hit" else BURST_LIFE)
+	if intercepted: duration = SmokeScreen.LIFE_S
 	top_level = true
 	parent.add_child(self)
 	if not Budget.track(self, duration + 0.1, true):
@@ -107,7 +110,7 @@ func start(parent: Node, at: Vector3, kind: String, size: float, surface: bool, 
 	var near := distance < 50.0 * radius
 	var priority := 1 if reactor or kind == "wreck" else 0
 	detailed = near and get_tree().get_node_count_in_group(DETAIL_GROUP) < maxi(1,quality*3)+priority
-	if not near:
+	if not near and not intercepted:
 		duration *= 0.75
 	if flame_mesh == null:
 		flame_mesh = _mesh(Fire, 0)
@@ -151,6 +154,9 @@ func _add_lobe(offset: Vector3) -> void:
 	card.set_instance_shader_parameter("style",Vector4(radius*0.18,mirror,float(ground),gain))
 	lobes.append(card)
 	offsets.append(offset)
+
+func _exit_tree() -> void:
+	SmokeScreen.remove(get_instance_id())
 
 func _process(delta: float) -> void:
 	age += delta
@@ -208,7 +214,6 @@ func _process(delta: float) -> void:
 			frame = minf(frame,24.0)
 		var heat := 1.0-smoothstep(0.52,1.0,age*fire_speed)
 		var angle := sin(seed_angle + i*2.4)*0.24*(1.0-u)
-		card.set_instance_shader_parameter("phase",Vector4(frame,heat,opacity*retiring,angle))
 		var growth := 0.22 + 0.78*(1.0-exp(-t*12.0))
 		card.scale = Vector3.ONE * radius * growth * (3.25 if i==0 else 1.68) * (1.0+u*0.38)
 		card.position = drift + offsets[i]*growth + Vector3.UP*radius*((0.78 if ground else 0.15)*growth+u*1.1)
@@ -226,5 +231,13 @@ func _process(delta: float) -> void:
 				opacity *= 1.0-smoothstep(5.0,11.8,t)
 			card.position = Vector3.UP*radius*height + drift*0.40 + offsets[i]*(1.0-lift)*0.23
 			card.scale = Vector3.ONE*radius*growth*width
-			card.set_instance_shader_parameter("phase",Vector4(frame,heat,opacity*retiring,angle))
+		var alpha := opacity * retiring
+		card.set_instance_shader_parameter("phase",Vector4(frame,heat,alpha,angle))
+		# Use the core's fade, independent of camera angle or texture edges.
+		if i == 0 and _blocking:
+			if alpha <= SmokeScreen.BLOCK_OPACITY:
+				SmokeScreen.remove(get_instance_id())
+				_blocking = false
+			else:
+				SmokeScreen.update(get_instance_id(), card.global_position, card.scale.x * 0.22 * retiring)
 	if not _paths.is_empty(): _update_cut()

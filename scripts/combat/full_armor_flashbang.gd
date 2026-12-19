@@ -122,6 +122,7 @@ static func burst(parent: Node3D,at: Vector3) -> void:
 	root.name = "FlashbangBurst"
 	parent.add_child(root)
 	root.global_position = at
+	preload("res://scripts/combat/smoke_screen.gd").brief(root, 18.0, 0.35)
 	var mesh := MeshInstance3D.new()
 	var sphere := SphereMesh.new()
 	sphere.radius = 18

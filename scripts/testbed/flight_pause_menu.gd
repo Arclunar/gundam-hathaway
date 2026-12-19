@@ -57,6 +57,9 @@ func _ready() -> void:
 	_pilot.toggled.connect(func(on: bool): pilot_requested.emit(on))
 	_closeups = _row(items, "新敌特写", "在中控台显示新发现敌机的放大画面")
 	_closeups.toggled.connect(func(on: bool): Settings.contact_closeups = on)
+	_drive_volume = _option_row(items, "佩涅罗佩米飞音量", "其他佩涅罗佩（敌机）米诺夫斯基飞行声的外部音量")
+	for v in DRIVE_STEPS: _drive_volume.add_item("关闭" if v == 0.0 else "%d%%" % roundi(v * 100.0))
+	_drive_volume.item_selected.connect(func(i: int): Settings.set_penelope_drive_volume(DRIVE_STEPS[i]))
 	items.add_child(HSeparator.new())
 	_resume = Button.new()
 	_resume.text = "继续游戏     Esc"
@@ -141,6 +144,22 @@ func enable_sortie_return(callback: Callable) -> void:
 	items.add_child(back)
 	items.move_child(back, _resume.get_index() + 1)
 
+## 12-19 user: during playback, pick another recording (newest first) and play it.
+func enable_replay_picker(paths: Array, current: String, callback: Callable) -> void:
+	if paths.is_empty(): return
+	var items := _resume.get_parent()
+	var pick := _option_row(items, "回放其他录像", "选择后重新载入并播放（最新在前）")
+	for p in paths: pick.add_item(str(p).get_file().get_basename())
+	pick.select(maxi(0, paths.map(func(p): return str(p).get_file()).find(current.get_file())))
+	items.move_child(pick.get_parent(), _resume.get_index())
+	var play := Button.new()
+	play.text = "播放所选录像"
+	play.custom_minimum_size.y = 42
+	play.add_theme_font_size_override("font_size", 17)
+	play.pressed.connect(func(): callback.call(paths[pick.selected]), CONNECT_DEFERRED)
+	items.add_child(play)
+	items.move_child(play, _resume.get_index())
+
 func _cycle_lighting() -> void:
 	match Settings.effect_lighting:
 		Settings.EffectLighting.OFF: Settings.effect_lighting = Settings.EffectLighting.SELF_ONLY
@@ -161,8 +180,17 @@ func open(piloting := false, available := true) -> void:
 	_cel.set_pressed_no_signal(Settings.cel_shading)
 	_cel.text = "开启" if Settings.cel_shading else "关闭"
 	_closeups.button_pressed = Settings.contact_closeups
+	_drive_volume.select(_nearest_step(Settings.penelope_drive_volume))
 	show()
 	_resume.grab_focus()
+
+const DRIVE_STEPS := [0.0, 0.25, 0.5, 0.75, 1.0, 1.5, 2.0]
+var _drive_volume: OptionButton
+func _nearest_step(v: float) -> int:
+	var best := 0
+	for i in DRIVE_STEPS.size():
+		if absf(DRIVE_STEPS[i] - v) < absf(DRIVE_STEPS[best] - v): best = i
+	return best
 
 func _row(items: VBoxContainer, title: String, description: String) -> Button:
 	var row := HBoxContainer.new()

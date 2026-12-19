@@ -26,7 +26,7 @@ extends Resource
 @export var gravity := 9.81
 @export var hover_blend_speed := 15.0
 @export var turn_drag := 0.045 # additional drag /s at high speed and high lateral load
-@export var angular_acceleration := 3.0 # rad/s²
+@export var angular_acceleration := 3.6 # rad/s² (12-19 user: 3.0 -> 3.6, a bit snappier)
 @export var max_angular_rate := 1.4 # rad/s, input target rather than hard velocity cap
 @export var angular_damping := 4.0 # 1/s; rate servo response
 @export var mouse_sensitivity := 0.004 # radians per pixel

@@ -115,8 +115,9 @@ func capture(tb, clip: Dictionary) -> void:
 		if not plume.cut.is_empty():
 			var source = plume._source.get_ref()
 			if source != null: plume_cuts[source] = plume.cut.duplicate()
-	for slot in range(1 + tb.enemy_nodes.size()):
-		var u = p if slot == 0 else tb.enemy_nodes[slot-1]
+	var foes: Array = tb.replay_units()
+	for slot in range(1 + foes.size()):
+		var u = p if slot == 0 else foes[slot-1]
 		if not is_instance_valid(u) or not u.is_inside_tree() or u.is_queued_for_deletion():
 			actors.append(null)
 			continue
@@ -143,6 +144,7 @@ func capture(tb, clip: Dictionary) -> void:
 		sample.velocity = u.fm.velocity
 		if u._gustav_jets != null: sample.jets = u._gustav_jets.snapshot()
 		sample.boost = u.fm.boosting
+		if u.get("jet_drive"): sample.arizeus_thrust = u.arizeus_thrust()
 		sample.throttle = u.fm.throttle
 		actors.append(sample)
 		var board = u.pedal_owner()
@@ -263,11 +265,14 @@ func show_frame(tb, clip: Dictionary, index: int) -> bool:
 	var frame: Dictionary = _frames[index % BLOCK]
 	var p = tb.player
 	var dt := 1.0 / maxi(1, clip.get("hz", 60))
-	for slot in range(1 + tb.enemy_nodes.size()):
-		var u = p if slot == 0 else tb.enemy_nodes[slot-1]
+	var foes: Array = tb.replay_units()
+	for slot in range(1 + foes.size()):
+		var u = p if slot == 0 else foes[slot-1]
 		if not is_instance_valid(u): continue
 		var drive = _drive(u)
 		_show_wreck(slot, u, frame.actors[slot] if slot < frame.actors.size() else null, dt)
+		var falling: bool = slot < frame.actors.size() and frame.actors[slot] != null and frame.actors[slot].get("crash_radius", 0.0) > 0.0
+		u.set_meta(&"replay_crashing", falling) # drives the testbed's wave countdown like the live crash
 		if slot >= frame.actors.size() or frame.actors[slot] == null:
 			if u._gustav_jets != null: u._gustav_jets.restore(Vector4.ZERO)
 			if drive and (index == 0 or drive._movie_active): drive.movie_stop()
@@ -295,6 +300,9 @@ func show_frame(tb, clip: Dictionary, index: int) -> bool:
 		if u.rider_hidden != s.rider: u.set_rider_hidden(s.rider)
 		if slot > 0 and is_instance_valid(u.model_root): u.model_root.visible = s.model
 		_track(slot, clip).restore(u,clip.rigs[slot],s)
+		if u.get("jet_drive"):
+			u.sync_arizeus_cruise(s.get("arizeus_thrust", s.boost or s.velocity.length() > 60.0))
+			u._sync_xi_plumes()
 		if u._gustav_jets != null:
 			if s.has("jets"):
 				u._gustav_jets.restore(s.jets)

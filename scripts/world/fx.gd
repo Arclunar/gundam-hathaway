@@ -112,10 +112,10 @@ static func _billboard(color: Color, energy := 2.0) -> StandardMaterial3D:
 ## 一发爆炸：粒子 + 闪光 + 冲击环。scale=1 约对应一架 MS 的体积。
 const CinemaBurst = preload("res://scripts/world/exp01_burst.gd")
 
-static func cinematic_burst(parent: Node, at: Vector3, kind: String, radius: float, surface := false, label := "Explosion", gain := 1.0) -> Node3D:
+static func cinematic_burst(parent: Node, at: Vector3, kind: String, radius: float, surface := false, label := "Explosion", gain := 1.0, intercepted := false) -> Node3D:
 	var burst := CinemaBurst.new()
 	burst.name = label
-	burst.start(parent, at, kind, radius, surface, gain)
+	burst.start(parent, at, kind, radius, surface, gain, intercepted)
 	# Missile and hull bursts can coincide. Both use the atlas and shock
 	# front alone, with the old radial ribbons confined to the legacy lab.
 	return burst
@@ -322,8 +322,8 @@ static func _mexpl_process(r: float) -> ParticleProcessMaterial:
 	_mexpl_cache[key] = pm
 	return pm
 
-static func missile_explosion(parent: Node, at: Vector3, kind := "std", surface := false, radius := 0.0) -> Node3D:
-	return cinematic_burst(parent, at, kind, radius if radius > 0 else MISSILE_EXPL_R.get(kind, MISSILE_EXPL_R["std"]), surface, "MissileExplosion")
+static func missile_explosion(parent: Node, at: Vector3, kind := "std", surface := false, radius := 0.0, intercepted := false) -> Node3D:
+	return cinematic_burst(parent, at, kind, radius if radius > 0 else MISSILE_EXPL_R.get(kind, MISSILE_EXPL_R["std"]), surface, "MissileExplosion", 1.0, intercepted)
 
 
 static func legacy_missile_explosion(parent: Node, at: Vector3, kind := "std") -> Node3D:
@@ -896,6 +896,13 @@ static func flak_burst(parent: Node, at: Vector3, r := 60.0) -> Node3D:
 		root.add_child(p)
 		if spec[0] == a[0]: p.position = glow.position
 		if spec[0] == a[4]: p.position = echo.position
+		if spec[0] == a[3]:
+			# The smoke ramp fades linearly from its peak (key 1) to key 2.
+			var ramp := (a[3].color_ramp as GradientTexture1D).gradient
+			const SmokeScreen = preload("res://scripts/combat/smoke_screen.gd")
+			var cutoff := remap(SmokeScreen.BLOCK_OPACITY, ramp.get_color(1).a, ramp.get_color(2).a,
+					ramp.get_offset(1), ramp.get_offset(2))
+			SmokeScreen.brief(root, r * 0.65, p.lifetime * cutoff)
 		p.emitting = true
 	var t := root.create_tween()
 	t.tween_interval(2.5)

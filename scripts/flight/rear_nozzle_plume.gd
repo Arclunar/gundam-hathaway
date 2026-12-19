@@ -70,7 +70,7 @@ static func install(body,item:Dictionary,index:int)->bool:
 		var point:Vector3=box.position+body.profile.engine_plumes[index]*box.size
 		spec=["",point,Vector3.BACK,1.0]
 		item["nozzle_node"]=mesh;item["nozzle_bone"]=-1
-	elif body.profile.id==SuitProfile.Id.ARIZEUS and body.profile.form==SuitProfile.ArizeusForm.NORMAL:
+	elif body.profile.model_path == "res://assets/models/arizeus_v2/arizeus_v2_rigged.scn" or (body.profile.id==SuitProfile.Id.ARIZEUS and body.profile.form==SuitProfile.ArizeusForm.NORMAL):
 		if body._model_skel==null or index>=ARIZEUS_NORMAL.size():return false
 		spec=ARIZEUS_NORMAL[index].duplicate()
 		var bone:int=body._model_skel.find_bone(spec[0])

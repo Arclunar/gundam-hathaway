@@ -27,6 +27,7 @@ class Card:
 	var out_age := -1.0
 	var slot_y := 0.0 # animated stack position (0 = top)
 	var flash := 0.0
+	var sticky := false # 12-18: stays until release(); never evicted by MAX_CARDS
 
 var cards: Array = []
 
@@ -50,7 +51,24 @@ func push(key: String, kind: int, title: String, detail := "", duration := 0.0) 
 	card.life = duration if duration > 0.0 else ONE_SHOT
 	cards.push_front(card)
 	var live := cards.filter(func(c): return c.out_age < 0.0)
-	if live.size() > MAX_CARDS: live[-1].out_age = 0.0 # oldest leaves early
+	if live.size() > MAX_CARDS:
+		var old := live.filter(func(c): return not c.sticky)
+		if not old.is_empty(): old[-1].out_age = 0.0 # oldest non-sticky leaves early
+
+## 12-18: a persistent card (mode indicator). Call every frame or on change; text updates without a flash.
+func hold(key: String, kind: int, title: String, detail := "") -> void:
+	for c in cards:
+		if c.key == key and c.out_age < 0.0 and c.sticky:
+			c.title = title
+			c.detail = detail
+			return
+	push(key, kind, title, detail)
+	cards[0].sticky = true
+	cards[0].life = INF
+
+func release(key: String) -> void:
+	for c in cards:
+		if c.key == key and c.sticky and c.out_age < 0.0: c.out_age = 0.0
 
 ## Map the legacy free-text notices onto card kinds.
 func push_text(text: String, seconds: float) -> void:

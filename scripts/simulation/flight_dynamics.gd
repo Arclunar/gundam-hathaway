@@ -48,12 +48,21 @@ func _error_vector(from: Basis, to: Basis) -> Vector3:
 	var axis := Vector3(q.x, q.y, q.z)
 	return axis.normalized() * angle if axis.length_squared() > 0.0000000001 else Vector3.ZERO
 
+var _coasting := false
 func _integrate(command, dt: float) -> void:
 	var max_rate: float = config.max_angular_rate * command.turn_scale
 	var ang_acc: float = config.angular_acceleration * command.turn_scale # reach the higher rate as quickly
 	var target_rate: Vector3 = command.rotation.limit_length(1.0) * max_rate
+	if command.turn_request != Vector2.ZERO: _coasting = false # the mouse owns the goal again
 	if command.rotation.length_squared() > 0.0000001:
 		target_attitude = attitude # explicit rate input owns the body; mouse goal restarts from here
+		_coasting = true
+	elif _coasting:
+		# 12-19 user: after a key roll / turn the body just brakes to a stop where it ends up. Holding the
+		# release attitude made it overshoot and then pull back.
+		target_attitude = attitude
+		target_rate = Vector3.ZERO
+		if angular_velocity.length() < 0.02: _coasting = false
 	else:
 		var error := _error_vector(attitude, target_attitude)
 		var distance := error.length()
