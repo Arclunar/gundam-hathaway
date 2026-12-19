@@ -39,7 +39,16 @@ static var current: Node
 var tb: Node
 var free_cam: Camera3D
 var _cinematic := false
-var _director := preload("res://scripts/testbed/replay_camera.gd").new()
+## 12-19 user: two movie cameras, M switches. Classic (default) = the movie-clock schedule; RMB is a temporary look
+## that holds HOLD_S then eases back over 3 s. Memory = replay_camera.gd, which takes the dragged angle and X into
+## account for every later shot.
+var _directors := [preload("res://scripts/testbed/replay_camera_original.gd").new(), preload("res://scripts/testbed/replay_camera.gd").new(), _no_close_director()]
+var _mode := 0
+var _memory := false
+var _director = _directors[0]
+const HOLD_S := 2.0
+var _hold_left := 0.0
+var _blend_s := 2.5
 var _cam_mouse := Vector2.ZERO
 var _speed := 1.0
 var _follow := false # 12-19 user: T = third-person camera that rides with the suit, still movable relative to it
@@ -54,6 +63,10 @@ var _skip_motion := 0
 var _blend_rel := Transform3D.IDENTITY # view at RMB release, relative to the player position
 var _blend_t := 0.0 # 1 -> 0: cross-fade from that view to the director's recomposed shot
 var _orbit := Vector2.ZERO # RMB drag on the movie camera (yaw, pitch rad), handed to the director on release
+## 12-19 user: a drag released while still turning keeps turning and slows down smoothly before the handoff.
+var _orbit_vel := Vector2.ZERO # rad/s, measured while dragging
+var _orbit_prev := Vector2.ZERO
+const COAST_DECAY := 2.5 # 1/s
 var _label: Label
 var _base_hz := 60
 var _record_hz := 60
@@ -210,7 +223,7 @@ func _apply_speed() -> void:
 func _update_label() -> void:
 	if _label == null: return
 	_label.visible = not tb.replay_free and not _hint_hidden
-	_label.text = "循环回放 第 %d 轮 · %s · %.2fx%s · F1 驾驶舱/机外 · C 电影跟拍 · V 自由相机 · T 跟随相机 · H 隐藏提示 · U 隐藏界面和鼠标 · 电影镜头右键拖动定角度 R 复位 · X 特写进/出 · P 暂停 · [ ] 速度 · 滚轮 镜头移速 %.0f · 空格+A/D 滚转 · F10 退出" % [_lap, "自由飞行视角" if tb.replay_free else "跟随玩家", _speed, " · 已暂停" if get_tree().paused else "", _cam_speed]
+	_label.text = "循环回放 第 %d 轮 · %s · %.2fx%s · F1 驾驶舱/机外 · C 电影跟拍 · M 记忆导演 · G 无特写镜头 · V 自由相机 · T 跟随相机 · H 隐藏提示 · U 隐藏界面和鼠标 · 电影镜头右键拖动定角度 R 复位 · X 特写进/出 · P 暂停 · [ ] 速度 · 滚轮 镜头移速 %.0f · 空格+A/D 滚转 · F10 退出" % [_lap, "自由飞行视角" if tb.replay_free else "跟随玩家", _speed, " · 已暂停" if get_tree().paused else "", _cam_speed]
 
 func _exit_tree() -> void:
 	if mode == "record":
@@ -349,15 +362,16 @@ func _input(event: InputEvent) -> void:
 	if mode != "play" or tb.pause_menu_open() or tb.scoreboard_open: return
 	if event is InputEventKey and event.pressed and not event.echo:
 		match event.physical_keycode:
-			KEY_C:
-				_switch_camera(true)
+			KEY_C: _movie_key(0)
+			KEY_G: _movie_key(2)
 			KEY_V:
 				_switch_camera()
 			KEY_T:
 				_toggle_follow()
 			KEY_H: _hint_hidden = not _hint_hidden
-			KEY_R: _director.set_bias(Vector2.ZERO) # movie camera back to its own angles (eases)
-			KEY_X: if _cinematic: _director.toggle_close()
+			KEY_R: if _mode != 0: _director.set_bias(Vector2.ZERO) # movie camera back to its own angles (eases)
+			KEY_X: if _cinematic and _mode != 0: _director.toggle_close()
+			KEY_M: _movie_key(1)
 			KEY_U: _ui_hidden = not _ui_hidden
 			KEY_P: get_tree().paused = not get_tree().paused
 			KEY_BRACKETLEFT: _speed = maxf(0.25, _speed * 0.5)
@@ -367,7 +381,7 @@ func _input(event: InputEvent) -> void:
 		_update_label()
 		_apply_ui()
 		get_viewport().set_input_as_handled()
-	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and free_cam.current:
+	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and free_cam.current and not (_cinematic and _mode == 0): # C = original, no hand orbit
 		# 12-19 user: no cursor on screen while dragging the camera (screen recording); captured mode still reports motion
 		if event.pressed:
 			_grab_at = get_viewport().get_mouse_position()
@@ -383,7 +397,7 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 	elif event is InputEventMouseMotion and _skip_motion > 0:
 		_skip_motion -= 1
-	elif event is InputEventMouseMotion and _cinematic and free_cam.current and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
+	elif event is InputEventMouseMotion and _cinematic and _mode != 0 and free_cam.current and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
 		_orbit.x -= event.relative.x * 0.005
 		_orbit.y = clampf(_orbit.y - event.relative.y * 0.005, -1.2 - _director.bias.y, 1.2 - _director.bias.y)
 	elif event is InputEventMouseMotion and not _cinematic and free_cam.current and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
@@ -395,25 +409,68 @@ func _direct(at_tick: int, cut: bool) -> void:
 
 ## Movie camera + temporary hand orbit around the player (RMB held), easing back once released.
 func _orbit_movie(_real: float) -> void:
-	if not Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) and _orbit != Vector2.ZERO:
+	var dragging := Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)
+	if dragging and _real > 0.0:
+		_orbit_vel = _orbit_vel.lerp((_orbit - _orbit_prev) / _real, 1.0 - exp(-_real * 12.0))
+	elif _orbit != Vector2.ZERO and _orbit_vel.length() > 0.05: # released mid-turn: coast
+		_orbit += _orbit_vel * _real
+		_orbit.y = clampf(_orbit.y, -1.2 - _director.bias.y, 1.2 - _director.bias.y)
+		_orbit_vel *= exp(-_real * COAST_DECAY)
+	_orbit_prev = _orbit
+	if not dragging and _orbit != Vector2.ZERO and _orbit_vel.length() <= 0.05:
 		# 12-19 user: keep the dragged angle - hand it to the director, which composes every later shot around it.
 		# The physics tick has already reset free_cam to the director's unrotated shot: rebuild the dragged view.
 		var held := _orbited(_movie_xf, _orbit)
-		_director.set_bias(_director.bias + _orbit, true)
+		if _memory: _director.set_bias(_director.bias + _orbit, true)
+		_hold_left = 0.0 if _memory else HOLD_S # classic: a temporary look - hold it, then ease back
+		_blend_s = 2.5 if _memory else 3.0
 		_movie_xf = held # paused: hold the view until the director steps again
 		_blend_rel = Transform3D(held.basis, held.origin - tb.player.global_position)
 		_blend_t = 1.0
 		_orbit = Vector2.ZERO
+		_orbit_prev = Vector2.ZERO
+		_orbit_vel = Vector2.ZERO
 	var pivot: Vector3 = tb.player.global_position
 	if _orbit.length_squared() < 1e-8:
 		free_cam.global_transform = _movie_xf
 		if _blend_t > 0.0: # the director's framing differs a little from the dragged one: fade, don't jump
-			_blend_t = maxf(0.0, _blend_t - _real / 2.5) # slow: soaks up what's left after the director's own handoff
+			if _hold_left > 0.0: _hold_left -= _real
+			else: _blend_t = maxf(0.0, _blend_t - _real / _blend_s) # slow ease into the movie shot
 			var shot := Transform3D(_movie_xf.basis, _movie_xf.origin - pivot)
 			var mixed := shot.interpolate_with(_blend_rel, smoothstep(0.0, 1.0, _blend_t))
 			free_cam.global_transform = Transform3D(mixed.basis, pivot + mixed.origin)
 		return
 	free_cam.global_transform = _orbited(_movie_xf, _orbit)
+
+## Third camera (12-19 user): the classic schedule without close-ups; X holds one, X again eases back slowly.
+static func _no_close_director():
+	var d = preload("res://scripts/testbed/replay_camera_classic.gd").new()
+	d.manual_close = true
+	return d
+
+## C / M / G: classic / memory / no-close-up movie camera. The key of the running one goes back to the follow view;
+## another one's key switches cameras with an ease from the current view.
+func _movie_key(mode: int) -> void:
+	if _cinematic and free_cam.current and tb.replay_free:
+		if mode == _mode:
+			_switch_camera(true) # same key: leave the movie camera
+			return
+		_set_director(mode)
+		_blend_rel = Transform3D(free_cam.global_basis, free_cam.global_position - tb.player.global_position)
+		_blend_t = 1.0
+		_hold_left = 0.0
+		_blend_s = 2.0
+		_orbit = Vector2.ZERO
+		_orbit_vel = Vector2.ZERO
+		_direct(maxi(0, tick - 1), true)
+		return
+	_set_director(mode)
+	_switch_camera(true)
+
+func _set_director(mode: int) -> void:
+	_mode = mode
+	_memory = mode == 1
+	_director = _directors[mode]
 
 func _orbited(shot: Transform3D, by: Vector2) -> Transform3D:
 	var pivot: Vector3 = tb.player.global_position

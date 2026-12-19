@@ -1,5 +1,5 @@
 extends RefCounted
-## Movie-clock camera. Keep the boom relative to the recorded hull so speed
+## Movie camera. Keep the boom relative to the recorded hull so speed
 ## changes cannot leave the subject behind. Only the framing has inertia.
 var _heading := 0.0
 var _bank := 0.0
@@ -20,18 +20,39 @@ var _bias := Vector2.ZERO
 const AIM_BACK_S := 3.0
 var _aim := 0.0
 var _rig := Basis.IDENTITY
-## 12-19 user: X enters / leaves the close-up by hand, and the choice reshapes later shots: leaving one shortens
-## the scheduled close-ups (down to none), entering one lengthens them. A held close-up stays until X again.
-var close_force := 0 # 1 = held by the viewer, -1 = skip the current scheduled one, 0 = schedule
-var close_scale := 1.0 # length of the scheduled close-up window (1 = the original 15.6-20.4 s of the cycle)
-var _close_w := 0.0
+## 12-19 user: a director with memory. Each shot runs its course, then the next one is chosen from where the camera
+## is now (the nearest smooth move wins), what was shot lately (no repeats) and the fight (enemy near, time since
+## the last close-up). Orbit / wide shots continue from the current angle. Viewer input (RMB angle, X close-up)
+## changes what comes next. Transitions are 1.4 s blends; the shot that was on screen is the blend source.
+enum Shot { ORBIT, WIDE, OTS, SIDE, CLOSE, CHASE }
+const BLEND_S := 1.4
+var _blend_s := BLEND_S
+const SHOT_S := [6.0, 6.0, 9.0, 7.0, 3.8, 7.0]
+var _shot: int = Shot.ORBIT
+var _flip := 1.0 # side of the two-shots / close-up, picked when the shot starts
+var _shot_left := 0.0
+var _history: Array[int] = []
+var _held_close := false
+var _from := -1 # blend source shot, -1 = frozen snapshot in _from_rel
+var _from_flip := 1.0
+var _from_rel: Array = [Vector3.BACK, null, 45.0]
+var _mix := 1.0
+var _orbit_az := 0.4 # orbit / wide azimuth around the heading (0 = behind)
+var _orbit_spin := 0.25
+var _last_off := Vector3.BACK
+var _last_lens := 45.0
+var _rng := RandomNumberGenerator.new()
+## 12-19 user: no automatic close-ups here. X enters one and holds it; X again eases out into the next shot.
+const CLOSE_OUT_S := 2.5
+var close_scale := 1.0 # duration factor of a close-up started by X (held anyway)
 func toggle_close() -> void:
-	if _close_w > 0.5:
-		close_force = -1
-		close_scale = maxf(0.0, close_scale - 0.35)
+	if _shot == Shot.CLOSE and _mix > 0.5:
+		_held_close = false
+		_next_shot()
+		_blend_s = CLOSE_OUT_S
 	else:
-		close_force = 1
-		close_scale = minf(2.5, close_scale + 0.35)
+		_start(Shot.CLOSE, _best_flip(Shot.CLOSE))
+		_held_close = true
 
 func set_bias(b: Vector2, instant := false) -> void:
 	bias = Vector2(b.x, clampf(b.y, -1.2, 1.2))
@@ -43,8 +64,100 @@ var _rival_dir := Vector3.FORWARD
 var _sep := 0.0
 var _rw := 0.0 # rival weight: 0 = no enemy worth framing
 
-static func _win(p: float, a: float, b: float, c: float, d: float) -> float:
-	return smoothstep(a, b, p) * (1.0 - smoothstep(c, d, p))
+var _height := 20.0
+var _t := 0.0
+var _rush := 0.0
+
+## Camera offset from the player, look target relative to the player (null = lead-the-motion solo framing) and lens.
+func _geom(shot: int, flip: float) -> Array:
+	var height := _height
+	match shot:
+		Shot.ORBIT, Shot.WIDE:
+			var wide := 1.0 if shot == Shot.WIDE else 0.0
+			var az := _heading + _orbit_az
+			var elev := lerpf(0.18 + 0.36 * cos(_t * 0.58 + 0.85) - 0.58 * _pitch, 0.45 - 0.25 * _pitch, wide)
+			var r := lerpf(height * (2.65 + 0.55 * _pace + 0.24 * sin(_t * 0.76)), height * (9.5 + _pace), wide)
+			return [Vector3(sin(az) * cos(elev), sin(elev), cos(az) * cos(elev)) * r, null, 42.0 + 6.0 * _pace + 4.0 * _rush + 5.0 * wide]
+		Shot.CLOSE: # front three-quarter on the player
+			var caz := _heading + PI + 0.8 * flip
+			return [Vector3(sin(caz) * cos(0.12), sin(0.12), cos(caz) * cos(0.12)) * height * 1.55, Vector3.UP * height * 0.12, 30.0]
+	var d := _rival_dir
+	var side := d.cross(Vector3.UP).normalized() * flip
+	if side.is_zero_approx(): side = Vector3.RIGHT
+	if shot == Shot.CHASE: # 12-19 user: high behind the player toward the enemy, both in frame
+		return [(-d + Vector3.UP * 0.55).normalized() * height * (6.0 + 1.5 * _pace), d * minf(_sep * 0.35, height * 8.0), 48.0]
+	if shot == Shot.OTS:
+		return [(-d + side * 0.55 + Vector3.UP * 0.3).normalized() * height * (3.4 + 1.2 * _pace), d * minf(_sep * 0.3, height * 5.0), 46.0 + 4.0 * _pace]
+	var span := clampf(_sep * 0.8, height * 4.0, 1000.0)
+	return [side * span + d * _sep * 0.45 + Vector3.UP * span * 0.22, d * _sep * 0.5, 52.0]
+
+func _best_flip(shot: int) -> float:
+	if shot in [Shot.ORBIT, Shot.WIDE, Shot.CHASE]: return 1.0
+	return 1.0 if _last_off.angle_to(_geom(shot, 1.0)[0]) <= _last_off.angle_to(_geom(shot, -1.0)[0]) else -1.0
+
+func _start(shot: int, flip: float) -> void:
+	if _mix < 1.0: # mid-blend: freeze what is on screen as the new source
+		_from = -1
+		_from_rel = [_last_off, null, _last_lens]
+	else:
+		_from = _shot
+		_from_flip = _flip
+	if shot in [Shot.ORBIT, Shot.WIDE] and _shot not in [Shot.ORBIT, Shot.WIDE]:
+		# continue from the current angle, keep turning the way the camera already sits relative to the tail
+		_orbit_az = angle_difference(_heading, atan2(_last_off.x, _last_off.z))
+		_orbit_spin = absf(_orbit_spin) * (-1.0 if _orbit_az > 0.0 else 1.0)
+	_shot = shot
+	_flip = flip
+	_mix = 0.0
+	_swing_sign.clear()
+	_held_close = false
+	_shot_left = SHOT_S[shot] * (close_scale if shot == Shot.CLOSE else 1.0) * _rng.randf_range(0.8, 1.25)
+	_history.push_front(shot)
+	if _history.size() > 3: _history.pop_back()
+
+func _next_shot() -> void:
+	var best: int = Shot.ORBIT
+	var best_flip := 1.0
+	var best_cost := INF
+	var near := smoothstep(1300.0, 750.0, _sep)
+	for shot in Shot.values():
+		if shot in [Shot.OTS, Shot.SIDE, Shot.CHASE] and _rw < 0.5: continue
+		if shot in [Shot.ORBIT, Shot.WIDE] and _rw >= 0.5: continue # 12-19 user: enemy around - no shots staring at the player
+		if shot == Shot.SIDE and near < 0.3: continue
+		if shot == Shot.CLOSE: continue # only by X
+		var flip := _best_flip(shot)
+		var orbiting: bool = shot in [Shot.ORBIT, Shot.WIDE] and _shot not in [Shot.ORBIT, Shot.WIDE]
+		# continuity: the smallest camera move (orbit / wide pick up from the current angle, so they barely move)
+		var cost: float = 0.15 if orbiting else _last_off.angle_to(_geom(shot, flip)[0]) / PI * 1.2
+		if shot == _shot: cost += 2.0
+		elif _history.size() > 1 and shot == _history[1]: cost += 0.7
+		match shot:
+			Shot.WIDE: cost += 0.3
+			Shot.OTS: cost -= 0.6
+			Shot.SIDE: cost -= 0.5 * near
+		cost += _rng.randf() * 0.35
+		if cost < best_cost:
+			best_cost = cost
+			best = shot
+			best_flip = flip
+	_start(best, best_flip)
+
+## Blend two camera offsets around the player in azimuth / elevation / distance. Vector3.slerp of near-opposite
+## offsets picks a different way round from frame to frame (the camera jumps); here the azimuth gap is tracked
+## continuously per key from the blend's first frame (unwrapped), so the way round can never flip.
+var _swing_sign := {}
+func _swing(a: Vector3, b: Vector3, w: float, key: int) -> Vector3:
+	var la := a.length()
+	var lb := b.length()
+	if la < 0.0001 or lb < 0.0001: return a.lerp(b, w)
+	var diff := angle_difference(atan2(a.x, a.z), atan2(b.x, b.z))
+	if _swing_sign.has(key):
+		var prev: float = _swing_sign[key]
+		diff = prev + angle_difference(prev, diff)
+	_swing_sign[key] = diff
+	var az := atan2(a.x, a.z) + diff * w
+	var el := lerpf(asin(clampf(a.y / la, -1.0, 1.0)), asin(clampf(b.y / lb, -1.0, 1.0)), w)
+	return Vector3(sin(az) * cos(el), sin(el), cos(az) * cos(el)) * lerpf(la, lb, w)
 
 func _pick_rival(center: Vector3, rivals: Array) -> Node3D:
 	var best: Node3D = null
@@ -87,72 +200,44 @@ func step(camera: Camera3D, player, tick: int, hz: int, cut := false, rivals: Ar
 	var rival_follow := 1.0 if cut else 1.0 - exp(-dt * 1.8)
 	if _rival != null:
 		var to: Vector3 = _rival.global_position - center
-		_rival_dir = to.normalized() if cut else _rival_dir.slerp(to.normalized(), rival_follow).normalized()
+		_rival_dir = to.normalized() if cut or _rw < 0.01 else _rival_dir.slerp(to.normalized(), rival_follow).normalized()
 		_sep = to.length() if cut else lerpf(_sep, to.length(), rival_follow)
 	_rw = lerpf(_rw, 1.0 if _rival != null else 0.0, 1.0 if cut else 1.0 - exp(-dt * 1.2))
 
-	# Ease past the tail between broadside passes. At speed, drop back
-	# towards the wake and open the lens slightly to give room to manoeuvre.
-	# Alternate a wide establishing pass and a shorter pullback. Use the
-	# movie clock so a restart or change of playback speed keeps the same shot.
-	var phase := fmod(t, 26.0)
-	var far_pass := smoothstep(2.2, 6.2, phase) * (1.0 - smoothstep(8.6, 12.1, phase))
-	var side_pass := smoothstep(15.0, 18.2, phase) * (1.0 - smoothstep(20.0, 23.1, phase))
-	var wide := far_pass + side_pass
-	var sweep := sin(t * 0.39 + 0.58)
-	var azimuth := _heading + sweep * lerpf(1.88, 1.18, _pace)
-	var elevation := 0.18 + 0.36 * cos(t * 0.58 + 0.85) - 0.58 * _pitch
-	elevation = lerpf(elevation, 0.45 - 0.25 * _pitch, far_pass)
-	var boom := Vector3(sin(azimuth) * cos(elevation), sin(elevation), cos(azimuth) * cos(elevation))
-	var radius := height * (2.65 + 0.55 * _pace + 0.24 * sin(t * 0.76))
-	radius = lerpf(radius, height * (9.5 + _pace), far_pass)
-	radius = lerpf(radius, height * (6.0 + _pace), side_pass)
-	var offset := boom * radius
-	var focus_shift := _lead
-	var solo_focus := true
-
-	# 32 s cycle on the movie clock: over-the-shoulder two-shot -> solo orbit -> close-up -> side two-shot.
-	# The side alternates each cycle; two-shots fade out when no enemy is near.
-	var cyc := fmod(t, 32.0)
-	var flip := 1.0 if int(t / 32.0) % 2 == 0 else -1.0
-	var near := smoothstep(1300.0, 750.0, _sep)
-	var ots := (_win(cyc, -1.0, 0.0, 8.0, 10.5) + _win(cyc, 29.5, 32.0, 40.0, 41.0)) * _rw
-	var side2 := _win(cyc, 20.5, 22.5, 28.0, 29.5) * _rw
-	ots += side2 * (1.0 - near) # too far apart for a side shot: stay over the shoulder
-	side2 *= near
-	var half := 1.4 * close_scale # scale 1 = exactly the original window
-	var scheduled := _win(cyc, 17.0 - half, 18.0 - half, 18.0 + half, 19.0 + half) if close_scale > 0.05 else 0.0
-	if close_force == -1 and scheduled <= 0.0: close_force = 0 # the skipped window is over
-	var want := 1.0 if close_force == 1 else (0.0 if close_force == -1 else scheduled)
-	_close_w = want if cut else move_toward(_close_w, want, dt * 2.0) # faster than the schedule's ramps: untouched = original curve
-	var close := _close_w
-	var lens := 42.0 + 6.0 * _pace + 4.0 * rush + 5.0 * wide
-	if ots + side2 > 0.001:
-		var d := _rival_dir
-		var side := d.cross(Vector3.UP).normalized() * flip
-		if side.is_zero_approx(): side = Vector3.RIGHT
-		var r := height * (3.4 + 1.2 * _pace)
-		var ots_off := (-d + side * 0.55 + Vector3.UP * 0.3).normalized() * r
-		var ots_focus := d * minf(_sep * 0.3, height * 5.0)
-		var span := clampf(_sep * 0.8, height * 4.0, 1000.0)
-		var side_off := side * span + d * _sep * 0.45 + Vector3.UP * span * 0.22
-		var side_focus := d * _sep * 0.5
-		offset = offset.slerp(ots_off, ots)
-		offset = offset.slerp(side_off, side2)
-		var lead_world := _lead.slide(offset.normalized()) * minf(height * (1.0 + 1.6 * wide), radius * 0.36)
-		focus_shift = lead_world.lerp(ots_focus, ots).lerp(side_focus, side2)
-		solo_focus = false
-		lens = lerpf(lens, 46.0 + 4.0 * _pace, ots)
-		lens = lerpf(lens, 52.0, side2)
-	if close > 0.001: # brief front three-quarter close-up on the player
-		var caz := _heading + PI + 0.8 * flip
-		var close_off := Vector3(sin(caz) * cos(0.12), sin(0.12), cos(caz) * cos(0.12)) * height * 1.55
-		offset = offset.slerp(close_off, close)
-		if solo_focus:
-			focus_shift = _lead.slide(offset.normalized()) * minf(height * (1.0 + 1.6 * wide), radius * 0.36)
-			solo_focus = false
-		focus_shift = focus_shift.lerp(Vector3.UP * height * 0.12, close)
-		lens = lerpf(lens, 30.0, close)
+	_height = height
+	_t = t
+	_rush = rush
+	if cut: # tick 0 / lap restart / teleport: same opening every time
+		_rng.seed = 7
+		_shot = Shot.ORBIT
+		_history.clear()
+		_held_close = false
+		_mix = 1.0
+		_orbit_az = 0.6
+		_orbit_spin = 0.25
+		_shot_left = 0.0 if _rw > 0.5 else SHOT_S[Shot.ORBIT] # enemy around: open on a two-shot
+	_orbit_az += _orbit_spin * dt
+	if absf(_orbit_az) > 1.9: _orbit_spin = -signf(_orbit_az) * absf(_orbit_spin) # sweep back toward the tail
+	_shot_left -= dt
+	var found := _shot in [Shot.ORBIT, Shot.WIDE] and _rw > 0.6 and not cut # an enemy turned up: leave the solo shot
+	var lost := _shot in [Shot.OTS, Shot.SIDE, Shot.CHASE] and (_rw < 0.3 or (_shot == Shot.SIDE and _sep > 1500.0))
+	if lost or found or (_shot_left <= 0.0 and not _held_close):
+		_next_shot()
+		if lost or found: _blend_s = 3.0 # enemy gone: ease out of the two-shot slowly
+	_mix = 1.0 if cut else minf(1.0, _mix + dt / _blend_s)
+	if _mix >= 1.0: _blend_s = BLEND_S
+	var w := smoothstep(0.0, 1.0, _mix)
+	var cur := _geom(_shot, _flip)
+	var src: Array = _geom(_from, _from_flip) if _from >= 0 else _from_rel
+	if w >= 1.0: _swing_sign.clear()
+	var offset: Vector3 = cur[0] if w >= 1.0 else _swing(src[0], cur[0], w, 0)
+	_last_off = offset
+	var wide := (1.0 if _shot in [Shot.WIDE, Shot.SIDE] else 0.0) * w + (1.0 if _from in [Shot.WIDE, Shot.SIDE] else 0.0) * (1.0 - w)
+	var lens: float = lerpf(src[2], cur[2], w)
+	_last_lens = lens
+	# Look targets: null = solo framing, resolved once the final axis is known.
+	var focus_cur = cur[1]
+	var focus_src = src[1] if w < 1.0 else null
 	_bias = bias if cut else _bias.lerp(bias, 1.0 - exp(-dt * 2.0))
 	_rig = Basis.IDENTITY
 	_aim = 0.0 if cut else move_toward(_aim, 0.0, dt / AIM_BACK_S)
@@ -178,7 +263,10 @@ func step(camera: Camera3D, player, tick: int, hz: int, cut := false, rivals: Ar
 	_clearance = limit if cut or limit < _clearance else lerpf(_clearance, limit, maxf(1.0 - exp(-dt * 2.2), height * dt * (1.6 + 1.8 * wide) / maxf(1.0, limit - _clearance)))
 	var axis := offset.normalized()
 	var eye := center + axis * _clearance
-	var focus := center + (_lead.slide(axis) * minf(height * (1.0 + 1.6 * wide), _clearance * 0.36) if solo_focus else focus_shift)
+	var solo: Vector3 = _lead.slide(axis) * minf(height * (1.0 + 1.6 * wide), _clearance * 0.36)
+	var f_cur: Vector3 = solo if focus_cur == null else focus_cur
+	var f_src: Vector3 = (solo if focus_src == null else focus_src) if w < 1.0 else f_cur
+	var focus := center + f_src.lerp(f_cur, w)
 	if _aim > 0.0: # turn the look with the rig, fading out: the handoff matches the dragged view
 		focus = center + Basis(Quaternion.IDENTITY.slerp(_rig.get_rotation_quaternion(), smoothstep(0.0, 1.0, _aim))) * (focus - center)
 	# 12-19 user: with a dragged angle, never a shot with neither the player nor the enemy - if both are out of
