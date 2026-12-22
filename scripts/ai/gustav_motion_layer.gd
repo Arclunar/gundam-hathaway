@@ -215,6 +215,14 @@ func _spring_velocity(x: Vector3, v: Vector3, target: Vector3, f: float, z: floa
 	v += (w * w * (target - x) - 2.0 * z * w * v) * dt
 	return v
 
+## 12-22 perf: far-body suits (immersive_suit_lod.gd) hold the overlay still; it picks up without a jolt.
+func set_far(far: bool) -> void:
+	if _stopped: return
+	set_physics_process(not far)
+	_has_last = false
+	_bazooka_shots = -1
+	_gren_shots = -1
+
 func _physics_process(delta: float) -> void:
 	if skel == null or not is_instance_valid(skel) or delta <= 0.0: return
 	if body.get("alive") == false:

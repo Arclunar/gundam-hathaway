@@ -107,7 +107,7 @@ static func setup(testbed: Node) -> void:
 	n.process_mode = Node.PROCESS_MODE_ALWAYS
 	current = n
 	testbed.add_child(n)
-	if mode != "play" and "--record" in args and testbed.simulation_mode: n.start_recording()
+	if mode != "play" and ("--record" in args or "--record" in testbed.launch_args) and testbed.simulation_mode: n.start_recording() # launch_args: the sortie menu's choice
 
 func start_recording() -> void:
 	if mode != "": return

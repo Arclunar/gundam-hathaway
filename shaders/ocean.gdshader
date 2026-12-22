@@ -457,7 +457,20 @@ void vertex() {
 	}
 }
 
+// 12-22 immersive city: no sea under the land (x0, z0, x1, z1; all zero = off). Its south edge is the curved shore
+// in shore_tex (z in metres over x = -4950..4950). Surf along it.
+uniform vec4 land_rect = vec4(0.0);
+uniform sampler2D shore_tex : filter_linear, repeat_disable;
+
 void fragment() {
+	float surf = 0.0;
+	if (land_rect.z > land_rect.x) {
+		float shore = texture(shore_tex, vec2(world_pos.x / 9900.0 + 0.5, 0.5)).r;
+		vec2 out_d = max(max(land_rect.xy - world_pos.xz, world_pos.xz - vec2(land_rect.z, shore)), vec2(0.0));
+		float off_shore = length(out_d);
+		if (off_shore <= 0.0) discard;
+		surf = off_shore;
+	}
 	float dist = length(CAMERA_POSITION_WORLD - world_pos);
 	float fade = 1.0 / (1.0 + dist * detail_fade);
 	float t = wave_time;
@@ -629,6 +642,12 @@ void fragment() {
 	if (fft_enabled) foam = fft_sample.w * 0.35 * (1.0 - aerial_detail);
 
 	ALBEDO = mix(ALBEDO, foam_color * 0.65, foam);
+	if (surf > 0.0 && surf < 90.0) { // foam lines rolling in on the beach and the quay
+		float ragged = _vnoise(world_pos.xz * 0.06) * 22.0 + _vnoise(world_pos.xz * 0.31) * 7.0;
+		float roll = 0.5 + 0.5 * sin((surf + ragged) * 0.16 + wave_time * 0.9);
+		float foam = smoothstep(0.72, 1.0, roll) * (1.0 - surf / 90.0) + smoothstep(16.0, 0.0, surf + ragged * 0.4);
+		ALBEDO = mix(ALBEDO, foam_color, clamp(foam, 0.0, 1.0) * 0.7);
+	}
 	ALBEDO *= scene_gain;
 	ROUGHNESS = mix(mix(roughness_sea, 0.18, surface_detail) + water_detail * 0.035 + foam * 0.5, 1.0, horizon);
 	if (fft_enabled) ROUGHNESS = clamp(sqrt(ROUGHNESS * ROUGHNESS + fft_sample.z * 0.2), 0.08, 1.0);

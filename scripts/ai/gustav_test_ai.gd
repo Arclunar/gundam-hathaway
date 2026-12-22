@@ -36,6 +36,8 @@ func _aim_pos() -> Vector3:
 	if not is_instance_valid(observed_target): return global_position
 	return _lag_pos + _suppress_offset * global_position.distance_to(_lag_pos) if suppressed_left > 0.0 else _lag_pos
 
+const SuitLod := preload("res://scripts/immersive/immersive_suit_lod.gd")
+
 # Standby units only build their visual tree. No group, Game registration,
 # physics shape, audio, squad or AI exists until the wave activates them.
 var standby := false
@@ -58,6 +60,7 @@ func finish_visual_step() -> bool:
 	if _visual_step == 2:
 		_bind_visual(_standby_model)
 		_standby_model = null
+		SuitLod.warm(self)
 		_visual_step = 0
 	return true
 
@@ -77,6 +80,7 @@ func activate_enemy() -> void:
 	damaged.connect(_on_suppress_hit)
 	gun_fired.connect(func(): gun_shots += 1)
 	preload("res://scripts/ai/gustav_motion_layer.gd").attach(self) # GUS-M1 视觉动作层（美术师）：移动扰动 / 看目标 / 受击 / 惯性 / 后坐
+	SuitLod.attach(self)
 
 # Share only during one synchronous decision. Other actors can change
 # the scene before the next decision, even in the same physics tick.
@@ -88,6 +92,18 @@ func incoming_missiles() -> Array[Node]:
 	if not _in_decision: return super.incoming_missiles()
 	if _incoming_snapshot == null: _incoming_snapshot = super.incoming_missiles()
 	return _incoming_snapshot
+
+## A suit beyond SuitLod.TINY_M thinks and steers every second tick (with the time it is owed) and glides in between.
+var far_tick := false
+var _owed := 0.0
+func _physics_process(delta: float) -> void:
+	_owed += delta
+	if far_tick and alive and not is_carried() and not saber_active() and (Engine.get_physics_frames() + policy_seed) % 2 == 0:
+		global_position += fm.velocity * delta
+		return
+	var step := _owed
+	_owed = 0.0
+	super._physics_process(step)
 
 func _think(delta: float) -> void:
 	_in_decision = true

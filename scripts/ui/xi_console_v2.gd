@@ -758,7 +758,11 @@ func _transmission() -> void:
 	if paired:
 		_message.draw_line(c-Vector2(144,0),c+Vector2(144,0),Color("414976"),1.0,true)
 	if detail:
-		_message_line(transmission,38.0 if paired else 7.0,22,326.0,Color("e0e7ff"))
+		var half := transmission.length()/2
+		if paired and _font.get_string_size(transmission,HORIZONTAL_ALIGNMENT_LEFT,-1,18).x>326.0: # long mission text: two lines
+			_message_line(transmission.left(half),30.0,19,340.0,Color("e0e7ff"))
+			_message_line(transmission.substr(half),58.0,19,310.0,Color("e0e7ff"))
+		else: _message_line(transmission,38.0 if paired else 7.0,22,326.0,Color("e0e7ff"))
 	_message.draw_line(c+Vector2(-86,86),c+Vector2(86,86),ink,2.0,true)
 
 func _message_line(line:String, y:float, px:int, width:float, ink:Color) -> void:

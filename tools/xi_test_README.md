@@ -35,7 +35,7 @@
 
 # v1 测试版说明（2026-12-05）
 
-入口（工程根目录）：`xi_test_flight.cmd`（Simulation 单机），`xi_test_combat.cmd`（+2 台会攻击的古斯塔夫，柯西无敌）。`xi_test.cmd` 为 Classic 对照。
+入口（12-20 起在 `launch_test/` 文件夹；沉浸战场在 `launch_immersive/immersive_combat.cmd`，海滨城市剧情模式在 `launch_immersive/immersive_city.cmd`，`--story-seed N` 复现某个剧情）：`xi_test_flight.cmd`（Simulation 单机），`xi_test_combat.cmd`（+2 台会攻击的古斯塔夫，柯西无敌）。`xi_test.cmd` 为 Classic 对照。
 
 Simulation 键位：
 | 操作 | 键 |

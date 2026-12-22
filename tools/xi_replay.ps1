@@ -19,5 +19,5 @@ $recorded = @(Get-Content -LiteralPath $argsFile -Encoding UTF8 | Where-Object {
 $launchArgs = @('--') + $recorded + @('--replay', $File)
 Write-Host "回放：$([IO.Path]::GetFileNameWithoutExtension($File))  · 自动循环 · F7 从头播放 · F1 驾驶舱/机外 · C 电影跟拍/返回跟随 · V 自由相机/返回跟随 · P 暂停 · [ ] 速度 · F10 退出"
 if ($DryRun) { @{arguments=$launchArgs} | ConvertTo-Json -Compress; exit 0 }
-& (Join-Path $projectRoot 'xi_test.cmd') @launchArgs
+& (Join-Path $projectRoot 'launch_test\xi_test.cmd') @launchArgs
 exit $LASTEXITCODE

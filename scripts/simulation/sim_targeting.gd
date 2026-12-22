@@ -26,7 +26,7 @@ func visible_hostiles(player) -> Array:
 				if is_instance_valid(rider) and rider!=unit: excluded.append(rider.get_rid())
 		query.exclude=excluded
 		if not space.intersect_ray(query).is_empty(): continue # occluded
-		if preload("res://scripts/combat/smoke_screen.gd").blocks(player.global_position, unit.global_position): continue # 12-19: intercept smoke
+		if preload("res://scripts/combat/smoke_screen.gd").blocks_units(player, unit): continue # 12-19: intercept smoke
 		result.append(unit)
 	result.sort_custom(func(a, b): return a.global_position.distance_squared_to(player.global_position) < b.global_position.distance_squared_to(player.global_position))
 	return result

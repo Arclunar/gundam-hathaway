@@ -9,6 +9,7 @@ var _side := 1.0
 var _dodge := 0.0
 var _flare := 0.0
 var _secondary := 0.0
+const MISSILE_RANGE := 3000.0 # 12-20 user: ordinary missiles (slight guidance) only inside 3 km
 const FUNNEL_RESERVE := 12 # 12-19 user: Penelope keeps these funnels for attacking, not intercepting
 var _cooling := false
 var _travel := false
@@ -18,6 +19,9 @@ var _burst_wait := 0.0
 var _icpt_idle := 0.0
 var _flak_wait := 0.0
 var _run_out := false
+## 12-22 immersive city story: hold / patrol point (see BanditAI.hold_point). INF = off.
+var hold_point := Vector3.INF
+var hold_radius := 0.0
 
 func _choose(p: PlayerController, sim: bool) -> void:
 	var best := -INF
@@ -26,6 +30,7 @@ func _choose(p: PlayerController, sim: bool) -> void:
 	for candidate in Game.live_hostiles_of(p):
 		var unit := candidate as FlightBody
 		if not is_instance_valid(unit) or not unit.alive or unit.is_unlockable(): continue
+		if hold_point.is_finite() and unit.global_position.distance_to(hold_point) > hold_radius: continue
 		var offset: Vector3 = unit.global_position - here
 		var score := 1.5 / (1.0 + offset.length() / 850.0)
 		score += 0.55 * p.forward().dot(offset.normalized())
@@ -134,9 +139,9 @@ func sample(p: PlayerController, dt: float, sim := true):
 			state = "规避" if danger else ("高速脱离" if _run_out else "高速突击")
 			cmd.cruise = true
 			cmd.boost = true
-		var aligned := p.forward().dot(face)
+		var gun_aligned := p.forward().dot(offset.normalized()) # rifle / vulcan: at the target, not where we steer (run-out faces away)
 		if visible and p.lock.target == target and not low and _avoid.is_zero_approx():
-			var good := aligned > (0.998 if mounted else 0.96)
+			var good := gun_aligned > (0.998 if mounted else 0.96)
 			cmd.primary_held = good and (mounted or not recovering)
 			if sim and not mounted:
 				if p.combat.mode == p.combat.Mode.BURST and cmd.primary_held and _burst_wait <= 0.0:
@@ -146,27 +151,41 @@ func sample(p: PlayerController, dt: float, sim := true):
 					cmd.primary_held = false
 					cmd.primary_released = true
 			var pen := sim and p.profile.id == SuitProfile.Id.PENELOPE
-			if pen and _secondary <= 0.0 and p.lock.is_locked() and not _run_out: # 12-19 user: Penelope leads with homing funnels
-				if aligned > 0.5 and p.skirt_funnels_left > 0: # they home - ~60 deg off the nose is enough
-					cmd.funnel_pressed = true
-					_secondary = 3.5
-				elif aligned > 0.90 and distance < 600.0 and p.salvo_charges > 0: # straight rounds only point-blank, head-on
-					cmd.missile_salvo = true
-					_secondary = 3.5
-			elif aligned > 0.90 and _secondary <= 0.0 and p.lock.is_locked():
-				if mounted: cmd.missile_single = true
-				elif not gustav:
-					cmd.missile_salvo = not sim or p.salvo_charges > 0
+			if pen and _secondary <= 0.0 and p.lock.is_locked() and not _run_out: # missiles launch omnidirectionally - no nose check
+				# 12-20 user: no fixed order - pick per launch. Close / flying straight: the fast salvo leaves no time to
+				# dodge; far / crossing hard: homing funnels. Randomised so the mix stays unpredictable.
+				var can_funnel: bool = p.skirt_funnels_left > 0
+				var can_salvo: bool = p.salvo_charges > 0 and distance < MISSILE_RANGE
+				if can_funnel or can_salvo:
+					var crossing: float = target.velocity.slide(face).length() / maxf(target.velocity.length(), 1.0)
+					var salvo_odds := clampf(1.2 - distance / 2500.0 - 0.4 * crossing, 0.1, 0.9)
+					cmd.missile_salvo = can_salvo and (not can_funnel or randf() < salvo_odds)
 					cmd.funnel_pressed = not cmd.missile_salvo
-				_secondary = 3.5
+					_secondary = randf_range(2.5, 4.5)
+			elif _secondary <= 0.0 and p.lock.is_locked():
+				var ahead := gun_aligned > 0.90 # 12-20 user: Xi / Gustav ordinary missiles fire forward - nose on the target
+				if mounted: cmd.missile_single = ahead and distance < MISSILE_RANGE
+				elif not gustav:
+					var charged: bool = not sim or p.salvo_charges > 0
+					cmd.missile_salvo = charged and ahead and distance < MISSILE_RANGE
+					cmd.funnel_pressed = not charged
+				if cmd.missile_single or cmd.missile_salvo or cmd.funnel_pressed: _secondary = 3.5
 			if p.profile.id == SuitProfile.Id.PENELOPE:
 				cmd.shield_held = sim and good and recovering and p.mega_cd_left <= 0.0
 			else:
 				cmd.shield_held = danger and not mounted
-			cmd.vulcan_held = not mounted and aligned > 0.98 and distance < 240.0 and not danger
+			cmd.vulcan_held = not mounted and gun_aligned > 0.98 and distance < 240.0 and not danger
+	elif hold_point.is_finite():
+		state = "警戒"
+		var to := hold_point - here
+		var flat := Vector3(to.x, 0.0, to.z)
+		if flat.length() < 650.0: to = flat.cross(Vector3.UP).normalized() * 600.0 - flat * 0.5 + Vector3.UP * to.y
+		wanted = to.normalized() * 160.0
+		face = wanted.normalized()
 	else:
 		state = "搜索"
-		face = p.forward().rotated(Vector3.UP, 0.4)
+		# 12-22 user: no enemy left -> hold the heading level and coast to a stop (it used to spin in place)
+		face = Vector3(p.forward().x, 0.0, p.forward().z).normalized() if absf(p.forward().y) < 0.99 else Vector3.FORWARD
 		cmd.brake = v.length() > 30.0
 	if sim and not gustav and p.has_method("intercepting"): _missile_defense(p, cmd, contacts, urgency, dt)
 	if low or not _avoid.is_zero_approx():

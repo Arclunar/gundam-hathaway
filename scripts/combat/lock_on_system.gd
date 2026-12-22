@@ -324,7 +324,7 @@ func is_locked() -> bool:
 	return tier() == Tier.LOCK and not _obscured(target)
 
 func _obscured(fb: FlightBody) -> bool:
-	return is_instance_valid(unit) and is_instance_valid(fb) and SmokeScreen.blocks(unit.global_position, fb.global_position)
+	return is_instance_valid(unit) and is_instance_valid(fb) and SmokeScreen.blocks_units(unit, fb)
 
 
 ## 光束步枪 / 火神炮的门禁（追踪及以上）。
@@ -393,7 +393,7 @@ func add_lock(fb: FlightBody) -> bool:
 		return false
 	if _tier_of(fb) == Tier.NONE:
 		return false
-	if SmokeScreen.blocks(unit.global_position, fb.global_position): return false
+	if SmokeScreen.blocks_units(unit, fb): return false
 	lock_group.append(fb)
 	_member(fb)
 	_add_cd = ADD_LOCK_COOLDOWN
@@ -452,7 +452,9 @@ func _physics_process(delta: float) -> void:
 	if unit == null or not is_instance_valid(unit) or not unit.alive:
 		return
 	_add_cd = maxf(_add_cd - delta, 0.0)
-	_refresh_candidates()
+	# 12-22 perf: an AI seeker re-scans (sight lines through smoke, cloud, city) every 4th tick, staggered; the player's every tick.
+	if unit.is_player or (Engine.get_physics_frames() + get_instance_id()) % 4 == 0: _refresh_candidates()
+	else: candidates = candidates.filter(func(c): return is_instance_valid(c) and c.alive and not c.is_unlockable())
 	_validate_group()
 	# 自动接战：**组空**时才发生，且受 `auto_engage_limit` 约束（轮 36）。
 	# `_set_main` 会把接战到的那个人的质量条清零，于是"接战到锁定"仍是完整的一轮 `lock_time`。
@@ -499,7 +501,7 @@ func _refresh_candidates() -> void:
 		var ang := Ballistics.angle_off_boresight(fwd, to)
 		if ang > seeker_half_angle:
 			continue
-		if SmokeScreen.blocks(unit.global_position, fb.global_position): # 12-19 user: no lock through smoke
+		if SmokeScreen.blocks_units(unit, fb): # 12-19 user: no lock through smoke
 			continue
 		scored.append({"unit": fb, "ang": ang, "dist": dist})
 	# 主排序键是"离机头瞄准线多近"，距离只作为次要权重 —— 这样玩家用机头选目标
@@ -703,7 +705,7 @@ func select_target(fb: FlightBody) -> bool:
 		return false
 	if unit.global_position.distance_to(fb.global_position) > seeker_range:
 		return false
-	if SmokeScreen.blocks(unit.global_position, fb.global_position): return false
+	if SmokeScreen.blocks_units(unit, fb): return false
 	if lock_group.has(fb):
 		_set_main_in_group(fb)
 		return true
@@ -808,7 +810,7 @@ func target_quality_of(fb: FlightBody) -> float:
 	# 5) 干扰弹（C-3）
 	var qf := Q_FLARE if fb.flares_active() else 1.0
 	# All blast smoke interrupts acquisition and decays existing locks.
-	var qs := 0.0 if SmokeScreen.blocks(unit.global_position, fb.global_position) else 1.0
+	var qs := 0.0 if SmokeScreen.blocks_units(unit, fb) else 1.0
 
 	return clampf(qa * qd * qj * qb * qf * qs * quality_override, 0.0, 1.0)
 
@@ -920,7 +922,7 @@ func block_reason() -> String:
 	var dist := to.length()
 	if dist > lock_break_range():
 		return "超出锁定距离"
-	if SmokeScreen.blocks(unit.global_position, target.global_position):
+	if SmokeScreen.blocks_units(unit, target):
 		return "爆炸烟幕遮挡"
 	var ang := Ballistics.angle_off_boresight(unit.aim_forward(), to)
 	if ang > outer_deg:

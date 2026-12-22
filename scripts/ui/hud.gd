@@ -16,6 +16,7 @@ extends Control
 ## I 立场单独一条、单独配色（青蓝），因为它是**独立且不可恢复**的资源：
 ## 光束打上去机体不掉血但护盾在掉，玩家必须能从 HUD 上直接看出"盾还剩多少"。
 
+const SuitLod := preload("res://scripts/immersive/immersive_suit_lod.gd")
 const ThirdPersonHUD := preload("res://scripts/ui/third_person_hud.gd")
 
 const HUD := Color(0.58, 1.0, 0.74)
@@ -1030,6 +1031,13 @@ var _system_event_timer := 0.0
 
 
 var _cockpit_3d: Control
+var _notify_layer := Control.new()
+
+## Dual screen (F9): the open console whose message panel carries the mission notices, else null.
+func mission_console() -> Node:
+	var cinema = _cockpit_3d.get("xi_cinema") if is_instance_valid(_cockpit_3d) else null
+	var console = cinema.touch_console if is_instance_valid(cinema) else null
+	return console if is_instance_valid(console) and console.active and is_instance_valid(console.view) and console.view.film else null
 var radar_frame_visible := true
 
 func _ready() -> void:
@@ -1037,6 +1045,14 @@ func _ready() -> void:
 	guard_overlay.name = "MeleeGuardOverlay"
 	guard_overlay.z_index = 50
 	add_child(guard_overlay)
+	_notify_layer.name = "NotifyLayer" # above the cockpit frame, which used to cover the cards
+	_notify_layer.z_index = 40
+	_notify_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	resized.connect(_notify_layer.queue_redraw)
+	_notify_layer.draw.connect(func():
+		if _sim_player() and can_draw() and not perf_off.has("notify") and not Game.phase in [Game.Phase.WIN, Game.Phase.LOSE]:
+			notify.draw(_notify_layer, size, _font))
+	add_child(_notify_layer)
 	# 必须用 set_anchors_and_offsets_preset 而不是 set_anchors_preset：
 	# 后者会"保持控件当前视觉位置"，对尺寸为 0 的控件会把 offset 反算成 −1600/−900，
 	# size 依旧是 0，HUD 会全部挤在左上角。
@@ -1260,7 +1276,9 @@ func push_notice(text: String, seconds := 1.4) -> void:
 func _process(delta: float) -> void:
 	_time += delta
 	_tick_threat_card()
+	notify.missions_elsewhere = mission_console() != null
 	notify.tick(delta)
+	if notify.wants_redraw(delta): _notify_layer.queue_redraw()
 	_feed_guard_cards()
 	_flash += delta
 	_target_vitals.tick(lock.target if is_instance_valid(lock) else null, delta)
@@ -1310,7 +1328,52 @@ func _process(delta: float) -> void:
 	# ⚠️ 必须在 `queue_redraw()` **之前** —— 它自己会按需要再补一次重画。
 	_tick_magnifier_fade(delta)
 	_tick_magnifier(delta)
+	_tick_panels(delta)
 	queue_redraw()
+
+
+## 读数 / 雷达 / 武器 / 接触列表不需要每帧重画：单独一层，每秒 PANEL_HZ 次；准星和目标标记仍逐帧。
+## 这些面板函数经 `ink` 落笔：平时是 HUD 自己，画这一层时是 _panels。
+const PANEL_HZ := 20.0
+var ink: CanvasItem = self
+var _panels: Control
+var _panel_wait := 0.0
+var _panel_key: Array = []
+
+func _tick_panels(delta: float) -> void:
+	if _panels == null:
+		_panels = Control.new()
+		_panels.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_panels.show_behind_parent = true
+		_panels.draw.connect(_draw_panels)
+		add_child(_panels)
+	var third := uses_third_person_hud()
+	_panels.visible = can_draw() and is_instance_valid(player) and not perf_off.has("hud_draw") and Game.phase not in [Game.Phase.WIN, Game.Phase.LOSE] \
+		and (third or (_compact_cockpit() and player.profile.id != SuitProfile.Id.PSYCHO_ZAKU_TB))
+	var wb := get_node_or_null("WBlockSprite")
+	if wb != null: wb.visible = wb.visible and _panels.visible and not third
+	_panel_wait -= delta
+	var key := [_panels.visible, third, player, size]
+	if key == _panel_key and _panel_wait > 0.0: return
+	_panel_key = key
+	_panel_wait = 1.0 / PANEL_HZ
+	_panels.queue_redraw()
+
+
+func _draw_panels() -> void:
+	if not is_instance_valid(player): return
+	ink = _panels
+	if uses_third_person_hud():
+		ThirdPersonHUD.panels(self)
+	else:
+		_text_batch_begin()
+		_draw_speed_block()
+		_draw_altitude_block()
+		_draw_health_block()
+		_draw_weapon_block()
+		_draw_contact_list()
+		_text_batch_end()
+	ink = self
 
 
 # ============================================================ 绘制入口
@@ -1373,8 +1436,6 @@ func _draw_third_person() -> void:
 
 func _draw() -> void:
 	marker_layout.begin()
-	var wb := get_node_or_null("WBlockSprite")
-	if wb != null: wb.visible = false # PERF 12-11：弹仓块缓存贴图，本帧 weapons() 画到它时才重新显示
 	if perf_off.has("hud_draw"): return
 	_tq_depth = 0 # 上一帧若中途报错没走到 _text_batch_end，这里兜底，不让文字一直攒着不画
 	_tq.clear()
@@ -1386,7 +1447,6 @@ func _draw() -> void:
 		return
 	preload("res://scripts/ui/psycho_combat_overlay.gd").draw(self)
 	_draw_alarm_muted_tag()
-	if _sim_player() and not perf_off.has("notify"): notify.draw(self, size)
 	if uses_third_person_hud():
 		_draw_third_person()
 		return
@@ -1474,16 +1534,18 @@ func _draw() -> void:
 		_draw_lock_group()
 		_draw_radar()
 		_draw_model_tag()
-		_draw_speed_block()
+		var fixed := not _compact_cockpit() # 紧凑座舱的读数块在 _draw_panels 里低频重画
+		if fixed: _draw_speed_block()
 		# 批 2：高度带紧贴屏幕右缘，高度块的数值列已经让开了带宽
 		# （`UILayout.alt_value_right()`），所以这两块的先后不影响结果。
 		_draw_altitude_tape()
-		_draw_altitude_block()
-		_draw_health_block()
+		if fixed:
+			_draw_altitude_block()
+			_draw_health_block()
 		# 批 2：姿态仪**常驻**（屏幕中下偏左）。⚠️ 它挂在这个分支里、
 		# 但**与 `cursor_seen` 无关** —— 手柄玩家没有鼠标，挂在那个门后等于没有姿态仪。
 		_draw_attitude()
-		_draw_weapon_block()
+		if fixed: _draw_weapon_block()
 		# 第十六轮：左上角辅助驾驶状态 + 右上角敌机列表。
 		# ⚠️ 放在**这个分支里、但不依赖 `cursor_seen`** —— 手柄玩家没有鼠标，
 		# 而这两块恰恰是给手柄看的（详见 `_draw_assist_block` 的注释）。
@@ -1500,7 +1562,7 @@ func _draw() -> void:
 		# 位置由上面几块的实际高度决定，所以不会和它们叠在一起。
 		if Game.tutorial_mode:
 			_draw_tutorial_block(corner_y)
-		_draw_contact_list()
+		if fixed: _draw_contact_list()
 		_text_batch_end()
 		if _film_zoom_visible():
 			# Draw after batched world labels but keep the warning layer unobscured.
@@ -1635,6 +1697,7 @@ func _tick_magnifier(delta: float = 1.0 / 60.0) -> void:
 		return
 	var active := magnifier_active() and not perf_off.has("magnifier")
 	var film := active and _film_zoom_mode()
+	SuitLod.focus = lock.target.get_instance_id() if active else 0
 	var target_id := lock.target.get_instance_id() if film else 0
 	if target_id != _zoom_target_id:
 		_zoom_target_id = target_id
@@ -4530,7 +4593,7 @@ func _draw_contact_arrow(at: Vector2, world: Vector3, col: Color) -> void:
 	var a := atan2(local.x, local.y)
 	var v: Vector2 = CONTACT_ARROWS[posmod(int(round(a / (PI * 0.25))), 8)]
 	var side := Vector2(-v.y, v.x)
-	draw_colored_polygon(PackedVector2Array([
+	ink.draw_colored_polygon(PackedVector2Array([
 		at + v * 7.0, at - v * 4.0 + side * 4.5, at - v * 4.0 - side * 4.5]), col)
 
 
@@ -6961,8 +7024,8 @@ func _text_batch_end() -> void:
 	_tq_depth = maxi(_tq_depth - 1, 0)
 	if _tq_depth > 0 or _tq.is_empty(): return
 	_tq.sort_custom(func(a, b): return a[2] < b[2] or (a[2] == b[2] and a[4] < b[4]))
-	for q in _tq: draw_string_outline(_font, q[0], q[1], HORIZONTAL_ALIGNMENT_LEFT, -1, q[2], q[4], OUTLINE)
-	for q in _tq: draw_string(_font, q[0], q[1], HORIZONTAL_ALIGNMENT_LEFT, -1, q[2], q[3])
+	for q in _tq: ink.draw_string_outline(_font, q[0], q[1], HORIZONTAL_ALIGNMENT_LEFT, -1, q[2], q[4], OUTLINE)
+	for q in _tq: ink.draw_string(_font, q[0], q[1], HORIZONTAL_ALIGNMENT_LEFT, -1, q[2], q[3])
 	_tq.clear()
 
 func _text(pos: Vector2, s: String, fs: int, col: Color, weight := -1) -> void:
@@ -6970,9 +7033,9 @@ func _text(pos: Vector2, s: String, fs: int, col: Color, weight := -1) -> void:
 	if _tq_depth > 0:
 		_tq.append([pos, s, fs, col, UILayout.outline_for(weight)])
 		return
-	draw_string_outline(_font, pos, s, HORIZONTAL_ALIGNMENT_LEFT, -1, fs,
+	ink.draw_string_outline(_font, pos, s, HORIZONTAL_ALIGNMENT_LEFT, -1, fs,
 		UILayout.outline_for(weight), OUTLINE)
-	draw_string(_font, pos, s, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
+	ink.draw_string(_font, pos, s, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
 
 
 ## 右对齐：`pos.x` 是文本**右端**的位置。
@@ -6998,9 +7061,9 @@ func _text_center(pos: Vector2, s: String, fs: int, col: Color, weight := -1) ->
 	if _tq_depth > 0:
 		_tq.append([at, s, fs, col, UILayout.outline_for(weight)])
 		return
-	draw_string_outline(_font, at, s, HORIZONTAL_ALIGNMENT_LEFT, -1, fs,
+	ink.draw_string_outline(_font, at, s, HORIZONTAL_ALIGNMENT_LEFT, -1, fs,
 		UILayout.outline_for(weight), OUTLINE)
-	draw_string(_font, at, s, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
+	ink.draw_string(_font, at, s, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
 
 
 func _exit_tree() -> void:

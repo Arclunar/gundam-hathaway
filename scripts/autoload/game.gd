@@ -413,7 +413,9 @@ var _snap_tree: SceneTree = null
 var _snap_tick := -1
 var _snaps := {}
 var _snap_members := {}
-var _unit_tick := -1
+const UNIT_LIST_TICKS := 6
+var _unit_tick := -UNIT_LIST_TICKS
+var _unit_count := -1
 var _hostile_snaps := {}
 var _ally_snaps := {}
 
@@ -473,10 +475,14 @@ func live_allies_of(unit: Node3D) -> Array[Node3D]:
 
 
 func _cached_unit_list(unit: Node3D, cache: Dictionary, hostile: bool) -> Array[Node3D]:
+	# 12-22 perf: with 20 suits a rebuild per suit per tick was n^2. Reuse for UNIT_LIST_TICKS; a spawn or removal
+	# rebuilds at once and the dead are still pruned below on every read.
 	var tick := Engine.get_physics_frames()
-	if _unit_tick != tick:
+	if tick - _unit_tick >= UNIT_LIST_TICKS or tick < _unit_tick or units.size() != _unit_count:
 		_unit_tick = tick
-		cache.clear()
+		_unit_count = units.size()
+		_hostile_snaps.clear()
+		_ally_snaps.clear()
 	if not cache.has(unit):
 		var built: Array[Node3D] = []
 		for u: Node3D in units:
@@ -536,6 +542,7 @@ func reset() -> void:
 	phase = Phase.INTRO
 	player = null
 	units.clear()
+	_unit_count = -1
 	_locks.clear()
 	elapsed = 0.0
 	kills = 0
@@ -670,12 +677,14 @@ func register(unit: Node3D) -> void:
 	if unit == null or units.has(unit):
 		return
 	units.append(unit)
+	_unit_count = -1 # rebuild the cached lists
 	unit.tree_exiting.connect(_on_unit_exiting.bind(unit), CONNECT_ONE_SHOT)
 	unit_spawned.emit(unit)
 
 
 func _on_unit_exiting(unit: Node3D) -> void:
 	units.erase(unit)
+	_unit_count = -1
 	_locks.erase(unit.get_instance_id())
 
 

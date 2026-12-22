@@ -4,6 +4,8 @@ const COCKPIT = preload("res://scripts/ui/cockpit_readouts.gd")
 class Readout extends RefCounted:
 	var player:PlayerController
 	var size:=Vector2(1600,900)
+	var ink:
+		get: return self
 	var _font:Font=ThemeDB.fallback_font
 	var texts:Array[String]=[]
 	var fills:Array[Rect2]=[]

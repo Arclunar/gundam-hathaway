@@ -104,6 +104,6 @@ if ($Penelope) { $launchArgs+='--penelope' } # 12-11: Penelope as the player sui
 if ($Arizeus) { $launchArgs+='--player-arizeus' }
 if ($Record) { $launchArgs+='--record' } # 12-11: record for replay (xi_replay.cmd)
 Write-Host "启动：$(if ($GustavPlayer) {'古斯塔夫00'} elseif ($Penelope) {'佩涅罗佩'} elseif ($Arizeus) {'阿利宙斯'} else {'柯西'}) vs $EnemyCount 台 $EnemyType$(if ($EnemyType2 -ne 'NONE' -and [int]$EnemyCount2 -gt 0) {" + $EnemyCount2 台 $EnemyType2"}) / $Map / 难度 $Difficulty / 模式 $TestMode"
-if ($DryRun) { @{entry=(Join-Path $projectRoot 'xi_test.cmd');arguments=$launchArgs;project=$projectRoot} | ConvertTo-Json -Compress; exit 0 }
-& (Join-Path $projectRoot 'xi_test.cmd') @launchArgs
+if ($DryRun) { @{entry=(Join-Path $projectRoot 'launch_test\xi_test.cmd');arguments=$launchArgs;project=$projectRoot} | ConvertTo-Json -Compress; exit 0 }
+& (Join-Path $projectRoot 'launch_test\xi_test.cmd') @launchArgs
 exit $LASTEXITCODE

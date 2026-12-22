@@ -3,8 +3,12 @@ extends Control
 signal depart(args: PackedStringArray)
 const V := preload("res://scripts/ui/menu_visuals.gd")
 const Config := preload("res://scripts/testbed/combat_launch_config.gd")
-const PAGES := ["选择自机", "敌机编组", "作战环境", "试飞设置"]
+const PAGES := ["选择自机", "敌机编组", "作战环境", "作战规则", "试飞设置"]
 const PLAYERS := ["XI", "PENELOPE", "GUSTAV00", "ARIZEUS"]
+## 12-20 user: one entry for Xi / Penelope / Gustav tests - the custom-launcher options live here too.
+const RULES := ["难度", "测试模式", "第二种敌机", "第二种数量", "自动录制"]
+const DIFFICULTIES := ["EASY", "NORMAL", "HARD", "SUPER_HARD"]
+const DIFFICULTY_CN := ["简单", "中等", "困难", "超级困难"]
 const SETTINGS := ["画质预设", "三渲二", "动态光照", "新敌特写", "音效音量", "引擎音量", "警报音量"]
 const BUSES := [Settings.BUS_SFX, Settings.BUS_ENGINE, Settings.BUS_ALARM]
 const GOLD := V.FOCUS
@@ -16,10 +20,19 @@ const EXIT := Rect2(80, 747, 441, 51)
 var catalog := Config.options()
 var profiles := {}
 var maps: Array[MapDef] = []
-var pilot := 0
-var opponent := 0
-var count := 2
-var environment := 0
+static var pilot := 0
+static var opponent := 0
+static var count := 2
+static var environment := 0
+static var difficulty := 1
+static var normal_mode := false
+static var opponent2 := -1 # -1 = none
+static var count2 := 1
+static var record := false
+var immersive := false # 12-20: opened by launch_immersive (title only; the flag itself is kept by the testbed)
+var immersive_city := false # 12-22: coastal city story mode: the story brings the enemies, the map is fixed
+var pages := [0, 1, 2, 3, 4] # indices into PAGES / RULES on offer
+var rules := [0, 1, 2, 3, 4]
 var page := 0
 var cursor := 0
 var inside := false
@@ -39,10 +52,13 @@ func _ready() -> void:
 		profiles[entry.code] = SuitProfile.by_id(SuitProfile.Id[entry.code])
 	for entry in catalog.maps:
 		maps.append(MapDef.by_id(MapDef.Id[entry.code]))
+	if immersive_city:
+		pages = [0, 3, 4]
+		rules = [0, 1, 4]
 	resized.connect(queue_redraw)
 
 func _rows() -> int:
-	return [PLAYERS.size(), catalog.suits.size() + 1, maps.size(), SETTINGS.size()][page]
+	return [PLAYERS.size(), catalog.suits.size() + 1, maps.size(), rules.size(), SETTINGS.size()][page]
 
 func _row(i: int) -> Rect2:
 	var h := minf(92.0, 534.0 / _rows())
@@ -53,10 +69,12 @@ func _nav(i: int) -> Rect2:
 
 func _select_page(i: int) -> void:
 	page = i
-	cursor = [pilot, opponent + 1 if count else 0, environment, 0][page]
+	cursor = [pilot, opponent + 1 if count else 0, environment, 0, 0][page]
 	inside = false
 	hover = -1
 	queue_redraw()
+
+func _step_page(d: int) -> void: _select_page(pages[posmod(pages.find(page) + d, pages.size())])
 
 func _values() -> Array:
 	var values := [["性能优先", "平衡", "高画质", "自定义"][Settings.quality_preset],
@@ -65,6 +83,11 @@ func _values() -> Array:
 		"开启" if Settings.contact_closeups else "关闭"]
 	for bus in BUSES: values.append("%d%%" % roundi(Settings.volume(bus) * 100))
 	return values
+
+func _rule_values() -> Array:
+	return [DIFFICULTY_CN[difficulty], "正常（受伤、有限弹药）" if normal_mode else "无敌（无限弹药）",
+		profiles[catalog.suits[opponent2].code].display_name if opponent2 >= 0 else "不加",
+		"%d 台" % count2 if opponent2 >= 0 else "—", "开启" if record else "关闭"]
 
 func _choose(direction: int) -> void:
 	Audio.play_ui("ui_select")
@@ -78,6 +101,13 @@ func _choose(direction: int) -> void:
 				count = maxi(1, count)
 		2: environment = cursor
 		3:
+			match rules[cursor]:
+				0: difficulty = posmod(difficulty + direction, DIFFICULTIES.size())
+				1: normal_mode = not normal_mode
+				2: opponent2 = posmod(opponent2 + 1 + direction, catalog.suits.size() + 1) - 1
+				3: count2 = clampi(count2 + direction, 1, int(catalog.max_enemies))
+				4: record = not record
+		4:
 			match cursor:
 				0: Settings.set_quality_preset(posmod(Settings.quality_preset + direction, 3))
 				1: Settings.set_cel_shading(not Settings.cel_shading)
@@ -90,9 +120,13 @@ func _choose(direction: int) -> void:
 
 func _launch() -> void:
 	if starting: return
-	var args := PackedStringArray(["--simulation", "--map", catalog.maps[environment].code,
-		"--enemy-type", catalog.suits[opponent].code, "--enemy-count", str(count)])
-	if count > 0: args.append("--enemies")
+	var args := PackedStringArray(["--simulation", "--map", "PACIFIC" if immersive_city else catalog.maps[environment].code,
+		"--enemy-type", "GUSTAV00" if immersive_city else catalog.suits[opponent].code, "--enemy-count", "1" if immersive_city else str(count)])
+	args.append_array(["--difficulty", DIFFICULTIES[difficulty], "--test-mode", "NORMAL" if normal_mode else "INVINCIBLE"])
+	var second := mini(count2, int(catalog.max_enemies) - count) if opponent2 >= 0 and not immersive_city else 0
+	if second > 0: args.append_array(["--enemy-type2", catalog.suits[opponent2].code, "--enemy-count2", str(second)])
+	if immersive_city or count + second > 0: args.append("--enemies")
+	if record: args.append("--record")
 	if PLAYERS[pilot] == "PENELOPE": args.append("--penelope")
 	if PLAYERS[pilot] == "ARIZEUS": args.append("--player-arizeus")
 	if PLAYERS[pilot] == "GUSTAV00": args.append("--player-gustav")
@@ -110,17 +144,17 @@ func _input(event: InputEvent) -> void:
 		var click: bool = event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT
 		hover = -1
 		if START.has_point(p):
-			hover = 4
+			hover = 104
 			if click: _launch()
 		elif EXIT.has_point(p):
-			hover = 5
+			hover = 105
 			if click: get_tree().quit()
 		else:
-			for i in PAGES.size():
+			for i in pages.size():
 				if _nav(i).has_point(p):
 					hover = i
 					if click:
-						_select_page(i)
+						_select_page(pages[i])
 						Audio.play_ui("ui_select")
 					break
 			for i in _rows():
@@ -137,12 +171,12 @@ func _input(event: InputEvent) -> void:
 			KEY_UP, KEY_DOWN:
 				var d := 1 if event.keycode == KEY_DOWN else -1
 				if inside: cursor = posmod(cursor + d, _rows())
-				else: _select_page(posmod(page + d, PAGES.size()))
-			KEY_TAB: _select_page(posmod(page + (-1 if event.shift_pressed else 1), PAGES.size()))
+				else: _step_page(d)
+			KEY_TAB: _step_page(-1 if event.shift_pressed else 1)
 			KEY_ESCAPE: inside = false
 			KEY_LEFT, KEY_RIGHT:
 				if not inside: inside = true
-				elif page == 3 or (page == 1 and cursor == 0): _choose(1 if event.keycode == KEY_RIGHT else -1)
+				elif page >= 3 or (page == 1 and cursor == 0): _choose(1 if event.keycode == KEY_RIGHT else -1)
 				else: inside = false
 			KEY_ENTER, KEY_KP_ENTER:
 				if inside: _choose(1)
@@ -163,7 +197,7 @@ func _text(x: float, y: float, value: String, points := 20, color := V.TEXT, rig
 func _draw() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), INK)
 	draw_set_transform(_origin())
-	var m := maps[environment]
+	var m: MapDef = MapDef.by_id(MapDef.Id.PACIFIC) if immersive_city else maps[environment]
 	var unit: SuitProfile = profiles[PLAYERS[pilot]]
 	var enemy: SuitProfile = profiles[catalog.suits[opponent].code]
 	# A muted orbital grid takes its colour from the selected map.
@@ -174,33 +208,37 @@ func _draw() -> void:
 		draw_line(center, center + Vector2.LEFT.rotated(i * PI / 18) * 1700, Color(m.accent, 0.045))
 	if logo: draw_texture_rect(logo, Rect2(80, 48, 344, 102), false)
 	else: _text(80, 112, "闪光的哈萨维", 38)
-	_text(80, 210, "模拟试飞", 34)
+	_text(80, 210, "沉浸战场 · 海滨城市" if immersive_city else ("沉浸战场" if immersive else "模拟试飞"), 34)
 	_text(82, 240, "S I M U L A T I O N     /     0 1", 14, GOLD)
-	for i in PAGES.size():
+	for i in pages.size():
 		var r := _nav(i)
-		V.row(self, r, GOLD, page == i or hover == i)
-		_text(105, r.position.y + 39, "0%d" % (i + 1), 16, GOLD if page == i else DIM)
-		_text(158, r.position.y + 41, PAGES[i], 24, GOLD if page == i else V.TEXT)
+		var here: bool = page == pages[i]
+		V.row(self, r, GOLD, here or hover == i)
+		_text(105, r.position.y + 39, "0%d" % (i + 1), 16, GOLD if here else DIM)
+		_text(158, r.position.y + 41, PAGES[pages[i]], 24, GOLD if here else V.TEXT)
 		_text(493, r.position.y + 39, "›", 25, DIM, true)
 	V.row(self, START, GOLD, true, true)
-	_text(107, 699, "准备中…" if starting else ("开始出击" if count else "自由飞行"), 27, GOLD)
-	_text(446, 697, "SPACE", 16, V.TEXT if hover == 4 else DIM, true)
-	V.row(self, EXIT, DIM, hover == 5)
+	_text(107, 699, "准备中…" if starting else ("开始出击" if immersive_city or count or opponent2 >= 0 else "自由飞行"), 27, GOLD)
+	_text(446, 697, "SPACE", 16, V.TEXT if hover == 104 else DIM, true)
+	V.row(self, EXIT, DIM, hover == 105)
 	_text(107, 781, "退出游戏", 19, DIM)
 	_text(488, 781, "F10", 15, DIM, true)
-	var summary := [unit.display_name, "%s  × %d" % [enemy.display_name, count] if count else "无敌机", m.name_cn]
+	var hostiles := "%s  × %d" % [enemy.display_name, count] if count else "无敌机"
+	if opponent2 >= 0: hostiles = ("%s + " % hostiles if count else "") + "%s × %d" % [profiles[catalog.suits[opponent2].code].display_name, count2]
+	if immersive_city: hostiles = "由剧情决定"
+	var summary := [unit.display_name, hostiles, m.name_cn]
 	for i in 3:
 		var x := 591 + i * 318
 		_text(x, 75, ["自机", "敌机", "环境"][i], 16, DIM)
 		_text(x, 116, summary[i], 23, [unit.accent, V.TEXT, m.accent][i])
 	V.panel(self, PAGE)
 	_text(620, 215, PAGES[page], 28)
-	_text(1488, 211, ["PLAYER", "HOSTILES", m.code, "OPTIONS"][page], 16, GOLD, true)
+	_text(1488, 211, ["PLAYER", "HOSTILES", m.code, "RULES", "OPTIONS"][page], 16, GOLD, true)
 	var values := _values()
 	for i in _rows():
 		var r := _row(i)
 		var y := r.get_center().y
-		var active: bool = [i == pilot, i == opponent + 1 and count > 0, i == environment, false][page]
+		var active: bool = [i == pilot, i == opponent + 1 and count > 0, i == environment, false, false][page]
 		var tint := GOLD
 		var label := ""
 		var detail := ""
@@ -220,6 +258,10 @@ func _draw() -> void:
 			detail = maps[i].code
 			tint = maps[i].accent
 			left += 46
+		elif page == 3:
+			label = RULES[rules[i]]
+			detail = _rule_values()[rules[i]]
+			adjust = true
 		else:
 			label = SETTINGS[i]
 			detail = values[i]

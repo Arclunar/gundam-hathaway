@@ -48,7 +48,6 @@ var _from_sortie := false
 ## 12-19 user: "重选敌人" on the defeat page reloads into the sortie menu (also for launcher starts) and keeps
 ## the launcher-only options (difficulty, test mode) the sortie menu doesn't offer.
 static var _resortie := false
-static var _carry_args := PackedStringArray()
 var _defeat_page
 var enemy_label := "古斯塔夫00"
 @export var alarm_range := 3000.0 # m, V2-01 auto alarm distance
@@ -63,12 +62,14 @@ var _enemy_attack_alarm_left := 0.0
 var _alarm_tone_cd := 0.0
 const WAVE_RESPAWN_DELAY_S := 10.0 # 12-11 user: next wave 10 s after the last enemy dies
 var wave_number := 1
+var story_driven := false # 12-22 immersive city: the story spawns / releases enemies, no wave respawn
 var waves_cleared := 0
 var total_kills := 0
 var total_damage_dealt := 0.0
 var _session_elapsed := 0.0
 var _wave_respawn_left := -1.0
 var scoreboard_open := false
+var immersive_env: Node # immersive_env.gd, launch_immersive only
 const PausePage := preload("res://scripts/testbed/flight_pause_menu.gd")
 var _pause_menu: PausePage
 var _cel_post: MeshInstance3D
@@ -112,10 +113,19 @@ func _ready() -> void:
 		set_process(false)
 		set_process_input(false)
 		var menu := preload("res://scripts/testbed/sortie_menu.gd").new()
+		var immersive := "--immersive" in Replay.launch_args()
+		var city := "--immersive-city" in Replay.launch_args()
+		menu.immersive = immersive
+		menu.immersive_city = city
 		add_child(menu)
 		args = await menu.depart
-		args.append_array(_carry_args)
-		_carry_args = PackedStringArray()
+		if immersive: args.append("--immersive") # 12-20: launch_immersive keeps its environment across re-sorties
+		if city: # 12-22: the city stands on the Pacific map; enemies fly in on their own (flags may not repeat)
+			args.append("--immersive-city")
+			for kv in [["--map", "PACIFIC"], ["--enemy-pedal", "OFF"]]:
+				var at := args.find(kv[0])
+				if at >= 0 and at + 1 < args.size(): args[at + 1] = kv[1]
+				else: args.append_array(PackedStringArray(kv))
 		menu.queue_free()
 		set_process(true)
 		set_process_input(true)
@@ -138,6 +148,7 @@ func _ready() -> void:
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(out_dir))
 	var pilot_title := "GUSTAV 00" if _gustav_player() else ("ARIZEUS" if _arizeus_player() else "XI")
 	DisplayServer.window_set_title(pilot_title + " / " + MapDef.by_id(launch_settings.map).name_cn)
+	var loading := await _show_loading() if DisplayServer.get_name() != "headless" else null
 	Game.reset()
 	Replay.setup(self) # 12-11 --record / --replay <file>: movie recorder / viewer
 	if Replay.mode == "play":
@@ -236,6 +247,7 @@ func _ready() -> void:
 	_spawn_player()
 	if Replay.mode == "play": Replay.current.begin_movie()
 	await _frames(10)
+	if loading != null: loading.queue_free()
 	if not is_instance_valid(player) or not is_instance_valid(hud.player) or chase.target != player or (simulation_mode and not player.simulation_ready):
 		banner.text = "启动失败：玩家、相机或 HUD 初始化失败，请查看 Godot 日志。"
 		push_error("XI_TESTBED_STARTUP_FAILED")
@@ -318,11 +330,7 @@ func _on_player_destroyed(_killer, who) -> void:
 	if is_instance_valid(_defeat_page): _defeat_page.open()
 
 func _reselect_enemies() -> void:
-	_carry_args = PackedStringArray()
-	for flag in ["--difficulty", "--test-mode"]:
-		var i := launch_args.find(flag)
-		if i >= 0 and i + 1 < launch_args.size(): _carry_args.append_array([flag, launch_args[i + 1]])
-	_resortie = true
+	_resortie = true # the sortie menu keeps its choices (static), difficulty / mode included
 	_return_to_sortie()
 
 func _return_to_sortie() -> void:
@@ -358,6 +366,29 @@ func _arizeus_profile(unit, own: SuitProfile) -> SuitProfile:
 	suit.model_anim_files = ["retarget:penelope"]
 	unit.jet_drive = true
 	return suit
+
+## Building the map and suits blocks the main thread for tens of seconds; without this the window is the bare blue clear colour.
+func _show_loading() -> CanvasLayer:
+	var layer := CanvasLayer.new()
+	layer.layer = 125
+	var back := ColorRect.new()
+	back.color = Color("080a1b")
+	layer.add_child(back)
+	var text := Label.new()
+	text.text = "载入中 …  %s" % MapDef.by_id(launch_settings.map).name_cn
+	text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	text.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	text.add_theme_font_size_override("font_size", 28)
+	text.add_theme_color_override("font_color", Color("b8caff"))
+	layer.add_child(text)
+	add_child(layer)
+	for c: Control in [back, text]: c.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	set_process(false)
+	set_process_input(false)
+	for i in 3: await get_tree().process_frame # drawn frames; several physics ticks can fall inside one
+	set_process(true)
+	set_process_input(true)
+	return layer
 
 func _spawn_player() -> void:
 	player = preload("res://scripts/simulation/gustav_simulation_player.gd").new() if _gustav_player() else (preload("res://scripts/simulation/xi_simulation_player.gd").new() if simulation_mode else preload("res://scripts/testbed/classic_test_player.gd").new())
@@ -401,6 +432,10 @@ func _spawn_player() -> void:
 	Game.register_lock(player, lock)
 	chase.set_target(player)
 	player.setup_refs(lock, chase)
+	if simulation_mode and "--immersive" in launch_args: # 12-20 user: immersive battlefield, launch_immersive/ only
+		immersive_env = preload("res://scripts/immersive/immersive_env.gd").new()
+		immersive_env.tb = self
+		add_child(immersive_env)
 	if Replay.mode == "play":
 		player.set_process_input(false)
 		player.set_replay_observer(replay_free)
@@ -956,6 +991,7 @@ func _process(delta: float) -> void:
 		caption += " · V 放大镜 · 按住 J 回头看"
 		if _xi_salvo_pose() != null:
 			caption += " · Y 保持齐射姿势"
+	if is_instance_valid(immersive_env): caption += " · L 任务摘要"
 	status += "\n环境：" + MapDef.by_id(launch_settings.map).name_cn
 	if get_tree().paused: status +="\n已暂停 — Esc 继续 / F7 重置 / F10 退出"
 	elif not player.alive: status += "\n机体被击毁 — F7 重置"
@@ -1071,6 +1107,7 @@ func _set_pause_menu(open: bool) -> void:
 	if simulation_mode and is_instance_valid(player): player.clear_simulation_input()
 	if open:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		if is_instance_valid(immersive_env): _pause_menu.set_mission(immersive_env.story.title, immersive_env.task_text() if immersive_env.task_text() != "" else "任务已结束", immersive_env.story.briefing)
 		_pause_menu.open(is_instance_valid(player) and player.auto_pilot != null, _pilot_available())
 	else:
 		_pause_menu.hide()
@@ -1085,6 +1122,8 @@ func _input(event: InputEvent) -> void:
 	if pause_menu_open() and event.physical_keycode not in [KEY_ESCAPE, KEY_F7, KEY_F10, KEY_F12, KEY_END]:
 		return
 	match event.physical_keycode:
+		KEY_L: # immersive: mission card on / off
+			if is_instance_valid(immersive_env) and not get_tree().paused: immersive_env.overlay.toggle_card()
 		KEY_Y:
 			var pose := _xi_salvo_pose()
 			if pose == null or resetting or get_tree().paused or not player.alive: return
@@ -1198,7 +1237,7 @@ func _reset() -> void:
 	print("XI_TESTBED_RESET")
 
 func _tick_wave_respawn(delta: float) -> void:
-	if not enemies_enabled or _enemy_total() <= 0 or focus_free or scoreboard_open or resetting:
+	if story_driven or not enemies_enabled or _enemy_total() <= 0 or focus_free or scoreboard_open or resetting:
 		return
 	var alive_count := _sim_enemies_alive()
 	for ai in enemy_nodes:

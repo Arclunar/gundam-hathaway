@@ -1,8 +1,11 @@
 extends RefCounted
-## V2-09 (ART-003 §2.9): top-right slide-in notification cards (macOS-like), screen space.
+## V2-09 (ART-003 §2.9): top-right notification cards, screen space. 12-22 user: the console's tapered
+## hexagon with its right side turned upside down (close to a parallelogram), see-through, unfolding from the centre; permanent readouts (sticky) stay on top.
 ## Cards are keyed: the same state re-triggering updates the existing card instead of stacking.
-const W := 780.0 / 2160.0 # sizes are specified for a 2160 px tall screen; scaled by height
-const H := 128.0 / 2160.0
+const Glass := preload("res://scripts/ui/xi_console_glass.gd")
+const CUT := Vector3(0.94, 0.80, 0.30) # tapered_hexagon: top / bottom width, height of the widest line
+const W := 670.0 / 2160.0 # sizes are specified for a 2160 px tall screen; scaled by height
+const H := 142.0 / 2160.0
 const GAP := 14.0 / 2160.0
 const RIGHT := 96.0 / 2160.0
 const TOP := 0.11
@@ -27,9 +30,12 @@ class Card:
 	var out_age := -1.0
 	var slot_y := 0.0 # animated stack position (0 = top)
 	var flash := 0.0
+	var gauge := -1.0 # 0..1 = a segmented bar under the text
+	var mission := false # story / task notice: goes to the console screen while that one is open
 	var sticky := false # 12-18: stays until release(); never evicted by MAX_CARDS
 
 var cards: Array = []
+var missions_elsewhere := false # dual screen: the console shows the mission cards (xi_touch_console), this stack skips them
 
 func push(key: String, kind: int, title: String, detail := "", duration := 0.0) -> void:
 	for c in cards:
@@ -50,20 +56,35 @@ func push(key: String, kind: int, title: String, detail := "", duration := 0.0) 
 	card.remaining = duration
 	card.life = duration if duration > 0.0 else ONE_SHOT
 	cards.push_front(card)
-	var live := cards.filter(func(c): return c.out_age < 0.0)
+	var live := cards.filter(func(c): return c.out_age < 0.0 and c.key != "minovsky" and not _hidden(c)) # the permanent readout takes no slot
 	if live.size() > MAX_CARDS:
 		var old := live.filter(func(c): return not c.sticky)
 		if not old.is_empty(): old[-1].out_age = 0.0 # oldest non-sticky leaves early
 
+func push_mission(key: String, title: String, detail := "", duration := 0.0) -> void:
+	push(key, Kind.INFO, title, detail, duration)
+	for c in cards: if c.key == key: c.mission = true
+
+func _hidden(c) -> bool: return c.mission and missions_elsewhere
+
+## What the console's message panel shows: the newest mission notice, else the newest passing notice.
+func for_console() -> Card:
+	for c in cards: if c.mission: return c
+	for c in cards: if not c.sticky: return c
+	return null
+
 ## 12-18: a persistent card (mode indicator). Call every frame or on change; text updates without a flash.
-func hold(key: String, kind: int, title: String, detail := "") -> void:
+func hold(key: String, kind: int, title: String, detail := "", gauge := -1.0) -> void:
 	for c in cards:
 		if c.key == key and c.out_age < 0.0 and c.sticky:
 			c.title = title
 			c.detail = detail
+			c.gauge = gauge
+			c.kind = kind
 			return
 	push(key, kind, title, detail)
 	cards[0].sticky = true
+	cards[0].gauge = gauge
 	cards[0].life = INF
 
 func release(key: String) -> void:
@@ -78,9 +99,20 @@ func push_text(text: String, seconds: float) -> void:
 	elif "减速" in text: kind = Kind.SLOW
 	push("text:" + text, kind, text, "", 0.0 if seconds <= ONE_SHOT else seconds)
 
+## PERF: a drawn stack costs ~1.7 ms (smooth outlines, text); every frame only while a card moves, else 15 Hz.
+var _redraw_in := 0.0
+func wants_redraw(delta: float) -> bool:
+	_redraw_in -= delta
+	if _redraw_in > 0.0 and not cards.any(func(c): return c.age < SLIDE_IN + 0.05 or c.out_age >= 0.0 or c.flash > 0.0 or absf(c.slot_y - roundf(c.slot_y)) > 0.01): return false
+	_redraw_in = 1.0 / 15.0
+	return true
+
 func tick(delta: float) -> void:
 	var y := 0.0
-	for c in cards:
+	var order := cards.filter(func(c): return c.sticky and c.key == "minovsky") # the particle readout owns the corner
+	order += cards.filter(func(c): return c.sticky and c.key != "minovsky")
+	order += cards.filter(func(c): return not c.sticky)
+	for c in order.filter(_hidden) + order.filter(func(c): return not _hidden(c)):
 		c.age += delta
 		c.flash = maxf(c.flash - delta, 0.0)
 		if c.duration > 0.0: c.remaining = maxf(c.remaining - delta, 0.0)
@@ -88,7 +120,7 @@ func tick(delta: float) -> void:
 		if c.out_age >= 0.0: c.out_age += delta
 		var want := y
 		c.slot_y = lerpf(c.slot_y, want, 1.0 - exp(-delta / 0.2 * 3.0))
-		if c.out_age < 0.0: y += 1.0
+		if c.out_age < 0.0 and not _hidden(c): y += 1.0
 	cards = cards.filter(func(c): return c.out_age < SLIDE_OUT)
 
 static func _color(kind: int) -> Color:
@@ -97,53 +129,72 @@ static func _color(kind: int) -> Color:
 		Kind.SABER, Kind.SLOW: return AMBER
 	return PAN_INK
 
-func draw(canvas: CanvasItem, size: Vector2) -> void:
+## One console facet: double rim and violet glints on the upper shoulders (same recipe as xi_console_v2._facet).
+static func facet(canvas: CanvasItem, center: Vector2, half: Vector2, cut: Vector3, alpha: float, px: float, flash := 0.0, slanted := false, fill := 0.86) -> void:
+	var rim := Glass.tapered_hexagon(center, half, cut)
+	var inset := Glass.tapered_hexagon(center, half - Vector2(7, 6) * px, cut)
+	if slanted: # points 2, 3, 4 are the right side, top to bottom
+		for p in [rim, inset]:
+			var top: Vector2 = p[2]
+			p[2] = Vector2(p[4].x, top.y)
+			p[4] = Vector2(top.x, 2.0 * center.y - top.y)
+			p[3].y = 2.0 * center.y - p[3].y
+	canvas.draw_colored_polygon(rim, Color(0.03, 0.04, 0.10, fill * alpha))
+	rim.append(rim[0])
+	inset.append(inset[0])
+	canvas.draw_polyline(rim, Color(0.43, 0.46, 0.68, 0.85 * alpha).lerp(Color(0.86, 0.90, 1.0, alpha), flash), maxf(1.0, 1.9 * px), true)
+	canvas.draw_polyline(inset, Color(0.27, 0.30, 0.5, 0.95 * alpha), maxf(1.0, 1.4 * px), true)
+	for i in [0, 3]:
+		var b := inset[1 if i == 0 else (4 if slanted else 2)]
+		var glint := PackedVector2Array([inset[i].lerp(b, 0.16), b, b + Vector2((1 if i == 0 else -1) * half.x * 0.16, 0)])
+		canvas.draw_polyline(glint, Color(0.36, 0.32, 0.62, 0.38 * alpha), 8.0 * px, true)
+		canvas.draw_polyline(glint, Color(0.54, 0.52, 0.85, 0.74 * alpha), 2.6 * px, true)
+
+func draw(canvas: CanvasItem, size: Vector2, hud_font: Font = null) -> void:
 	var s := size.y
 	var w := W * s
 	var h := H * s
+	var px := s / 2160.0
 	# A per-frame SystemFont rendered as solid blocks in game; reuse the HUD's working font.
-	var title_font: Font = canvas.get("_font") if canvas.get("_font") != null else ThemeDB.fallback_font
-	var body_font := title_font
+	var font: Font = hud_font if hud_font != null else ThemeDB.fallback_font
 	var texts := [] # PERF 12-10：卡片文字攒到所有卡片底图画完再画（卡片上下排列互不重叠），少切字形纹理
 	for c in cards:
-		var slide := 0.0
+		if _hidden(c): continue
+		var open := 1.0
 		var alpha := 1.0
 		if c.out_age >= 0.0:
 			var k: float = clampf(c.out_age / SLIDE_OUT, 0.0, 1.0)
-			slide = k * k * k # ease-in cubic
+			open = 1.0 - k * k
 			alpha = clampf((SLIDE_OUT - c.out_age) / 0.12, 0.0, 1.0)
 		else:
-			var k2: float = clampf(c.age / SLIDE_IN, 0.0, 1.0)
-			slide = pow(1.0 - k2, 5.0) # ease-out quint
+			open = 1.0 - pow(1.0 - clampf(c.age / SLIDE_IN, 0.0, 1.0), 4.0)
 			alpha = clampf(c.age / 0.12, 0.0, 1.0)
-		var x: float = size.x - RIGHT * s - w + slide * (w + RIGHT * s)
-		var y: float = TOP * size.y + c.slot_y * (h + GAP * s)
-		var cut := 16.0 / 2160.0 * s
-		var poly := PackedVector2Array([Vector2(x + cut, y), Vector2(x + w, y), Vector2(x + w, y + h - cut), Vector2(x + w - cut, y + h), Vector2(x, y + h), Vector2(x, y + cut)])
-		canvas.draw_colored_polygon(poly, Color("#10131F", 0.78 * alpha))
-		var edge := 0.55 + (0.45 if c.flash > 0.0 else 0.0)
-		var outline := poly.duplicate()
-		outline.append(poly[0])
-		canvas.draw_polyline(outline, Color(PAN_INK, edge * alpha), maxf(1.0, 2.0 / 2160.0 * s), true)
-		var bar := _color(c.kind)
-		canvas.draw_rect(Rect2(x, y + cut, 7.0 / 2160.0 * s, h - cut * 2.0), Color(bar, alpha))
-		var icon := Vector2(x + 62.0 / 2160.0 * s, y + h * 0.5)
-		var r := 22.0 / 2160.0 * s
-		match c.kind:
-			Kind.HIT: canvas.draw_polyline(PackedVector2Array([icon + Vector2(0, -r), icon + Vector2(r, r), icon + Vector2(-r, r), icon + Vector2(0, -r)]), Color(bar, alpha), 2.0, true)
-			Kind.SABER:
-				canvas.draw_line(icon + Vector2(-r, r), icon + Vector2(r, -r), Color(bar, alpha), 2.5, true)
-				canvas.draw_line(icon + Vector2(-r * 0.5, -r * 0.2), icon + Vector2(r * 0.2, r * 0.5), Color(RED, alpha), 3.0, true)
-			Kind.SLOW:
-				for i in 3: canvas.draw_polyline(PackedVector2Array([icon + Vector2(-r, -r + i * r * 0.7), icon + Vector2(0, -r * 0.4 + i * r * 0.7), icon + Vector2(r, -r + i * r * 0.7)]), Color(bar, alpha), 2.0, true)
-			_: canvas.draw_rect(Rect2(icon - Vector2(r, r) * 0.7, Vector2(r, r) * 1.4), Color(bar, alpha), false, 2.0)
-		var tx := x + 118.0 / 2160.0 * s
-		texts.append([title_font, Vector2(tx, y + 56.0 / 2160.0 * s), c.title, int(34.0 / 2160.0 * s), Color("#E6E8F0", alpha)])
+		var center := Vector2(size.x - RIGHT * s - w * 0.5, TOP * size.y + c.slot_y * (h + GAP * s) + h * 0.5)
+		var half := Vector2(w * 0.5 * lerpf(0.25, 1.0, open), h * 0.5)
+		facet(canvas, center, half, CUT, alpha, px * 1.4, 1.0 if c.flash > 0.0 else 0.0, true, 0.45)
+		var ink := Color(_color(c.kind), alpha)
+		for side in [-1.0, 1.0]: # status lamps on the shoulders carry the kind: red hit, amber limit, grey info
+			var at := center + Vector2(side * half.x * 0.91, side * h * (0.5 - CUT.z))
+			canvas.draw_colored_polygon(PackedVector2Array([at + Vector2(-5, 0) * px, at + Vector2(0, -13) * px, at + Vector2(5, 0) * px, at + Vector2(0, 13) * px]), ink)
+		if open < 0.6: continue # text once it has unfolded
 		var detail: String = c.detail if c.detail != "" else ("剩余 %.1f s" % c.remaining if c.duration > 0.0 else "")
-		if detail != "": texts.append([body_font, Vector2(tx, y + 96.0 / 2160.0 * s), detail, int(24.0 / 2160.0 * s), Color(PAN_INK, 0.75 * alpha)])
-		if c.duration > 0.0:
-			var ly := y + 114.0 / 2160.0 * s
-			var x1 := x + w - 30.0 / 2160.0 * s
-			canvas.draw_line(Vector2(tx, ly), Vector2(x1, ly), Color(PAN_INK, 0.18 * alpha), 1.0)
-			canvas.draw_line(Vector2(tx, ly), Vector2(tx + (x1 - tx) * clampf(c.remaining / c.duration, 0.0, 1.0), ly), Color(bar, alpha), 2.0)
-	for t in texts: canvas.draw_string(t[0], t[1], t[2], HORIZONTAL_ALIGNMENT_LEFT, w - 150.0 / 2160.0 * s, t[3], t[4])
+		var bar: bool = c.duration > 0.0 or c.gauge >= 0.0
+		var rows := center.y + (0.0 if detail != "" else 12.0 * px) - (7.0 * px if bar else 0.0)
+		texts.append([Vector2(center.x, rows - 10.0 * px), c.title, 33.0 * px, Color("#E6E8F0", alpha), w * 0.82])
+		if detail != "": texts.append([Vector2(center.x, rows + 28.0 * px), detail, 24.0 * px, Color("#B8CAFF", 0.85 * alpha), w * 0.82])
+		var by := center.y + 48.0 * px
+		if c.gauge >= 0.0:
+			var n := 16
+			var step := w * 0.62 / n
+			for i in n:
+				var cell := Rect2(center.x + (i - n * 0.5) * step, by - 5.0 * px, step * 0.72, 9.0 * px)
+				canvas.draw_rect(cell, Color(ink if float(i) + 0.5 < c.gauge * n else Color("#30355D"), alpha))
+		elif c.duration > 0.0:
+			var reach := w * 0.31
+			canvas.draw_line(Vector2(center.x - reach, by), Vector2(center.x + reach, by), Color(PAN_INK, 0.18 * alpha), 1.0)
+			var left: float = reach * clampf(c.remaining / c.duration, 0.0, 1.0) # drains toward the centre line
+			canvas.draw_line(Vector2(center.x - left, by), Vector2(center.x + left, by), ink, 2.0)
+	for t in texts:
+		var fs := int(t[2])
+		while fs > 9 and font.get_string_size(t[1], HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x > t[4]: fs -= 1
+		canvas.draw_string(font, t[0] - Vector2(t[4] * 0.5, 0), t[1], HORIZONTAL_ALIGNMENT_CENTER, t[4], fs, t[3])

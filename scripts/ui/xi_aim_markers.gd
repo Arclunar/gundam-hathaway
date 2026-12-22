@@ -179,6 +179,60 @@ static func targets(h) -> void:
 		var tid := int(tr.get("id", 0))
 		var label: String = ("MS-%02d" if tr.identified else "UNKNOWN-%02d") % tid
 		_label(h, tid, item[1], Vector2(58, 50) * f, "%s  %s" % [label, dist_text(tr.get("distance", 0.0))], fs, Color(LABEL, 0.9))
+	ships(h, p, f, fs)
+	objectives(h, p, f, fs)
+
+## 12-21 user: surface ships on the panoramic screen - a hull-and-mast symbol (not the MS triangle), amber hostile /
+## blue friendly / grey civilian, with hull integrity. Ships join the group "cockpit_ship_contacts" (immersive
+## battlefield); sight follows the same rules as MS tracks (clouds, Minovsky density, smoke).
+const SHIP_GROUP := &"cockpit_ship_contacts"
+const SHIP_RANGE_M := 20000.0
+const CIVIL_RANGE_M := 4000.0
+## 12-22 immersive city story: mission objective (a building) - gold diamond + name + distance, always shown.
+const OBJECTIVE_GROUP := &"cockpit_objective"
+static func objectives(h, p, f: float, fs: int) -> void:
+	if not is_instance_valid(p): return
+	var screen := Rect2(Vector2.ZERO, h.size)
+	for c in h.get_tree().get_nodes_in_group(OBJECTIVE_GROUP):
+		if not is_instance_valid(c) or not c.alive: continue
+		var top: Vector3 = c.global_position + Vector3.UP * float(c.get_meta(&"marker_height", 30.0))
+		if not h._visible(top): continue
+		var at: Vector2 = h._project(top)
+		if not screen.has_point(at): continue
+		var col := Color(1.0, 0.85, 0.35, 0.95)
+		var r := 14.0 * f * 2.0
+		var dia := PackedVector2Array([at + Vector2(0, -r), at + Vector2(r, 0), at + Vector2(0, r), at + Vector2(-r, 0), at + Vector2(0, -r)])
+		h.draw_polyline(dia, Color(0, 0, 0, 0.5), 4.0 * f * 2.0, true)
+		h.draw_polyline(dia, col, 1.8 * f * 2.0, true)
+		var text := "%s  %s" % [str(c.get_meta(&"contact_name", "目标")), dist_text(p.global_position.distance_to(top))]
+		_label(h, 6000 + c.get_instance_id() % 100000, at, Vector2(r + 20.0 * f, 0.0), text, fs, col)
+
+static func ships(h, p, f: float, fs: int) -> void:
+	var contacts: Array = h.get_tree().get_nodes_in_group(SHIP_GROUP)
+	if contacts.is_empty() or not is_instance_valid(p): return
+	var screen := Rect2(Vector2.ZERO, h.size)
+	var smoke := preload("res://scripts/combat/smoke_screen.gd")
+	for c in contacts:
+		if not is_instance_valid(c) or not c.alive: continue
+		var civil: bool = c.civilian
+		var top: Vector3 = c.global_position + Vector3.UP * (6.0 if civil else 30.0)
+		var dist: float = p.global_position.distance_to(top)
+		if dist > (CIVIL_RANGE_M if civil else SHIP_RANGE_M) or not h._visible(top): continue
+		if smoke.blocks(p.global_position, top): continue
+		var at: Vector2 = h._project(top)
+		if not screen.has_point(at): continue
+		var col := Color(0.72, 0.74, 0.76, 0.75) if civil else (Color(1.0, 0.66, 0.32, 0.95) if c.is_hostile_to(p) else Color(0.5, 0.82, 1.0, 0.95))
+		var w := (22.0 if civil else 46.0) * f * 2.0
+		var hh := w * 0.32
+		var hull := PackedVector2Array([at + Vector2(-w, 0), at + Vector2(w, 0), at + Vector2(w * 0.72, hh), at + Vector2(-w * 0.72, hh), at + Vector2(-w, 0)])
+		h.draw_polyline(hull, Color(0, 0, 0, 0.45 * col.a), 4.0 * f * 2.0, true)
+		h.draw_polyline(hull, col, 1.6 * f * 2.0, true)
+		if not civil:
+			h.draw_line(at, at + Vector2(0, -hh * 1.6), col, 1.6 * f * 2.0, true) # mast
+			h.draw_line(at + Vector2(-w * 0.3, -hh * 0.9), at + Vector2(w * 0.3, -hh * 0.9), col, 1.2 * f * 2.0, true)
+		var name: String = str(c.get_meta(&"contact_name", "SHIP"))
+		var text := name if civil else "%s  %d%%" % [name, roundi(100.0 * c.hp / maxf(c.max_hp, 1.0))]
+		_label(h, 5000 + c.get_instance_id() % 100000, at, Vector2(w / f * 0.5 + 20.0, 36.0) * f, "%s  %s" % [text, dist_text(dist)], fs, col)
 
 static func _primary(h,p,tgt,locked:bool,semi:bool,assist_locked:bool,f:float,fs:int) -> void:
 	if tgt == null: return

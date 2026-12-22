@@ -51,6 +51,6 @@ penelope.mega_width_mult,2.5,米加粒子炮光束粗细（柯西步枪光束的
 penelope.mega_cooldown_s,6,米加粒子炮冷却（秒）
 # 普通导弹（柯西/佩涅罗佩肘膝导弹、古斯塔夫火箭弹；12-19 按机设：高速直线、微量修正）,,
 missile.straight_speed_mps,700,普通导弹/火箭弹最高速度（米/秒）
-missile.straight_turn_rate_rad_s,0,普通导弹/火箭弹飞行中修正转向速度（弧度/秒；0 = 不跟踪，只在弹出后对准一次预判点）
+missile.straight_turn_rate_rad_s,0.12,普通导弹/火箭弹飞行中修正转向速度（弧度/秒；0 = 不跟踪，只在弹出后对准一次预判点；12-20 用户：轻微制导 0.12 ≈ 7°/s，700 m/s 下约 84 m/s² 横向修正）
 missile.straight_lifetime_s,6,普通导弹/火箭弹自爆时间下限（秒；每发在下限–上限间随机）
 missile.straight_lifetime_max_s,8,普通导弹/火箭弹自爆时间上限（秒）

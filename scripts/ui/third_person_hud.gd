@@ -117,29 +117,42 @@ static func draw(h) -> void:
 	_reticle(h, c)
 	_tape(h, g["speed"], h.display_speed(h.player.airspeed_kmh()), "速度", false)
 	_tape(h, g["alt"], h.player.global_position.y * h.ALT_DISPLAY_SCALE, "高度", true)
-	_health(h, g["ap"])
-	_energy(h, g["energy"])
-	_weapons(h, g["weapons"])
-	_radar(h, g["radar"])
 	_status(h, v)
-	_contacts(h, v)
 	if not h._sim_player(): _target(h, u)  # R4: Simulation uses the panorama marker set (hud._draw_third_person)
 	_rifle_feedback(h, u)
 	_notices(h, v)
 	h.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
+## Text and radar panels: the HUD redraws these on its slower panel layer (hud._draw_panels).
+static func panels(h) -> void:
+	var g := layout(h.size)
+	h.ink.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE * float(g["scale"]))
+	_health(h, g["ap"])
+	_energy(h, g["energy"])
+	_weapons(h, g["weapons"])
+	_radar(h, g["radar"])
+	_contacts(h, g["view"])
+	h.ink.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+# Separate strokes of one colour in one call; pts = pairs of end points.
+static func _ticks(h, pts: PackedVector2Array, col := WHITE, width := 1.0) -> void:
+	if pts.is_empty(): return
+	h.ink.draw_multiline(Transform2D(0.0, Vector2(0, 1)) * pts, Color(INK, INK.a * col.a), width + 2.0, true)
+	h.ink.draw_multiline(pts, col, width, true)
+
 static func _line(h, a: Vector2, b: Vector2, col := WHITE, width := 1.0) -> void:
-	h.draw_line(a + Vector2(0, 1), b + Vector2(0, 1), Color(INK, INK.a * col.a), width + 2.0, true)
-	h.draw_line(a, b, col, width, true)
+	h.ink.draw_line(a + Vector2(0, 1), b + Vector2(0, 1), Color(INK, INK.a * col.a), width + 2.0, true)
+	h.ink.draw_line(a, b, col, width, true)
 
 static func _arc(h, c: Vector2, r: float, a: float, b: float, col := WHITE, width := 1.0) -> void:
-	h.draw_arc(c, r, a, b, 64, Color(INK, INK.a * col.a), width + 2.0, true)
-	h.draw_arc(c, r, a, b, 64, col, width, true)
+	var n := clampi(int(r * absf(b - a)), 16, 64)
+	h.ink.draw_arc(c, r, a, b, n, Color(INK, INK.a * col.a), width + 2.0, true)
+	h.ink.draw_arc(c, r, a, b, n, col, width, true)
 
 # Curves share a dark under-stroke, so white remains legible over clouds and sea.
 static func _stroke(h, points: PackedVector2Array, col := WHITE, width := 1.0) -> void:
-	h.draw_polyline(points, Color(INK, INK.a * col.a), width + 2.0, true)
-	h.draw_polyline(points, col, width, true)
+	h.ink.draw_polyline(points, Color(INK, INK.a * col.a), width + 2.0, true)
+	h.ink.draw_polyline(points, col, width, true)
 
 static func _bow(r: Rect2, bend: float, end := 1.0) -> PackedVector2Array:
 	var points := PackedVector2Array()
@@ -150,8 +163,8 @@ static func _bow(r: Rect2, bend: float, end := 1.0) -> PackedVector2Array:
 
 static func _text(h, p: Vector2, text: String, fs := 12, col := WHITE) -> void:
 	h._magnifier_text_rect(p, text, fs, true)
-	h.draw_string_outline(h._font, p, text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 3, INK)
-	h.draw_string(h._font, p, text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
+	h.ink.draw_string_outline(h._font, p, text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 3, INK)
+	h.ink.draw_string(h._font, p, text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
 
 static func _right(h, p: Vector2, text: String, fs := 12, col := WHITE) -> void:
 	var w: float = h._font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
@@ -162,9 +175,9 @@ static func _center(h, p: Vector2, text: String, fs := 12, col := WHITE) -> void
 	_text(h, p - Vector2(w * 0.5, 0), text, fs, col)
 
 static func _bar(h, r: Rect2, ratio: float, col := WHITE) -> void:
-	h.draw_rect(r.grow(2), INK)
-	h.draw_rect(r, FAINT)
-	h.draw_rect(Rect2(r.position, Vector2(r.size.x * clampf(ratio, 0, 1), r.size.y)), col)
+	h.ink.draw_rect(r.grow(2), INK)
+	h.ink.draw_rect(r, FAINT)
+	h.ink.draw_rect(Rect2(r.position, Vector2(r.size.x * clampf(ratio, 0, 1), r.size.y)), col)
 	_line(h, r.position - Vector2(3, 2), r.position + Vector2(-3, r.size.y + 2), DIM)
 	_line(h, r.end + Vector2(3, 2), r.end + Vector2(3, -r.size.y - 2), DIM)
 
@@ -175,13 +188,16 @@ static func _compass(h, v: Vector2) -> void:
 	# A shallow lens arc replaces the flat ruler; labels stay horizontal.
 	var top := Rect2(x - 324, 52, 648, 0)
 	_stroke(h, _bow(top, 25), FAINT)
+	var major := PackedVector2Array()
+	var minor := PackedVector2Array()
 	for tick: Dictionary in ruler_ticks(heading, 2.5, 9.0, 324.0):
 		var i: int = tick["index"]
 		var t: float = (tick["offset"] + 324.0) / 648.0
 		var at := top.position + Vector2(t * top.size.x, 100.0 * t * (1.0 - t))
 		var normal := Vector2(-100.0 * (1.0 - 2.0 * t) / top.size.x, 1).normalized()
 		var ht := 7.0 if i % 6 == 0 else 2.5
-		_line(h, at, at + normal * ht, DIM if i % 6 == 0 else FAINT)
+		if i % 6 == 0: major.append_array([at, at + normal * ht])
+		else: minor.append_array([at, at + normal * ht])
 		if i % 12 == 0:
 			_center(h, at + Vector2(0, -9), "%03d" % int(fposmod(tick["value"], 360)), 10, DIM)
 	_arc(h, Vector2(x, 92), 3, 0, TAU, WHITE)
@@ -191,7 +207,9 @@ static func _compass(h, v: Vector2) -> void:
 		if absf(tick["offset"]) < 48.0:
 			continue
 		var at := Vector2(x + tick["offset"], v.y - 40)
-		_line(h, at, at + Vector2.UP * (6.0 if i % 6 == 0 else 2.0), FAINT)
+		minor.append_array([at, at + Vector2.UP * (6.0 if i % 6 == 0 else 2.0)])
+	_ticks(h, major, DIM)
+	_ticks(h, minor, FAINT)
 
 static func _reticle(h, c: Vector2) -> void:
 	var r := 112.0
@@ -249,11 +267,12 @@ static func _tape(h, r: Rect2, value: float, title: String, right: bool) -> void
 	# Sparse, separate strokes: an inner vertical tape and an outer bowed fan.
 	var inner := r.position.x + 16 if right else r.end.x - 16
 	var step := 20.0 # Display units, including the existing speed/altitude scales.
+	var marks := PackedVector2Array()
 	for tick: Dictionary in ruler_ticks(value, step, 21.0, 147.0):
 		var i: int = tick["index"]
 		var at := Vector2(inner, mid - tick["offset"])
 		var half := 7.0 if i % 3 == 0 else 4.5
-		_line(h, at - Vector2(half, 0), at + Vector2(half, 0), DIM, 1.2)
+		marks.append_array([at - Vector2(half, 0), at + Vector2(half, 0)])
 	# A fixed, open index shows which graduation the numeric readout refers to.
 	var tip := Vector2(inner - sign_x * 12, mid)
 	_line(h, tip, tip + Vector2(-sign_x * 5, -4), WHITE)
@@ -265,7 +284,8 @@ static func _tape(h, r: Rect2, value: float, title: String, right: bool) -> void
 			continue
 		var at := Vector2(outer + sign_x * 44.0 * pow(offset / 150.0, 2), mid + offset)
 		var normal := Vector2(sign_x, -88.0 * offset / (150.0 * 150.0)).normalized()
-		_line(h, at - normal * 8, at + normal * 8, DIM, 1.2)
+		marks.append_array([at - normal * 8, at + normal * 8])
+	_ticks(h, marks, DIM, 1.2)
 	# The reference's horizontal label / value / unit stays unboxed and readable.
 	var x := r.position.x + (58.0 if right else 0.0)
 	_text(h, Vector2(x, mid + 6), title, 13, DIM)
@@ -555,7 +575,7 @@ static func _radar(h, r: Rect2) -> void:
 	var radar_range: float = h.RADAR_RANGE
 	var forward: Vector3 = h.player.forward()
 	var origin: Vector3 = h.player.global_position
-	h.draw_circle(center, radius, Color(INK, 0.68), true, -1, true)
+	h.ink.draw_circle(center, radius, Color(INK, 0.68), true, -1, true)
 	_arc(h, center, radius, 0, TAU, DIM)
 	for fraction: float in [0.33, 0.66]:
 		_arc(h, center, radius * fraction, 0, TAU, FAINT)
@@ -567,20 +587,20 @@ static func _radar(h, r: Rect2) -> void:
 		var at: Vector2 = center + contact["offset"]
 		var body := unit as FlightBody
 		var dimmed: bool = contact["outside"] or (body != null and body.is_unlockable())
-		h.draw_circle(at, 4, INK)
-		h.draw_circle(at, 2.7, FAINT if dimmed else CYAN)
+		h.ink.draw_circle(at, 4, INK)
+		h.ink.draw_circle(at, 2.7, FAINT if dimmed else CYAN)
 	for unit: Node3D in Game.live_hostiles_of(h.player):
 		var contact := radar_contact(unit.global_position - origin, forward, radius, radar_range)
 		var at: Vector2 = center + contact["offset"]
 		if contact["outside"]:
-			h.draw_circle(at, 2.4, FAINT)
+			h.ink.draw_circle(at, 2.4, FAINT)
 			continue
 		var body := unit as FlightBody
 		var hidden := body != null and body.is_unlockable()
 		var selected: bool = h.lock != null and h.lock.target == unit
 		var col := FAINT if hidden else (RED if selected else AMBER)
-		h.draw_rect(Rect2(at - Vector2(4, 4), Vector2(8, 8)), INK)
-		h.draw_rect(Rect2(at - Vector2(3, 3), Vector2(6, 6)), col, selected, -1.0 if selected else 1.2)
+		h.ink.draw_rect(Rect2(at - Vector2(4, 4), Vector2(8, 8)), INK)
+		h.ink.draw_rect(Rect2(at - Vector2(3, 3), Vector2(6, 6)), col, selected, -1.0 if selected else 1.2)
 		if selected:
 			_arc(h, at, 7.5, 0, TAU, col, 1.4)
 	# Mission beacons retain the existing per-mission visibility rules.
@@ -596,7 +616,7 @@ static func _radar(h, r: Rect2) -> void:
 		var col: Color = beacon["color"]
 		for i in range(4):
 			_line(h, at + Vector2.UP.rotated(i * PI * 0.5) * 4.5, at + Vector2.UP.rotated((i + 1) * PI * 0.5) * 4.5, col)
-	h.draw_colored_polygon(PackedVector2Array([center + Vector2(0, -6), center + Vector2(-4, 5), center + Vector2(4, 5)]), WHITE)
+	h.ink.draw_colored_polygon(PackedVector2Array([center + Vector2(0, -6), center + Vector2(-4, 5), center + Vector2(4, 5)]), WHITE)
 	_center(h, center + Vector2(0, radius - 8), "%.1f km" % (radar_range / 1000.0), 10, DIM)
 
 static func _status(h, v: Vector2) -> void:
@@ -717,7 +737,7 @@ static func _rifle_feedback(h, u: float) -> void:
 		_line(h, at + Vector2(-3, -3), at + Vector2(3, 3), col)
 		_line(h, at + Vector2(-3, 3), at + Vector2(3, -3), col)
 	elif active:
-		h.draw_circle(at, 1.8, col)
+		h.ink.draw_circle(at, 1.8, col)
 		_arc(h, at, 8, PI * 0.15, PI * (0.15 + 0.7 * float(solution["weight"])), col, 1.4)
 		var actual: Vector3 = solution["aim_point"]
 		if h._visible(actual):

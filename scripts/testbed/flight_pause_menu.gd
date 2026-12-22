@@ -30,8 +30,31 @@ func _ready() -> void:
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	center.resized.connect(_fit_menu.bind(center))
 	_fit_menu(center)
+	var columns := HBoxContainer.new() # mission on the left, an equal blank on the right keeps the menu centred
+	columns.add_theme_constant_override("separation", 24)
+	center.add_child(columns)
+	_mission = PanelContainer.new()
+	var side := _style(Color("0c1426fa"), Color("435676"))
+	side.border_width_top = 3
+	side.set_content_margin_all(28)
+	_mission.add_theme_stylebox_override("panel", side)
+	_mission.custom_minimum_size.x = 400
+	_mission.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	columns.add_child(_mission)
+	var lines := VBoxContainer.new()
+	lines.add_theme_constant_override("separation", 12)
+	_mission.add_child(lines)
+	lines.add_child(_label("MISSION    /    当前任务", 15, ICE))
+	for look in [[24, Color("f2dba0")], [20, Color.WHITE], [16, MUTED], [15, MUTED]]:
+		var l := _label("", look[0], look[1])
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		lines.add_child(l)
 	var panel := PanelContainer.new()
-	center.add_child(panel)
+	columns.add_child(panel)
+	_mission_blank = Control.new()
+	_mission_blank.custom_minimum_size.x = 400
+	columns.add_child(_mission_blank)
+	set_mission("", "", "")
 	panel.custom_minimum_size.x = 538
 	var frame := _style(Color("0c1426fa"), Color("435676"))
 	frame.border_width_top = 3
@@ -72,6 +95,17 @@ func _ready() -> void:
 	var hint := _label("F7  重置本局          F12  计分板          F10  退出", 15, MUTED)
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	items.add_child(hint)
+
+var _mission: PanelContainer
+var _mission_blank: Control
+## Immersive modes: operation name, what to do now, background. Empty title = no mission panel.
+func set_mission(title: String, now: String, background: String) -> void:
+	_mission.visible = title != ""
+	_mission_blank.visible = title != ""
+	var i := 1
+	for text in [title, now, background, "L  飞行中打开 / 关闭任务摘要"]:
+		_mission.get_child(0).get_child(i).text = text
+		i += 1
 
 func _fit_menu(center: CenterContainer) -> void:
 	# A fixed viewport uses render pixels as UI units, including on 4K displays.

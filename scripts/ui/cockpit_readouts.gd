@@ -61,9 +61,9 @@ func flight_ticks(h, r: Rect2, value: float, right: bool) -> void:
 	for tick: Dictionary in STYLE.ruler_ticks(value,20.0,16.0,68.0):
 		var y: float = center-float(tick.offset)
 		var length := 8.0 if int(tick.index)%3==0 else 4.0
-		h.draw_line(Vector2(x,y),Vector2(x+side*length,y),FAINT,UILayout.LINE_STRUCT,true)
-	h.draw_line(Vector2(x-side*3,center-3),Vector2(x,center),DIM,UILayout.LINE_STRUCT,true)
-	h.draw_line(Vector2(x,center),Vector2(x-side*3,center+3),DIM,UILayout.LINE_STRUCT,true)
+		h.ink.draw_line(Vector2(x,y),Vector2(x+side*length,y),FAINT,UILayout.LINE_STRUCT,true)
+	h.ink.draw_line(Vector2(x-side*3,center-3),Vector2(x,center),DIM,UILayout.LINE_STRUCT,true)
+	h.ink.draw_line(Vector2(x,center),Vector2(x-side*3,center+3),DIM,UILayout.LINE_STRUCT,true)
 
 
 func bar(h, r: Rect2, ratio: float, col: Color) -> void:
@@ -261,8 +261,8 @@ func target(h) -> void:
 	if not h.lock.locked:
 		var reason: String = h.lock.block_reason()
 		if reason!="" and not reason.contains("质量"): state=reason
-		h.draw_arc(point,30,-PI*0.5,-PI*0.5+TAU*h.lock.lock_ratio(),28,AMBER,UILayout.LINE_STRUCT,true)
-		h.draw_arc(point,30,0,TAU,28,FAINT,UILayout.LINE_HAIR,true)
+		h.ink.draw_arc(point,30,-PI*0.5,-PI*0.5+TAU*h.lock.lock_ratio(),28,AMBER,UILayout.LINE_STRUCT,true)
+		h.ink.draw_arc(point,30,0,TAU,28,FAINT,UILayout.LINE_HAIR,true)
 	h._draw_target_vitals(point,half+10,96,INK,FIELD)
 	h._text_center(point+Vector2(0,half+52),state,12,col)
 	var details := ""
@@ -271,13 +271,13 @@ func target(h) -> void:
 	if board!=null: details+=(" · " if details!="" else "")+"踏板 %d%%" % int(board.ratio()*100)
 	if details!="": h._text_center(point+Vector2(0,half+70),details,11,FIELD if t.has_ifield() else AMBER)
 	var lead: Vector3 = h.lock.gun_lead_point(SuitProfile.vulcan_speed())
-	if h._visible(lead): h.draw_arc(h._project(lead),6,0,TAU,14,AMBER,UILayout.LINE_STRUCT,true)
+	if h._visible(lead): h.ink.draw_arc(h._project(lead),6,0,TAU,14,AMBER,UILayout.LINE_STRUCT,true)
 	if h.player.rifle_count>0:
 		var beam: Vector3 = h.lock.gun_lead_point_beam()
 		if h._visible(beam):
-			h.draw_arc(h._project(beam),10,0,TAU,16,FIELD,UILayout.LINE_STRUCT,true)
+			h.ink.draw_arc(h._project(beam),10,0,TAU,16,FIELD,UILayout.LINE_STRUCT,true)
 			if h.player.aim_assist_enabled() and Ballistics.angle_off_boresight(h.player.aim_forward(),beam-h.player.global_position)<=FlightBody.AIM_ASSIST_SNAP_DEG:
-				h.draw_arc(h._project(beam),14,0,TAU,18,AMBER,UILayout.LINE_STRUCT,true)
+				h.ink.draw_arc(h._project(beam),14,0,TAU,18,AMBER,UILayout.LINE_STRUCT,true)
 				h._text_center(h._project(beam)+Vector2(0,26),"吸附",11,AMBER)
 
 func weapons(h) -> void:

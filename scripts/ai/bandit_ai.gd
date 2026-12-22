@@ -120,7 +120,7 @@ const ARENA_RADIUS := WorldBuilder.ARENA_RADIUS
 ## ## 怎么复测
 ## `tools/probe_aggression.tscn`（两个真 AI 对打，量 ATTACK 时间占比）。
 ## 改这个常量之后必须重跑它 —— 旋钮与欲望的换算关系**会随状态机改动而变**。
-const AGGRESSION := 1.14
+var AGGRESSION := 1.14 # 12-22: per-pilot combat style (immersive city story); was const, value unchanged
 
 var lock: LockOnSystem
 var difficulty: Difficulty = null
@@ -139,6 +139,10 @@ var state := State.SEEK
 ## 是更上一层的事：加一个状态就得在四条转移里各判一次"要不要出发"，
 ## 而那正是漏判的温床。布尔在入口一次性让路 ⇒ **默认 false 时行为逐位不变**。
 var scripted := false
+## 12-22 immersive city story: defenders / patrols stay at `hold_point` (orbit it) and ignore hostiles farther
+## than `hold_radius` from it. INF = normal behaviour (default, nothing else sets it).
+var hold_point := Vector3.INF
+var hold_radius := 0.0
 
 
 ## 演出接管开关。**`main` 侧的唯一入口** —— 不直接写字段，理由同
@@ -607,6 +611,13 @@ func _refresh_target(delta: float) -> void:
 		# Stagger later scans, without delaying the first decision or target loss.
 		_target_scan_left = TARGET_SCAN_INTERVAL+float(get_instance_id()%7)*0.004
 
+## Fly to the hold point, then circle it at ~600 m.
+func _hold_course() -> Vector3:
+	var to := hold_point - global_position
+	var flat := Vector3(to.x, 0.0, to.z)
+	if flat.length() < 650.0: to = flat.cross(Vector3.UP).normalized() * 600.0 - flat * 0.5 + Vector3.UP * to.y
+	return to.normalized() if to.length() > 1.0 else forward()
+
 func _think(delta: float) -> void:
 	if flash_blind_left>0:
 		_target=null
@@ -624,6 +635,13 @@ func _think(delta: float) -> void:
 	if scripted:
 		return
 	_refresh_target(delta)
+	if hold_point.is_finite() and (_target == null or _target.global_position.distance_to(hold_point) > hold_radius):
+		terrain_time = _probe_terrain()
+		_steer(_blend_safety(_hold_course()), delta)
+		fm.throttle = 0.5
+		fm.boosting = false
+		fm.hovering = false
+		return
 	_boss.tick(self,delta)
 	# 编队战：接近敌人之后**从踏板上下来**（赶路靠板、开打靠腿）。
 	# 放在选目标之后：判断要用到 `_target`。

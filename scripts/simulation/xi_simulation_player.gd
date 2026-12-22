@@ -797,6 +797,7 @@ const SALVO_ORDER := ["msl_knee_L", "msl_knee_R", "msl_arm_L", "msl_arm_R"]
 const SALVO_TUBES_PER_LAUNCHER := 1 # 4 launchers x 1 = 4 rounds per F salvo
 const SALVO_MAX_CHARGES := 2 # allow 2 consecutive full salvos before cooldown
 const SALVO_RIPPLE_S := 0.05
+const SALVO_JITTER_S := 0.2 # 12-20 user: rounds of a salvo leave at random gaps (+0..0.2 s), not in lockstep
 const SALVO_COOLDOWN_S := 1.2
 const SINGLE_INTERVAL_S := 0.2
 const FUNNEL_ROUNDS := 10
@@ -892,7 +893,7 @@ func _tick_missiles(delta: float, target: Node3D) -> void:
 					_salvo_pick_i += 1
 				var launched := _launch_one(shot[0], shot[1], aim_at)
 				if _target_live(aim_at) and aim_at is Missile: launched.arm_intercept(aim_at)
-				_salvo_clock -= SALVO_RIPPLE_S
+				_salvo_clock -= SALVO_RIPPLE_S + randf() * SALVO_JITTER_S
 			if salvo_queue.is_empty() and salvo_charges < SALVO_MAX_CHARGES and salvo_cooldown_left <= 0.0:
 				salvo_cooldown_left = SALVO_COOLDOWN_S
 	elif not ready_ or busy:
@@ -1070,7 +1071,7 @@ func threat_candidates() -> Array:
 	return out
 
 func _smoke_between(other: Node3D) -> bool:
-	return preload("res://scripts/combat/smoke_screen.gd").blocks(global_position, other.global_position)
+	return preload("res://scripts/combat/smoke_screen.gd").blocks_units(self, other)
 
 func _target_live(n) -> bool:
 	if not is_instance_valid(n) or n.is_queued_for_deletion(): return false

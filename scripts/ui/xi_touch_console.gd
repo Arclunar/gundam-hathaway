@@ -436,7 +436,8 @@ func _exit_tree() -> void:
 # The auxiliary display observes the same message queue. It never advances it.
 func _sync_transmission() -> void:
 	view.signal_level=0.0
-	if hud.comms!=null:
+	var card=hud.notify.for_console() if hud.notify!=null else null
+	if hud.comms!=null and (card==null or not card.mission): # a mission notice outranks radio chatter
 		var radio:Array=hud.comms.live_of(FlightHUD.CommsData.STYLE_RADIO)
 		if not radio.is_empty():
 			var e:Dictionary=radio.back()
@@ -445,8 +446,7 @@ func _sync_transmission() -> void:
 			view.transmission=FlightHUD.MS.plain(FlightHUD.CommsDirectorScript.shown_text(e.t,line))
 			view.signal_level=FlightHUD.CommsDirectorScript.alpha_of(e.t,line)
 			return
-	if hud.notify==null or hud.notify.cards.is_empty(): return
-	var card=hud.notify.cards.back()
+	if card==null: return
 	view.channel=card.title
 	view.transmission=card.detail
 	view.signal_level=clampf(card.age/0.2,0,1) if card.out_age<0 else clampf(1-card.out_age/0.22,0,1)
