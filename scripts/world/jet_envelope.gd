@@ -2,7 +2,7 @@ extends GPUParticles3D
 var flame: MeshInstance3D
 var strength := 0.0
 func _process(delta: float) -> void:
-	if flame == null: return
+	if flame == null or not is_visible_in_tree(): return # hidden nozzles (far suits) draw nothing: 442 of them in a 36-suit fight
 	strength = move_toward(strength, 1.0 if emitting else 0.0, delta * 12.0)
 	flame.visible = strength > 0.001
 	if not flame.visible: return

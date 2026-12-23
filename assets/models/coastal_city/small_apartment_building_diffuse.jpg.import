@@ -3,9 +3,10 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://b1n1ecr6fhnp6"
-path="res://.godot/imported/small_apartment_building_diffuse.jpg-ecbbaf41d613d07408d9edc43cd0cead.ctex"
+path.bptc="res://.godot/imported/small_apartment_building_diffuse.jpg-ecbbaf41d613d07408d9edc43cd0cead.bptc.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc"],
+"vram_texture": true
 }
 generator_parameters={
 "md5": "45ee066610a158244c3e44feeadd6fa7"
@@ -14,12 +15,12 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/models/coastal_city/small_apartment_building_diffuse.jpg"
-dest_files=["res://.godot/imported/small_apartment_building_diffuse.jpg-ecbbaf41d613d07408d9edc43cd0cead.ctex"]
+dest_files=["res://.godot/imported/small_apartment_building_diffuse.jpg-ecbbaf41d613d07408d9edc43cd0cead.bptc.ctex"]
 
 [params]
 
-compress/mode=0
-compress/high_quality=false
+compress/mode=2
+compress/high_quality=true
 compress/lossy_quality=0.7
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0

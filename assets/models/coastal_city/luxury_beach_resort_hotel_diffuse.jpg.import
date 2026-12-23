@@ -3,9 +3,10 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://yg3l1fkid16j"
-path="res://.godot/imported/luxury_beach_resort_hotel_diffuse.jpg-106f664b8977da94bab04845ece8f24b.ctex"
+path.bptc="res://.godot/imported/luxury_beach_resort_hotel_diffuse.jpg-106f664b8977da94bab04845ece8f24b.bptc.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc"],
+"vram_texture": true
 }
 generator_parameters={
 "md5": "d164b88a4ba0a1fa270f8b76321bd206"
@@ -14,12 +15,12 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/models/coastal_city/luxury_beach_resort_hotel_diffuse.jpg"
-dest_files=["res://.godot/imported/luxury_beach_resort_hotel_diffuse.jpg-106f664b8977da94bab04845ece8f24b.ctex"]
+dest_files=["res://.godot/imported/luxury_beach_resort_hotel_diffuse.jpg-106f664b8977da94bab04845ece8f24b.bptc.ctex"]
 
 [params]
 
-compress/mode=0
-compress/high_quality=false
+compress/mode=2
+compress/high_quality=true
 compress/lossy_quality=0.7
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0

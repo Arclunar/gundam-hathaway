@@ -2,7 +2,10 @@ extends "res://scripts/simulation/xi_simulation_player.gd"
 ## Separate player capability route. Reuses only the common coordinator pipeline,
 ## camera/reticle interfaces; never calls Xi initialization, weapons or visual layers.
 const GustavAdapter=preload("res://scripts/simulation/gustav_input_adapter.gd")
-const THRUST_SECONDS:=4.0 # provisional first-slice gameplay budget
+var thrust_seconds:=4.0 # provisional first-slice gameplay budget
+var turn_rate:=1.0
+var turn_acceleration:=2.2
+var can_slash:=false
 var platform_enabled:=true
 var deck_trigger:=false
 var deck_edge:=false
@@ -13,9 +16,10 @@ var deck_stock:=4
 var carrying:=false
 var prop: Node3D
 var empty_model: Resource
-var thrust_left:=THRUST_SECONDS
+var thrust_left:=thrust_seconds
 var last_pedal_message:=""
 var model_note:=""
+var attitude: Node # suit_attitude.gd
 var castoff_boards: Array[FlightPedal]=[]
 
 static func player_profile() -> SuitProfile:
@@ -30,11 +34,11 @@ static func player_profile() -> SuitProfile:
 func initialize_simulation() -> void:
 	input_adapter=GustavAdapter.new()
 	input_adapter.body=self
-	for action in ["cruise_toggle","missile","funnel_missile","flak","intercept","saber"]:
+	for action in ["cruise_toggle","missile","funnel_missile","flak","intercept"]+([] if can_slash else ["saber"]):
 		input_adapter.bindings[action]=[]
 	dynamics.config.top_speed=profile.player_top_speed()
-	dynamics.config.max_angular_rate=1.0
-	dynamics.config.angular_acceleration=2.2
+	dynamics.config.max_angular_rate=turn_rate
+	dynamics.config.angular_acceleration=turn_acceleration
 	dynamics.environment_mode = Dynamics.EnvironmentMode.BALLISTIC if map_has_atmosphere() else Dynamics.EnvironmentMode.SPACE
 	dynamics.reset(global_position,global_basis)
 	input_adapter.mouse_sensitivity=dynamics.config.mouse_sensitivity
@@ -45,7 +49,7 @@ func initialize_simulation() -> void:
 	combat.mode=Combat.Mode.AUTO
 	weapon_pose=preload("res://scripts/simulation/gustav_player_pose.gd").new()
 	weapon_pose.bind(self)
-	if not weapon_pose.available:
+	if not weapon_pose.available and profile.id==SuitProfile.Id.GUSTAV00:
 		# Fail to the original bound model rather than claim unverified geometry works.
 		profile.model_path=SuitProfile.gustav00_armed().model_path
 		_rebuild_visual()
@@ -53,6 +57,9 @@ func initialize_simulation() -> void:
 		weapon_pose.bind(self)
 		model_note="升级模型持枪绑定未通过，使用原绑定模型"
 		push_warning(model_note)
+	attitude=preload("res://scripts/flight/suit_attitude.gd").attach(self,true) # stepped below, before the arm is solved
+	attitude.gain=0.75
+	attitude.top_speed=dynamics.config.top_speed*0.28 # what 4 s of thrust really reaches
 	fire_control_lock=false
 	infinite_ammo=false
 	funnel_count=0
@@ -109,18 +116,19 @@ func on_pedal_broken(board: FlightPedal, by_break:=true) -> void:
 func _complete_pedal_mount(board: FlightPedal) -> void:
 	clear_simulation_input()
 	super._complete_pedal_mount(board)
-	thrust_left=THRUST_SECONDS
+	thrust_left=thrust_seconds
 	last_pedal_message="已接回踏板"
 
 func _physics_process(delta: float) -> void:
 	if not alive:
 		if _crash_left>0.0: _tick_crash(delta)
+		else: _tick_hide(delta)
 		return
 	if not simulation_ready: return
 	input_adapter.cruise=false
 	input_adapter.wheel_steps=0
 	combat.mode=Combat.Mode.AUTO
-	if has_pedal(): thrust_left=THRUST_SECONDS
+	if has_pedal(): thrust_left=thrust_seconds
 	if map_has_atmosphere():
 		dynamics.environment_mode = Dynamics.EnvironmentMode.LIFT if has_pedal() else Dynamics.EnvironmentMode.BALLISTIC
 	else:
@@ -129,16 +137,24 @@ func _physics_process(delta: float) -> void:
 	if map_has_atmosphere() and get_slide_collision_count()>0:
 		for i in get_slide_collision_count():
 			if get_slide_collision(i).get_normal().y>0.5:
-				thrust_left=THRUST_SECONDS
+				thrust_left=thrust_seconds
 
 func _update_visuals(delta: float) -> void:
 	# Existing per-suit base animation and shoulder constraint; no Xi decals,
 	# cruise morph, nav-light suppression or duplicated forearm shield.
 	boost_intensity=move_toward(boost_intensity,1.0 if fm.boosting else 0.0,delta*3.0)
 	_tick_effects(delta)
+	attitude.step(delta)
+
+## The combo never enters the Classic saber CHARGE state, so the base would put the blade away on the next tick.
+func _tick_saber_visual(delta: float) -> void:
+	if slash_stage > 0:
+		if _blade != null: _sync_blade_anchor()
+		return
+	super._tick_saber_visual(delta)
 
 func _tick_beam(_delta: float) -> void:
-	if carrying or has_pedal() or not weapon_pose.available or not is_instance_valid(projectile_container): return
+	if carrying or slash_left>0.0 or has_pedal() or not weapon_pose.available or not is_instance_valid(projectile_container): return
 	if not combat.authorize(muzzle_snapshot,command.tick_id): return
 	var origin: Vector3=muzzle_snapshot.transform.origin
 	var direction: Vector3=muzzle_snapshot.forward
@@ -151,7 +167,7 @@ func _tick_beam(_delta: float) -> void:
 	combat.committed(muzzle_snapshot)
 	weapon_pose.fire_recoil()
 	beam_fired.emit()
-	Audio.play_self("beam_rifle",-4.0)
+	_sfx("xi_beam_rifle",-5.0,randf_range(0.84,0.90)) # Xi sound, lower and heavier for Gustav
 
 func _tick_secondary_weapons(_delta: float) -> void:
 	if has_pedal():
@@ -165,6 +181,9 @@ func _tick_secondary_weapons(_delta: float) -> void:
 			deck_stock-=1
 			deck_reload=1.5
 		return
+	if can_slash:
+		_tick_saber_combo(_delta)
+		if slash_left>0.0: return
 	if command.shield_held: raise_shield()
 	elif shield_up: shield_timer=0.0001
 	if not has_pedal() and command.vulcan_held: fire_gun(true,null)
@@ -184,9 +203,9 @@ func _exit_tree() -> void:
 
 func player_status() -> String:
 	if has_pedal():
-		return "古斯塔夫00 | Kessaria 在板 · N 离板 · F1 视角 · F7 重置 · F10 退出\n平台沿航向发射 | 左键 光束 %.1fs | F 导弹 ×%d %.1fs | Tab 切目标 | 按住2 自动拦截" % [deck_cd,deck_stock,deck_reload]
+		return profile.display_name+" | 飞行平台在板 · N 离板 · F1 视角 · F7 重置 · F10 退出\n平台沿航向发射 | 左键 光束 %.1fs | F 导弹 ×%d %.1fs | Tab 切目标 | 按住2 自动拦截" % [deck_cd,deck_stock,deck_reload]
 	var state: String="在板（持枪姿态待接入，武器受限）" if has_pedal() else ("接近中" if pedal_inbound() else "离板")
-	return "古斯塔夫00 驾驶切片 | F1 视角 · F7 重置 · F8 截图 · F10 退出\nWASD 平移 · E上/Q下 · Shift推力 · Ctrl制动 · 鼠标转向 · 中键自由观察\nB 切换装备展示 · N 离板/呼叫/接回 · 右键瞄准 · 左键步枪 · R换弹 · 按住2 自动拦截 · 前侧键机炮 · 后侧键盾（姿态待验）\n%s | 速度 %.1f m/s | 垂直 %.1f m/s | 短推 %.1fs（暂定）\n%s %s" % [state,dynamics.linear_velocity.length(),dynamics.linear_velocity.y,thrust_left,"火箭筒展示（离板可见，不发射）" if carrying else last_pedal_message,model_note]
+	return profile.display_name+" 驾驶切片 | F1 视角 · F7 重置 · F8 截图 · F10 退出\nWASD 平移 · E上/Q下 · Shift推力 · Ctrl制动 · 鼠标转向 · 中键自由观察\n%s · N 离板/呼叫/接回 · 右键瞄准 · 左键步枪 · R换弹 · 按住2 自动拦截 · 前侧键机炮 · 后侧键盾（姿态待验）\n%s | 速度 %.1f m/s | 垂直 %.1f m/s | 短推 %.1fs（暂定）\n%s %s" % ["3 光束军刀（三段连斩）" if can_slash else "B 切换装备展示",state,dynamics.linear_velocity.length(),dynamics.linear_velocity.y,thrust_left,"火箭筒展示（离板可见，不发射）" if carrying else last_pedal_message,model_note]
 
 func show_prop(enabled: bool) -> void:
 	if enabled and not is_instance_valid(prop):

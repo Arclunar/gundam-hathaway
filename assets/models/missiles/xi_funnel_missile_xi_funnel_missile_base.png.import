@@ -3,9 +3,10 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://cl0ld854083pr"
-path="res://.godot/imported/xi_funnel_missile_xi_funnel_missile_base.png-9d5f05de3961811330a22d62671ac926.ctex"
+path.bptc="res://.godot/imported/xi_funnel_missile_xi_funnel_missile_base.png-9d5f05de3961811330a22d62671ac926.bptc.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc"],
+"vram_texture": true
 }
 generator_parameters={
 "md5": "87954b4aab33c11ace1efdb3a3822ef6"
@@ -14,12 +15,12 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/models/missiles/xi_funnel_missile_xi_funnel_missile_base.png"
-dest_files=["res://.godot/imported/xi_funnel_missile_xi_funnel_missile_base.png-9d5f05de3961811330a22d62671ac926.ctex"]
+dest_files=["res://.godot/imported/xi_funnel_missile_xi_funnel_missile_base.png-9d5f05de3961811330a22d62671ac926.bptc.ctex"]
 
 [params]
 
-compress/mode=0
-compress/high_quality=false
+compress/mode=2
+compress/high_quality=true
 compress/lossy_quality=0.7
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0

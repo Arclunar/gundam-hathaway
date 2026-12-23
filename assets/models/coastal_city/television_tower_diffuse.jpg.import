@@ -3,9 +3,10 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://b2qe5ibxy2cud"
-path="res://.godot/imported/television_tower_diffuse.jpg-a7a48d1b552eb5e7b2e0b9d5186b4994.ctex"
+path.bptc="res://.godot/imported/television_tower_diffuse.jpg-a7a48d1b552eb5e7b2e0b9d5186b4994.bptc.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc"],
+"vram_texture": true
 }
 generator_parameters={
 "md5": "75547e09e11fdfdd05902d948181a6e5"
@@ -14,12 +15,12 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/models/coastal_city/television_tower_diffuse.jpg"
-dest_files=["res://.godot/imported/television_tower_diffuse.jpg-a7a48d1b552eb5e7b2e0b9d5186b4994.ctex"]
+dest_files=["res://.godot/imported/television_tower_diffuse.jpg-a7a48d1b552eb5e7b2e0b9d5186b4994.bptc.ctex"]
 
 [params]
 
-compress/mode=0
-compress/high_quality=false
+compress/mode=2
+compress/high_quality=true
 compress/lossy_quality=0.7
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0

@@ -3,9 +3,10 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://bm0hjvc3kwqxi"
-path="res://.godot/imported/container_port_terminal_diffuse.jpg-640a8eaa4b0d8a4a1e7073ebe83f4c8a.ctex"
+path.bptc="res://.godot/imported/container_port_terminal_diffuse.jpg-640a8eaa4b0d8a4a1e7073ebe83f4c8a.bptc.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc"],
+"vram_texture": true
 }
 generator_parameters={
 "md5": "296e6c52da1ee5716da544983c818f75"
@@ -14,12 +15,12 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/models/coastal_city/container_port_terminal_diffuse.jpg"
-dest_files=["res://.godot/imported/container_port_terminal_diffuse.jpg-640a8eaa4b0d8a4a1e7073ebe83f4c8a.ctex"]
+dest_files=["res://.godot/imported/container_port_terminal_diffuse.jpg-640a8eaa4b0d8a4a1e7073ebe83f4c8a.bptc.ctex"]
 
 [params]
 
-compress/mode=0
-compress/high_quality=false
+compress/mode=2
+compress/high_quality=true
 compress/lossy_quality=0.7
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0

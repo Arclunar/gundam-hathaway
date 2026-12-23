@@ -118,7 +118,7 @@ static func spawn(container: Node, shooter: Node3D, from: Vector3, dir: Vector3,
 	if hit: fx.contact(end)
 	if pink:
 		fx._beam.material_override = _pink_material()
-		if shooter is FlightBody and shooter.profile.id == SuitProfile.Id.PENELOPE:
+		if shooter is FlightBody and shooter.profile != null and shooter.profile.id == SuitProfile.Id.PENELOPE: # a flight board has no profile
 			fx._style_flight_beam()
 	preload("res://scripts/world/beam_bounce.gd").register(fx,PINK_RING if pink else RING_COLOR,clampf(sqrt(width_mult),0.7,1.45))
 	return fx

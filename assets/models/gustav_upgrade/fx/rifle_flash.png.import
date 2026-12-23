@@ -3,20 +3,21 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://bmbert84qjsqv"
-path="res://.godot/imported/rifle_flash.png-a06a1160564b029af19d3532480d8972.ctex"
+path.bptc="res://.godot/imported/rifle_flash.png-a06a1160564b029af19d3532480d8972.bptc.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc"],
+"vram_texture": true
 }
 
 [deps]
 
 source_file="res://assets/models/gustav_upgrade/fx/rifle_flash.png"
-dest_files=["res://.godot/imported/rifle_flash.png-a06a1160564b029af19d3532480d8972.ctex"]
+dest_files=["res://.godot/imported/rifle_flash.png-a06a1160564b029af19d3532480d8972.bptc.ctex"]
 
 [params]
 
-compress/mode=0
-compress/high_quality=false
+compress/mode=2
+compress/high_quality=true
 compress/lossy_quality=0.7
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0

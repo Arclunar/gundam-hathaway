@@ -53,7 +53,7 @@ const PREMISE_CITY_MAFTY := [
 const PREMISE_CITY_FED := [
 	["守城", "马夫提今夜会来{place}。守住港区和电视塔山，别让城市变成第二个阿德莱德。"],
 	["猎杀", "柯西的目击报告来自{place}的海滨。把它留在这座城市里。"]]
-const TWISTS_CITY := ["blackout", "gas_blast", "penelope_early", "alert", "storm_early", "minovsky_surge", "distant_battle", "moon_reveal"]
+const TWISTS_CITY := ["blackout", "gas_blast", "alert", "storm_early", "minovsky_surge", "distant_battle", "moon_reveal"]
 var city := false # 12-22 coastal city story mode: city places / premises / twists; immersive_city_story.gd narrates
 
 const TWISTS := ["reinforce", "minovsky_surge", "storm_early", "shell_barrage", "boats_caught", "supply_lost", "distant_battle", "moon_reveal"]
@@ -87,7 +87,7 @@ func generate(seed_value: int, is_federation: bool, is_city := false) -> void:
 		var j := rng.randi_range(i, picks.size() - 1)
 		var tmp = picks[i]; picks[i] = picks[j]; picks[j] = tmp
 	var at := rng.randf_range(70.0, 130.0)
-	for i in rng.randi_range(2, 3):
+	for i in (rng.randi_range(5, 7) if city else rng.randi_range(2, 3)): # the city story is a long chain of tasks
 		_twists.append({"at": at, "id": picks[i]})
 		at += rng.randf_range(70.0, 150.0)
 

@@ -54,15 +54,16 @@ func bind(platform: FlightPedal, model: Node3D) -> void:
 
 func _process(_delta: float) -> void:
 	var rider: FlightBody = board.owner_rider if is_instance_valid(board) else null
-	var active := is_instance_valid(board) and board.is_alive() and board.is_ridden() and is_instance_valid(rider) and rider.alive
-	var thrust := active and rider.fm.throttle > 0.05
-	var boosting := active and rider.fm.boosting
-	var dashing := active and (rider.assist_dashing() or rider.super_dashing())
+	var alone: bool = is_instance_valid(board) and board.is_alive() and board.get("free_flight") == true # flying itself (gustav_support_pedal.gd)
+	var active := alone or (is_instance_valid(board) and board.is_alive() and board.is_ridden() and is_instance_valid(rider) and rider.alive)
+	var thrust := alone or (active and rider.fm.throttle > 0.05)
+	var boosting := active and not alone and rider.fm.boosting
+	var dashing := active and not alone and (rider.assist_dashing() or rider.super_dashing())
 	var state := int(active) | (int(thrust) << 1) | (int(boosting) << 2) | (int(dashing) << 3)
 	if not is_instance_valid(_model): return
 	# Nozzles are rigid children of the deck. Only the impact pivot can
 	# change their board-relative transform during flight.
-	var pose := _model.get_parent_node_3d().transform * _model.transform
+	var pose := _model_transform if _model.top_level else _model.get_parent_node_3d().transform * _model.transform # top-level = far stand-in shown (immersive_board_lod.gd)
 	var moved := _last_state < 0 or not pose.is_equal_approx(_model_transform)
 	if _last_state == state and not moved: return
 	_last_state = state

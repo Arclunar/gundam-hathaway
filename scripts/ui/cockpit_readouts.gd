@@ -128,10 +128,10 @@ func health(h) -> void:
 	h._text(r.position+Vector2(10,42),"AP",13,DIM)
 	h._text_right(r.position+Vector2(r.size.x-10,43),"%05d" % int(p.hp),26,col)
 	bar(h,Rect2(r.position+Vector2(10,50),Vector2(r.size.x-20,4)),hp,col)
-	if p.profile.id == SuitProfile.Id.GUSTAV00 and p.has_method("initialize_simulation"):
+	if p.has_method("pedal_action"):
 		var mounted:bool = p.has_pedal()
 		row(h,r,r.position.y+76,"SFS" if mounted else "BOOST","ON" if mounted else "%.1fs" % p.thrust_left,FIELD)
-		if not mounted: bar(h,Rect2(r.position+Vector2(10,83),Vector2(r.size.x-20,2)),p.thrust_left/p.THRUST_SECONDS,FIELD)
+		if not mounted: bar(h,Rect2(r.position+Vector2(10,83),Vector2(r.size.x-20,2)),p.thrust_left/p.thrust_seconds,FIELD)
 		return
 	row(h,r,r.position.y+76,"I-FIELD","%03d" % int(p.ifield_hp) if p.has_ifield() else "DOWN",INK if p.has_ifield() else RED)
 	bar(h,Rect2(r.position+Vector2(10,83),Vector2(r.size.x-20,2)),p.ifield_ratio(),INK if p.has_ifield() else RED)

@@ -73,7 +73,7 @@ func sample(p: PlayerController, dt: float, sim := true):
 	if _scan <= 0.0:
 		_scan = 0.15
 		_choose(p, sim)
-	var gustav := p.profile.id == SuitProfile.Id.GUSTAV00
+	var gustav: bool = p.has_method("pedal_action") # Gustav / Messer: no cruise form, missiles or funnels
 	var mounted := gustav and p.has_pedal()
 	var contacts := p.threats()
 	var urgency := INF
@@ -180,7 +180,9 @@ func sample(p: PlayerController, dt: float, sim := true):
 		var to := hold_point - here
 		var flat := Vector3(to.x, 0.0, to.z)
 		if flat.length() < 650.0: to = flat.cross(Vector3.UP).normalized() * 600.0 - flat * 0.5 + Vector3.UP * to.y
-		wanted = to.normalized() * 160.0
+		wanted = to.normalized() * (600.0 if to.length() > 3000.0 else 160.0)
+		cmd.cruise = to.length() > 3000.0 and not gustav # a long way: she breaks off at full speed
+		cmd.boost = to.length() > 3000.0
 		face = wanted.normalized()
 	else:
 		state = "搜索"

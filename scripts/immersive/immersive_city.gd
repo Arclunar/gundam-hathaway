@@ -10,16 +10,19 @@ extends Node3D
 ## street props in chunked MultiMeshes with a visibility range; fires / lights capped.
 const FX := preload("res://scripts/world/fx.gd")
 const SmokeScreen := preload("res://scripts/combat/smoke_screen.gd")
+const Response := preload("res://scripts/immersive/immersive_city_response.gd")
 const Plan := preload("res://scripts/immersive/immersive_city_plan.gd")
+const Roofs := preload("res://scripts/immersive/immersive_city_roofs.gd")
 const DIR := "res://assets/models/coastal_city/"
 const CELL := 240.0 # street grid pitch (= ground shader `block`)
 const SHORE_Z := -1500.0
 const LAND := Rect2(-4800.0, -8400.0, 9600.0, 6900.0) # x, z, w, d  (z from -8400 to -1500)
 const GROUND_Y := 5.0 # quay height; the ocean shader cuts the sea out under the land (land_rect)
 const LAMP_STEP := 60.0 # street lamps (= ground shader `lamp_step`)
-const MAX_BUILDINGS := 900
+const MAX_BUILDINGS := 1250
 const MAX_FIRES := 26
 const VIS_END := 9500.0
+const ROOF_M := 650.0 # rooftop equipment (immersive_city_roofs.gd): one draw per building, so a shorter reach
 const NEAR_M := 900.0 # full model (~20k triangles, the downloads have almost no LODs) inside, baked box stand-in beyond
 
 ## name -> [footprint width lo, hi] in metres (height follows the model's own proportions)
@@ -34,7 +37,7 @@ const MODELS := {
 const DISTRICTS := [
 	{"name": "港区", "id": "port", "c": Vector2(3500, -2500), "r": 1300.0, "pool": ["container_port_terminal", "mid_rise_office_building", "glass_office_building"], "density": 0.35},
 	{"name": "海滨大道", "id": "beach", "c": Vector2(-2900, -2100), "r": 1500.0, "pool": ["luxury_beach_resort_hotel", "hotel_building", "modern_apartment_building", "stucco_apartment_building"], "density": 0.55},
-	{"name": "中央商务区", "id": "cbd", "c": Vector2(400, -4300), "r": 1500.0, "pool": ["glass_skyscraper_tower", "modern_office_skyscraper", "glass_office_building", "mid_rise_office_building", "modern_shopping_mall", "hotel_building"], "density": 0.8},
+	{"name": "中央商务区", "id": "cbd", "c": Vector2(400, -4300), "r": 1500.0, "pool": ["glass_skyscraper_tower", "modern_office_skyscraper", "glass_skyscraper_tower", "modern_office_skyscraper", "glass_office_building", "mid_rise_office_building", "modern_shopping_mall", "hotel_building"], "density": 0.8},
 	{"name": "旧城住宅区", "id": "residential", "c": Vector2(-2600, -6000), "r": 2000.0, "pool": ["hong_kong_apartment_tower", "apartment_tower_block", "small_apartment_building", "stucco_apartment_building", "modern_apartment_building"], "density": 0.6},
 	{"name": "电视塔山", "id": "hill", "c": Vector2(3000, -6600), "r": 1300.0, "pool": ["hospital_building", "small_apartment_building", "modern_apartment_building"], "density": 0.4}]
 
@@ -48,8 +51,10 @@ var _ruin: Dictionary
 var _windows: ShaderMaterial
 var _far_mat: ShaderMaterial
 var plan := Plan.new()
+var roofs: Roofs
 var _ground_mat: ShaderMaterial
 var _collapsing: Array = [] # Building
+var response: Node3D # immersive_city_response.gd
 var _fires := 0
 var _debris_mesh: BoxMesh
 var _concrete: StandardMaterial3D
@@ -76,6 +81,9 @@ class Building extends StaticBody3D:
 	var model := ""
 	var mesh: MeshInstance3D
 	var far: MeshInstance3D # distant stand-in
+	var roof: MeshInstance3D # rooftop equipment, may be null
+	var roof_on: Material
+	var roof_off: Material
 	var beacon: Node3D
 	var shape: CollisionShape3D
 	var fires := 0
@@ -84,6 +92,7 @@ class Building extends StaticBody3D:
 	var collapse_len := 6.0
 	var tilt := Vector3.ZERO
 	var crush_left := -1.0
+	var home := 1.0 # lights with the mains on (immersive_city_response.gd)
 	func take_damage(amount: float, source: Node3D = null, kind: int = 0) -> void:
 		if not alive: return
 		hp -= amount
@@ -91,6 +100,7 @@ class Building extends StaticBody3D:
 	func set_light(param: StringName, value: float) -> void:
 		mesh.set_instance_shader_parameter(param, value)
 		if far != null: far.set_instance_shader_parameter(param, value)
+		if roof != null and param == &"lit": roof.material_override = roof_on if value >= 0.5 else roof_off
 	func is_hostile_to(_other: Node) -> bool: return true
 	func is_alive() -> bool: return alive
 	func destroy(source: Node3D = null, _why := "") -> void: take_damage(hp + 1.0, source, Damage.Type.RAM)
@@ -100,6 +110,7 @@ func _ready() -> void:
 	process_physics_priority = 10 # after the player moved: the landing snap corrects this frame
 	rng.seed = env.story.seed_ + 77
 	_load_models()
+	roofs = Roofs.new()
 	_concrete = StandardMaterial3D.new()
 	_concrete.albedo_color = Color(0.32, 0.31, 0.29)
 	_concrete.roughness = 0.95
@@ -120,11 +131,15 @@ func _ready() -> void:
 	_build_street_props()
 	print("[city] street props %d ms" % (Time.get_ticks_msec() - t0))
 	_build_glow()
+	response = Response.new()
+	response.city = self
+	add_child(response)
+	response.setup(_power_mats + [_ground_mat] + _traffic.map(func(t): return t.material_override))
 	var p: Node3D = env.tb.player
 	if is_instance_valid(p):
 		var b: AABB = p.get("model_bounds")
 		_foot = -b.position.y if b.position.y < 0.0 else b.size.y * 0.5
-	print("[city] %d buildings, %d districts" % [buildings.size(), DISTRICTS.size()])
+	print("[city] %d buildings, %d districts, roofs %d ms" % [buildings.size(), DISTRICTS.size(), roofs.build_usec / 1000])
 
 func _load_models() -> void:
 	for n in MODELS.keys() + ["ruined_skyscraper"]:
@@ -384,15 +399,16 @@ func _build_street_props() -> void:
 				for side in [-1.0, 1.0]:
 					var face: float = yaw + (PI if side > 0.0 else 0.0) # +x toward the road
 					var s := rng.randf_range(24.0, 34.0)
+					var lined: float = [0.0, 0.0, 0.04, 0.1, 0.22, 0.4][rng.randi() % 6] * (0.3 if w > 39.0 else 1.0) # some streets are lined with cars, many are empty
 					while s < CELL - 24.0:
-						if rng.randf() < 0.42: _curb(put, parked, q0, axis, side * (w * 0.5 - 1.15), s, yaw + (0.0 if side > 0.0 else PI), w)
+						if rng.randf() < lined: _curb(put, parked, q0, axis, side * (w * 0.5 - 1.15), s, yaw + (0.0 if side > 0.0 else PI), w)
 						s += rng.randf_range(6.0, 7.5)
 					if w > 20.0 and rng.randf() < 0.35: _curb(put, shelters, q0, axis, side * (w * 0.5 + 2.9), rng.randf_range(60.0, 180.0), face, w)
 					for k in 3: if rng.randf() < 0.6: _curb(put, clutter, q0, axis, side * (w * 0.5 + 3.6), 45.0 + k * 60.0 + rng.randf_range(-6, 6), face, w)
 					var ww: float = plan.width_z[plan.at(i, j)] if axis == 0 else plan.width_x[plan.at(i, j)]
 					if w > 20.0 and ww > 15.0: _curb(put, signals, q0, axis, side * (w * 0.5 + 0.7), side * (ww * 0.5 + 1.2), face, w)
 			var what: int = plan.kind[plan.at(i, j)]
-			if what != Plan.Kind.FIELD: # parks are wooded, plazas and the yards between the houses have some green
+			if what not in [Plan.Kind.FIELD, Plan.Kind.WOODS]: # parks are wooded, plazas and the yards between the houses have some green
 				for k in (46 if what == Plan.Kind.PARK else (22 if what == Plan.Kind.PLAZA else 14)):
 					var p := Plan.unwarp(Plan.ORIGIN + (Vector2(i, j) + Vector2(rng.randf_range(0.15, 0.85), rng.randf_range(0.15, 0.85))) * CELL)
 					if Plan.has_room(p, 3.0) and on_land(Vector3(p.x, 0, p.y)) and not (p.x > 2300.0 and p.y > -3600.0) and not _built(p, 4.0): put.call(trees, p, rng.randf() * TAU, rng.randf_range(0.9, 1.7))
@@ -425,6 +441,7 @@ func _build_street_props() -> void:
 	for key in clutter: _multi(_prop("clutter"), clutter[key], 300.0, 0.0, hard)
 	for key in parked: _multi(_prop("car"), parked[key], 420.0, 0.0, hard)
 	_build_traffic()
+	_build_woods(leafy)
 
 ## Is there a building within `margin` of p?
 var _lots := {} # 120 m cell -> [Building]
@@ -441,6 +458,52 @@ func _built(p: Vector2, margin: float) -> bool:
 func _curb(put: Callable, pool: Dictionary, q0: Vector2, axis: int, off: float, s: float, yaw: float, w: float) -> void:
 	var p := Plan.unwarp(q0 + (Vector2(off, s) if axis == 0 else Vector2(s, off)))
 	if on_land(Vector3(p.x, 0, p.y)) and Plan.has_room(p, 1.0) and not (p.x > 2300.0 and p.y > (-1950.0 if w > 39.0 else -3600.0)): put.call(pool, p, yaw, 1.0)
+
+## Forests: real trees near the camera, a bumpy canopy beyond.
+func _build_woods(leafy: Material) -> void:
+	var chunks := {}
+	var heads := {}
+	for w in Plan.WOODS:
+		var c: Vector2 = w[0]
+		var r: Vector2 = w[1] * 1.1
+		for i in int(r.x * 2.0 / 15.0):
+			for j in int(r.y * 2.0 / 15.0):
+				var p := c - r + Vector2(i + rng.randf(), j + rng.randf()) * 15.0
+				if not Plan.in_woods(p) or not Plan.has_room(p, 3.0) or plan.kerb(p) < 5.0: continue
+				var key := Vector2i(floori(p.x / CHUNK), floori(p.y / CHUNK))
+				if not chunks.has(key):
+					chunks[key] = [] as Array[Transform3D]
+					heads[key] = {}
+				var size := rng.randf_range(1.2, 2.3)
+				chunks[key].append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(size, size * rng.randf_range(0.9, 1.2), size)), Vector3(p.x, GROUND_Y, p.y)))
+				heads[key][Vector2i(floori((p.x - key.x * CHUNK) / 20.0), floori((p.y - key.y * CHUNK) / 20.0))] = size * 8.0
+	var green := StandardMaterial3D.new()
+	green.vertex_color_use_as_albedo = true
+	green.roughness = 1.0
+	var n := int(CHUNK / 20.0)
+	for key in chunks:
+		_multi(_prop("tree"), chunks[key], 300.0, 0.0, leafy)
+		_multi(_prop("tree_far"), chunks[key], 1300.0, 300.0, leafy)
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		for j in n + 1:
+			for i in n + 1:
+				var top := 0.0
+				for o in [Vector2i(0, 0), Vector2i(-1, 0), Vector2i(0, -1), Vector2i(-1, -1)]: top = maxf(top, heads[key].get(Vector2i(i, j) + o, 0.0))
+				st.set_color(Color(0.035, 0.07, 0.028).lerp(Color(0.08, 0.125, 0.045), rng.randf()))
+				st.add_vertex(Vector3((i - n * 0.5) * 20.0, top * rng.randf_range(0.7, 1.05) if top > 0.0 else -3.0, (j - n * 0.5) * 20.0))
+		for j in n:
+			for i in n:
+				var a := j * (n + 1) + i
+				for k in [a, a + 1, a + n + 1, a + 1, a + n + 2, a + n + 1]: st.add_index(k)
+		st.generate_normals()
+		var mi := MeshInstance3D.new()
+		mi.mesh = st.commit()
+		mi.material_override = green
+		mi.position = Vector3((key.x + 0.5) * CHUNK, GROUND_Y, (key.y + 0.5) * CHUNK)
+		mi.visibility_range_begin = 1300.0
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(mi)
 
 func _build_traffic() -> void:
 	var slots: Array[Color] = [] # axis, street offset, lane + 8 * (dir > 0), car slot
@@ -543,6 +606,9 @@ func _build_buildings() -> void:
 	for i in cells.size(): # shuffle with our rng so the cap does not cut one side of the city
 		var j := rng.randi_range(i, cells.size() - 1)
 		var t := cells[i]; cells[i] = cells[j]; cells[j] = t
+	var cbd: Dictionary = DISTRICTS[2] # downtown first: the cap thins the outskirts, not the skyline
+	var near := func(c: Vector2i): return Plan.unwarp(Plan.ORIGIN + (Vector2(c) + Vector2(0.5, 0.5)) * CELL).distance_to(cbd.c) < float(cbd.r)
+	cells = cells.filter(near) + cells.filter(func(c): return not near.call(c))
 	# the TV tower: one landmark on the hill
 	var hill: Dictionary = DISTRICTS[4]
 	_add_building("television_tower", Vector3(hill.c.x, GROUND_Y, hill.c.y), 0.0, 4, 1.0)
@@ -552,24 +618,25 @@ func _build_buildings() -> void:
 		var p := Plan.unwarp(q)
 		var what: int = plan.kind[plan.at(c.x, c.y)]
 		var di := district_at(Vector3(p.x, 0, p.y))
-		if what == Plan.Kind.PARK or what == Plan.Kind.PLAZA or p.distance_to(hill.c) < 260.0: continue
+		if what in [Plan.Kind.PARK, Plan.Kind.PLAZA, Plan.Kind.WOODS] or p.distance_to(hill.c) < 260.0: continue
 		var density := 0.06 # farms outside, thinning suburbs between the districts
-		if what != Plan.Kind.FIELD: density = 0.45 if di < 0 else minf(float(DISTRICTS[di].density) * 1.25, 0.95)
+		if what != Plan.Kind.FIELD: density = 0.75 if di < 0 else minf(float(DISTRICTS[di].density) * 1.25, 0.95)
 		if rng.randf() > density: continue
-		var pool: Array = DISTRICTS[di].pool if di >= 0 else ["small_apartment_building", "stucco_apartment_building", "modern_apartment_building"]
+		var core := 1.0 - p.distance_to(cbd.c) / float(cbd.r) if di == 2 else 0.0 # 1 = the middle of downtown
+		if di == 2 and core < 0.35 and rng.randf() > 0.75: continue
+		var pool: Array = ["glass_skyscraper_tower", "modern_office_skyscraper"] if core > 0.45 and rng.randf() < 0.85 else DISTRICTS[di].pool if di >= 0 else ["small_apartment_building", "stucco_apartment_building", "modern_apartment_building"]
 		var model: String = pool[rng.randi() % pool.size()]
 		if not _models.has(model): continue
 		var yaw := Plan.yaw_at(q)
 		# CBD skyline: taller towers toward the centre
-		var grow := 1.0
-		if di == 2: grow = lerpf(1.35, 0.8, minf(p.distance_to(DISTRICTS[2].c) / float(DISTRICTS[2].r), 1.0))
+		var grow := lerpf(0.75, 1.75, smoothstep(0.0, 0.8, core)) if di == 2 else 1.0
 		if float(MODELS[model][1]) > 100.0: # a mall, hotel or hospital takes the block
 			var r := float(MODELS[model][1]) * 0.55
 			if Plan.has_room(p, r): _add_building(model, Vector3(p.x, GROUND_Y, p.y), yaw + (rng.randi() % 4) * PI * 0.5, di, grow, CELL - 56.0)
 			continue
 		var small: Array = pool.filter(func(m): return float(MODELS[m][1]) <= 100.0)
 		for k in 4: # otherwise up to four, one per quarter, set back differently
-			if buildings.size() >= MAX_BUILDINGS or rng.randf() < (0.15 if di == 2 else 0.3): continue
+			if buildings.size() >= MAX_BUILDINGS or rng.randf() < (0.06 if di == 2 else 0.3): continue
 			if what == Plan.Kind.FIELD and k > 0: break
 			var off := Vector2(-49.0 if k % 2 == 0 else 49.0, -49.0 if k < 2 else 49.0) + Vector2(rng.randf_range(-7, 7), rng.randf_range(-7, 7))
 			var at := Plan.unwarp(q + off)
@@ -588,13 +655,13 @@ func _add_building(model: String, at: Vector3, yaw: float, di: int, grow := 1.0,
 	var width := rng.randf_range(range_[0], range_[1])
 	var s := width / maxf(aabb.size.x, aabb.size.z)
 	s = minf(s, lot / maxf(aabb.size.x, aabb.size.z))
-	s *= grow if model.contains("skyscraper") else 1.0
 	var b := Building.new()
 	b.model = model
 	b.district = di
 	b.width = aabb.size.x * s
 	b.depth = aabb.size.z * s
 	var tall := rng.randf_range(0.8, 1.3) if model != "television_tower" else 1.0 # no two of a model the same height
+	if model.contains("skyscraper"): tall = minf(tall * grow, rng.randf_range(0.62, 1.0) * lerpf(180.0, 350.0, inverse_lerp(0.75, 1.75, grow)) / (aabb.size.y * s)) # height only: the lot stays the lot
 	b.height = aabb.size.y * s * tall
 	b.max_hp = 1500.0 + b.height * maxf(b.width, b.depth) * 0.6
 	if model == "lifeguard_tower": b.max_hp = 120.0
@@ -627,9 +694,22 @@ func _add_building(model: String, at: Vector3, yaw: float, di: int, grow := 1.0,
 		b.add_child(fm)
 		b.far = fm
 	else: mi.visibility_range_end = VIS_END
+	var sign_chance: float = [0.25, 0.6, 0.5, 0.45, 0.25][di] if di >= 0 else 0.3 # port, beach, cbd, residential, hill
+	var roof_mesh := roofs.build(model, fit, base, hash(at), sign_chance)
+	if roof_mesh != null:
+		var rm := MeshInstance3D.new()
+		rm.mesh = roof_mesh
+		rm.material_override = roofs.mat
+		rm.visibility_range_end = minf(ROOF_M, mi.visibility_range_end)
+		rm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		b.add_child(rm)
+		b.roof = rm
+		b.roof_on = roofs.mat
+		b.roof_off = roofs.mat_off
 	b.set_light(&"seed", rng.randf() * 100.0)
 	b.set_light(&"yaw", yaw)
-	b.set_light(&"lit", 0.0 if model in ["lifeguard_tower", "container_port_terminal"] else 1.0)
+	b.home = 0.0 if model in ["lifeguard_tower", "container_port_terminal"] else 1.0
+	b.set_light(&"lit", b.home)
 	if b.height > 170.0: b.beacon = _beacon(b, Vector3(0, b.height + 3.0, 0))
 	var col := CollisionShape3D.new()
 	var box := BoxShape3D.new()
@@ -719,6 +799,7 @@ func _on_hurt(amount: float, source: Node3D, kind: int, b: Building) -> void:
 	if b.collapse_t >= 0.0: return
 	var at := _impact_point(b, source)
 	_hit_feedback(b, at, kind, amount)
+	response.danger(at, 0.6, 420.0)
 	var frac := b.hp / b.max_hp
 	var stage := 0 if frac > 0.7 else (1 if frac > 0.4 else (2 if frac > 0.0 else 3))
 	if stage > b.stage:
@@ -727,7 +808,7 @@ func _on_hurt(amount: float, source: Node3D, kind: int, b: Building) -> void:
 		if stage >= 2:
 			_attach_fire(b, b.global_position + Vector3(rng.randf_range(-0.4, 0.4) * b.width, b.height * rng.randf_range(0.3, 0.8), b.depth * 0.5), 1.1)
 			b.set_light("burn", 1.0)
-			b.set_light("lit", 0.3)
+			b.set_light("lit", minf(0.3, b.home))
 	if b.hp <= 0.0: collapse(b, source)
 
 func _hit_feedback(b: Building, at: Vector3, kind: int, amount: float) -> void:
@@ -766,7 +847,7 @@ func _scorch(b: Node3D, at: Vector3, size: float, life: float) -> void:
 	var s := Sprite3D.new()
 	s.texture = preload("res://scripts/immersive/immersive_fleet.gd").glow_tex()
 	s.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	s.pixel_size = size / 64.0
+	s.pixel_size = minf(size, 40.0) / 64.0
 	s.modulate = Color(1.6, 0.75, 0.3)
 	s.shaded = false
 	s.alpha_cut = SpriteBase3D.ALPHA_CUT_DISABLED
@@ -901,6 +982,7 @@ func collapse(b: Building, source: Node3D = null, delay := 0.0) -> void:
 	b.set_light("burn", 1.0)
 	_collapsing.append(b)
 	destroyed += 1
+	response.on_collapse(b)
 	var at := b.global_position
 	var h := b.height
 	var foot := maxf(b.width, b.depth)
@@ -1012,6 +1094,7 @@ func _tick_collapses(delta: float) -> void:
 func _leave_ruin(b: Building) -> void:
 	b.mesh.visible = false
 	if b.far != null: b.far.visible = false
+	if b.roof != null: b.roof.visible = false
 	b.position.y = GROUND_Y
 	b.rotation = Vector3(0, b.rotation.y, 0)
 	var rh := minf(b.height * 0.22, maxf(b.width, b.depth) * 0.9)
@@ -1056,7 +1139,7 @@ func _tick_landing(delta: float) -> void:
 	q.exclude = [p.get_rid()]
 	var hit := get_world_3d().direct_space_state.intersect_ray(q)
 	if not landed:
-		if hit.is_empty() or _land_cd > 0.0 or cmd == null: return
+		if hit.is_empty() or _land_cd > 0.0 or cmd == null or Plan.lake_dist(Vector2(pos.x, pos.z)) < 0.0: return # not on the water
 		var gap: float = pos.y - _foot - hit.position.y
 		var v: Vector3 = p.dynamics.linear_velocity
 		if gap < 7.0 and v.length() < 45.0 and v.y < 3.0 and float(cmd.vertical) <= 0.05 and hit.normal.y > 0.7:
@@ -1114,7 +1197,7 @@ func set_blackout(on: bool) -> void:
 	for m in _power_mats: m.set_shader_parameter("power", 0.0 if on else 1.0)
 	for g in _glow: g.visible = not on
 	for b in buildings:
-		if b.alive and b.stage < 2: b.set_light("lit", 0.0 if on else (0.0 if b.model in ["lifeguard_tower", "container_port_terminal"] else 1.0))
+		if b.alive and b.stage < 2: b.set_light("lit", 0.0 if on else b.home)
 
 ## A random building somewhere goes up on its own (gas main, fuel depot).
 func random_blast(near: Vector3, radius: float) -> Building:

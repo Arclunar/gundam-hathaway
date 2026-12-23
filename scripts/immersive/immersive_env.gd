@@ -13,6 +13,7 @@ const FX := preload("res://scripts/world/fx.gd")
 const Story := preload("res://scripts/immersive/immersive_story.gd")
 const Weather := preload("res://scripts/immersive/immersive_weather.gd")
 const City := preload("res://scripts/immersive/immersive_city.gd")
+const Allies := preload("res://scripts/immersive/immersive_allies.gd")
 const CityStory := preload("res://scripts/immersive/immersive_city_story.gd")
 var story # immersive_story.gd: this run's story and the battlefield it decides
 
@@ -46,6 +47,7 @@ var storm := 0.0
 var _clock := 0.0
 var city: Node3D # immersive_city.gd (--immersive-city story mode only)
 var city_story: Node # immersive_city_story.gd
+var allies: Node # immersive_allies.gd: Mafty's Messers, null for a Federation player
 var weather: Node3D # immersive_weather.gd: rain, rain shafts, lightning, thunder, storm fog
 
 # ---- sea events
@@ -86,6 +88,11 @@ func _ready() -> void:
 		fleet = Fleet.new()
 		fleet.env = self
 		add_child(fleet)
+	if not story.federation:
+		allies = Allies.new()
+		allies.env = self
+		add_child(allies)
+	if not replaying(): add_child(preload("res://scripts/melee/melee_front.gd").new(tb)) # MEL-003: beam-saber duels
 	tb.projectiles.child_entered_tree.connect(_on_projectile)
 	_cinematic_sky()
 	SmokeScreen.extra_block = blocks
@@ -118,7 +125,7 @@ func replaying() -> bool:
 	return tb.Replay.mode == "play"
 
 func units() -> Array:
-	var all: Array = tb.replay_units().duplicate()
+	var all: Array = tb.replay_units().filter(func(u): return is_instance_valid(u) and (u.visible or u not in tb.allies)) # allies out at sea do not count
 	if is_instance_valid(tb.player): all.append(tb.player)
 	return all
 
@@ -193,14 +200,14 @@ func _build_zones() -> void:
 			"drift": Vector3(rng.randf_range(-6.0, 6.0), 0.0, rng.randf_range(-6.0, 6.0))})
 
 # ================================================================ weather
-## Cinematic night: own sky shader (Milky Way, moon maria / corona, storm veil, lightning on the cloud deck),
-## a larger moon, more stars. Same uniforms as sky.gdshader, so the time of day keeps driving it.
+## Night sky of the story: a larger moon and more stars; the storm veils them and lightning lights the cloud deck.
 var _sky_mat: ShaderMaterial
+var _sky_weather := Vector2(-1.0, -1.0) # last storm veil / flash given to the sky
 func _cinematic_sky() -> void:
 	_sky_mat = tb.world.get("_sky_mat")
-	if _sky_mat == null or tb.world.time_of_day == null or tb.world.time_of_day.preset != TimeOfDay.Preset.NIGHT: return
-	_sky_mat.shader = preload("res://shaders/immersive_night_sky.gdshader")
-	tb.world.apply_time_of_day(tb.world.time_of_day)
+	if _sky_mat == null or tb.world.time_of_day == null or tb.world.time_of_day.preset != TimeOfDay.Preset.NIGHT:
+		_sky_mat = null
+		return
 	_sky_mat.set_shader_parameter("star_coverage", 0.5)
 	_sky_mat.set_shader_parameter("star_amount", 1.4)
 	_sky_mat.set_shader_parameter("disc_size", story.p.moon_size)
@@ -241,7 +248,7 @@ func distant_battle() -> void:
 func task_card() -> Array:
 	var now := task_text()
 	if now == "": return []
-	return [story.title, "%s\n\n当前任务：%s\n\n剧情 #%d" % [story.briefing, now, story.seed_]] if city_story != null else [story.title, story.briefing + "\n\n剧情 #%d" % story.seed_]
+	return [story.title, "%s\n\n当前任务：%s\n\n剧情 #%d" % [city_story.recap(), now, story.seed_]] if city_story != null else [story.title, story.briefing + "\n\n剧情 #%d" % story.seed_]
 
 func task_text() -> String:
 	return city_story.task_text() if city_story != null else "击退来袭的敌机"
@@ -265,9 +272,12 @@ func _physics_process(delta: float) -> void:
 		player_in_cloud = in_cloud(p.global_position)
 		player_density = density_at(p.global_position)
 	_sea_events()
-	if _sky_mat != null and _sky_mat.shader == preload("res://shaders/immersive_night_sky.gdshader"):
-		_sky_mat.set_shader_parameter("storm_veil", smoothstep(0.3, 0.95, storm) * 0.8)
-		_sky_mat.set_shader_parameter("sky_flash", weather.flash)
+	if _sky_mat != null: # only on a real change: every write re-renders the reflection cube map
+		var weather_now := Vector2(snappedf(smoothstep(0.3, 0.95, storm) * 0.8, 0.01), snappedf(weather.flash, 0.01))
+		if weather_now != _sky_weather:
+			_sky_weather = weather_now
+			_sky_mat.set_shader_parameter("storm_veil", weather_now.x)
+			_sky_mat.set_shader_parameter("sky_flash", weather_now.y)
 	overlay.status(self)
 
 # ================================================================ sea

@@ -3,9 +3,10 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://brfql4sa1gnss"
-path="res://.godot/imported/glass_office_building_normal.jpg-e00f3bf4f44c9a418d1a10fc9b24d196.ctex"
+path.s3tc="res://.godot/imported/glass_office_building_normal.jpg-e00f3bf4f44c9a418d1a10fc9b24d196.s3tc.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc"],
+"vram_texture": true
 }
 generator_parameters={
 "md5": "1259696a7ff9e0b45c201d89dc3bd0e7"
@@ -14,17 +15,17 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/models/coastal_city/glass_office_building_normal.jpg"
-dest_files=["res://.godot/imported/glass_office_building_normal.jpg-e00f3bf4f44c9a418d1a10fc9b24d196.ctex"]
+dest_files=["res://.godot/imported/glass_office_building_normal.jpg-e00f3bf4f44c9a418d1a10fc9b24d196.s3tc.ctex"]
 
 [params]
 
-compress/mode=0
+compress/mode=2
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0
 compress/hdr_compression=1
-compress/normal_map=0
+compress/normal_map=1
 compress/channel_pack=0
 mipmaps/generate=true
 mipmaps/limit=-1

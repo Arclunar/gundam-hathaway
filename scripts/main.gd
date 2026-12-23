@@ -425,14 +425,13 @@ func _build_ui() -> void:
 	# ⚠️ **必须是挂在相机下的 spatial 全屏面片**，不能用 canvas_item ColorRect：
 	# Godot 4.7 的 canvas_item shader 不支持 hint_depth_texture（真渲染编译
 	# 直接报错 → ColorRect 显示默认白色 → "进战斗地图全屏白光"）。
-# spatial 面片在顶点里写 clip space 铺满屏幕、透明队列最后画：
-# 读 SCREEN_TEXTURE（完整 3D 画面）+ DEPTH_TEXTURE（场景深度）做量化与描边。
+# spatial 面片在顶点里写 clip space 铺满屏幕、透明队列**最先**画：
+# 读 SCREEN_TEXTURE（不含半透明物体）+ DEPTH_TEXTURE（场景深度）做量化与描边。
 # ⚠️⚠️ 顶点那两行**两个分量都不许翻转**：任何翻转轴的映射会让屏幕空间绕序反转，
 # 被默认的 `cull_back` 整个剔除 ⇒ **一个像素都不渲染**，而日志一切正常。
 # 本效果从批 17 起一直没在画，就是这一条（详见 `cel_post.gdshader` 的头注）。
 # HUD 等 2D 层永远在 3D 之后，保持锐利不进效果。
-# 排序**显式**声明（`render_priority = 100`）→ 排在所有透明 FX
-#（尾焰/光晕，priority 0）之后，screen_texture 才是"加了特效之后"的完整画面。
+# 光束、尾焰、云之后画在它上面，不会被盖掉。
 	cel_quad = MeshInstance3D.new()
 	cel_quad.name = "CelPost"
 	var cel_plane := QuadMesh.new()
@@ -441,12 +440,7 @@ func _build_ui() -> void:
 	if ResourceLoader.exists(CEL_POST_SHADER):
 		var cel_mat := ShaderMaterial.new()
 		cel_mat.shader = load(CEL_POST_SHADER)
-		# ⚠️ 排序**必须显式声明**，不能靠"它在相机前 1 m，深度排序自然把它放最后"。
-		# 那是**间接**的：一旦有 FX（尾焰/爆光）比它更近，后处理就插在中间，
-		# `screen_texture` 里少了那部分特效 ⇒ 量化/描边作用在**半成品**上。
-		# 100 排在所有 FX（priority 0）之后 ⇒ 读到的是加了特效的完整画面。
-		# （批 K · 轮 3 补：原注释一直写着"render_priority 拉满"，而代码里从来没设过。）
-		cel_mat.render_priority = 100
+		cel_mat.render_priority = -128 # under every beam, flame and cloud: see the shader
 		cel_quad.material_override = cel_mat
 	cel_quad.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	cel_quad.gi_mode = GeometryInstance3D.GI_MODE_DISABLED

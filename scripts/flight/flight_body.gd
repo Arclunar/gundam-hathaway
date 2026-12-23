@@ -917,6 +917,8 @@ var _fail_reason := ""
 var projectile_container: Node = null
 
 const GustavJets := preload("res://scripts/flight/gustav_jets.gd")
+const MesserJets := preload("res://scripts/flight/messer_jets.gd")
+const GustavModel := preload("res://scripts/testbed/gustav_model.gd")
 var _gustav_jets: GustavJets
 var _afterburner_fx: GPUParticles3D
 ## 冲刺焰（**形态 B**，2026-09-25）：辅助驾驶的闪避冲刺 / 超级加速时亮，
@@ -1547,6 +1549,8 @@ func _bind_visual(inst: Node3D) -> void:
 	# 而锚点是不是从模型骨架取，由这里的 `_model_skel` 决定。顺序反了就会
 	# 用"上一台机体"（或占位骨架）的锚点定炮口，且不报任何错。
 	_setup_model_anim(inst)
+	# before anything merges the parts (immersive_suit_lod.gd warm(), distant_model_lod.gd): the merged body is cached
+	if inst != null and _model_skel != null and profile.model_path == GustavModel.FACETED: GustavModel.seat_plates(inst, _model_skel)
 	if profile.id == SuitProfile.Id.REGZ_CUSTOM:
 		_regz_motion = preload("res://scripts/flight/regz_motion.gd").new()
 		_regz_motion.install(self)
@@ -1640,6 +1644,9 @@ func _reposition_attachments() -> void:
 	if profile != null and profile.id == SuitProfile.Id.GUSTAV00:
 		var jets := GustavJets.new()
 		if jets.bind(_model_skel): _gustav_jets = jets
+	elif profile != null and MesserJets.BELLS.has(profile.id):
+		var jets := MesserJets.new()
+		if jets.bind_messer(_model_skel, profile.id): _gustav_jets = jets
 
 
 ## 多喷口特效：`profile.engine_plumes` 里的**每一个喷口**各建一组
@@ -3081,15 +3088,23 @@ func _tick_dead(delta: float) -> void:
 		if crashing():
 			_tick_crash(delta)
 			return
-		if _hide_left > 0.0:
-			_hide_left -= delta
-			if _hide_left <= 0.0: # A: big explosion moment (FX.wreck_airburst plays it)
-				_model_wish = false
-				if model_root != null: model_root.visible = false
-				Audio.play_3d("boom_l", global_position, 2.0, randf_range(0.94, 1.04), 26000.0)
+		_tick_hide(delta)
 		_wreck_timer -= delta
 		if _wreck_timer <= 0.0 and _wreck_timer > -900.0:
 			queue_free()
+
+## Waiting for the big explosion (FX.wreck_airburst plays it); a hull whose reactor is going drifts on meanwhile.
+func _tick_hide(delta: float) -> void:
+	if _hide_left <= 0.0: return
+	_hide_left -= delta
+	if _cookoff:
+		global_position += fm.velocity * delta
+		fm.velocity *= exp(-3.5 * delta) # nearly stops, so the small bursts sit on the hull
+	if _hide_left > 0.0: return
+	_model_wish = false
+	if model_root != null: model_root.visible = false
+	if _cookoff: Audio.play_3d("boom_cookoff", global_position, 4.0, 1.0, 26000.0)
+	else: Audio.play_3d("boom_l", global_position, 2.0, randf_range(0.94, 1.04), 26000.0)
 
 func _tick_alive(delta: float) -> void:
 	combat_buffs.tick(self,delta)
@@ -4575,6 +4590,13 @@ func _emit_rifle_shot(origin: Vector3, dir: Vector3, span: float) -> Projectile:
 ## 光束步枪。总弹药无限，打空自动换弹，R 可提前更换未满弹匣；
 ## 另外还需要 `rifle_count > 0`（柯西可以把枪丢掉换脱锁）。
 ## `lead` = true 时朝提前量打（AI 用），false 时机头指哪儿打哪儿（玩家用，靠 HUD 提前量自己瞄）。
+## Overridden by GustavTestAI (Xi's beam sound, lower pitch).
+func _play_rifle_sound() -> void:
+	if is_player:
+		Audio.play_self("beam_rifle", -4.0)
+	else:
+		Audio.play_3d("beam_rifle", global_position, -2.0, 1.0, _shot_audio_range())
+
 func fire_beam(trigger: bool, target: Node3D = null, lead := false) -> bool:
 	if thunderbolt_systems!=null:return thunderbolt_systems.primary() if trigger else false
 	if profile.id==SuitProfile.Id.ZORIN_SOUL and is_instance_valid(nu_systems):return nu_systems.fire_primary() if trigger else false
@@ -4642,10 +4664,7 @@ func fire_beam(trigger: bool, target: Node3D = null, lead := false) -> bool:
 			pellet.rifle_record_id = Game.rifle_stats.emitted(rifle_trigger, metadata)
 		_net_report_fire("beam", origin, dir)
 	# 音频**一次扳机只响一次**：双联齐射是"一发"，响两遍会听成两次开火
-	if is_player:
-		Audio.play_self("beam_rifle", -4.0)
-	else:
-		Audio.play_3d("beam_rifle", global_position, -2.0, 1.0, _shot_audio_range())
+	_play_rifle_sound()
 	beam_fired.emit()
 	_auto_reload_empty_weapons()
 	return true
@@ -6466,6 +6485,7 @@ static func wreck_container(c:Node) -> Node:
 	return w
 const CRASH_FALL_CHANCE := 0.4
 var _hide_left := -1.0
+var _cookoff := false # reactor going: small bursts first, then the big one
 const CRASH_GRAVITY := 29.4 # m/s^2 (3 g: reads as a fall at these distances)
 const CRASH_MAX_S := 8.0
 const CRASH_SEA_Y := 0.0
@@ -6535,7 +6555,6 @@ func hull_radius() -> float:
 	return r
 
 const GUSTAV_COOKOFF_CHANCE := 0.05
-const GUSTAV_COOKOFF_SCALE := 20.0
 
 func _gustav_cookoff() -> bool:
 	return profile != null and profile.id == SuitProfile.Id.GUSTAV00 \
@@ -6558,13 +6577,10 @@ func destroy(killer: Node3D, reason := "") -> void:
 	var cookoff := _gustav_cookoff()
 	var blast: bool = cookoff or (wreck_show and str(get_meta("kill_style", "")) == "blast")
 	var fall: bool = not blast and (crash_fall or (wreck_show and randf() < preload("res://scripts/data/sim_tuning.gd").f("wreck.fall_chance", CRASH_FALL_CHANCE)))
-	if cookoff:
-		_model_wish = false
-		if model_root: model_root.visible = false
-		var fx_parent := _wreck_fx_parent()
-		if fx_parent:
-			FX.cinematic_burst(fx_parent,global_position,"reactor",FX.MISSILE_EXPL_R["wreck"] * GUSTAV_COOKOFF_SCALE,false,"ReactorBurst",1.45)
-		Audio.play_3d("boom_cookoff",global_position,4.0,1.0,26000.0)
+	if cookoff and _wreck_fx_parent() != null:
+		_cookoff = true
+		_hide_left = FX.wreck_airburst(_wreck_fx_parent(), self, hull_radius(), true)
+		_wreck_timer = _hide_left + 2.2
 		Game.log_event("古斯塔夫反应堆殉爆")
 	elif fall:
 		_begin_crash()

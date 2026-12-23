@@ -3,9 +3,10 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://cn7y8yr0omdts"
-path="res://.godot/imported/hospital_building_diffuse.jpg-afba930f3d4c77edfe0ffa63ebdd2da7.ctex"
+path.bptc="res://.godot/imported/hospital_building_diffuse.jpg-afba930f3d4c77edfe0ffa63ebdd2da7.bptc.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc"],
+"vram_texture": true
 }
 generator_parameters={
 "md5": "d40493bdde3c656d2a8bbb526e7ff5a9"
@@ -14,12 +15,12 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/models/coastal_city/hospital_building_diffuse.jpg"
-dest_files=["res://.godot/imported/hospital_building_diffuse.jpg-afba930f3d4c77edfe0ffa63ebdd2da7.ctex"]
+dest_files=["res://.godot/imported/hospital_building_diffuse.jpg-afba930f3d4c77edfe0ffa63ebdd2da7.bptc.ctex"]
 
 [params]
 
-compress/mode=0
-compress/high_quality=false
+compress/mode=2
+compress/high_quality=true
 compress/lossy_quality=0.7
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0

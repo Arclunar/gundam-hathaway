@@ -43,7 +43,6 @@ var hull:Hull
 var fixture
 var seat:=Vector3.ZERO
 var course:=Vector3.ZERO
-var next_shot:=0.0
 
 func launch(host, leader:FlightBody, single:bool) -> void:
 	fixture=host
@@ -67,7 +66,10 @@ func launch(host, leader:FlightBody, single:bool) -> void:
 	shape.shape=BoxShape3D.new()
 	shape.shape.size=Vector3(24,5,26)
 	hull.add_child(shape)
-	gun_fired.connect(func(): shots+=1; fixture.enemy_shots+=1)
+	hull.damage_mult=leader.damage_mult
+	lod=preload("res://scripts/immersive/immersive_board_lod.gd").new()
+	lod.board=self
+	add_child(lod)
 
 func passenger(unit:FlightBody) -> void:
 	add_rider(unit)
@@ -137,6 +139,7 @@ func _show_seats(vis: int) -> void:
 	if is_instance_valid(owner_rider): _align_to_rider(owner_rider)
 
 func refresh_state_visual() -> void:
+	if is_instance_valid(lod): lod.show_real()
 	var vis := vis_state()
 	if kind != Kind.KILCE or vis == Vis.SLOT1_ONLY:
 		super.refresh_state_visual()
@@ -157,6 +160,7 @@ func _wreck_parts() -> Array:
 
 func break_off(by_break:=true) -> Array:
 	if not alive: return []
+	if is_instance_valid(lod): lod.show_real()
 	if by_break:
 		meeting=0
 		if hull: hull.retire()
@@ -171,7 +175,6 @@ func break_off(by_break:=true) -> Array:
 	riders.clear()
 	free_flight=true
 	elapsed=0.0
-	next_shot=0.75
 	refresh_state_visual()
 	global_transform=start
 	sync_cockpit_visibility(false)
@@ -187,9 +190,186 @@ func break_off(by_break:=true) -> Array:
 		unit.fm.speed=course.length()
 	return who
 
-func can_fire_gun() -> bool:
-	if free_flight: return alive and gun_cooldown<=0 and is_instance_valid(owner_rider) and owner_rider.alive
-	return super.can_fire_gun()
+# ================================================================ weapons
+## 12-23 user: the board fights - a nose beam cannon and the launch tubes along the deck. With a crew it shoots what
+## the pilot fights (the passenger is the gunner: quicker with two aboard); on its own it picks its target.
+const NOSE := Vector3(-0.2, -4.6, -26.5) # cannon muzzle, board space
+const TUBES := [Vector3(-14.1, 3.3, -3.2), Vector3(14.6, 3.1, -4.1), Vector3(-13.0, 1.4, -3.9), Vector3(13.6, 1.7, -2.9)]
+const BEAM_RANGE := 3000.0
+const BEAM_CONE := deg_to_rad(30.0) # the cannon hangs on a swivel under the nose
+const BEAM_S := 3.2
+const BEAM_SPREAD_DEG := 0.7
+const SALVO_RANGE := Vector2(700.0, 3600.0)
+const SALVO_CONE := deg_to_rad(40.0)
+const SALVO_S := 15.0
+const SALVO_GAP_S := 0.16
+const SALVOS := 4
+static var _salvo_gate := -100000 # one board at a time: no wall of missiles, and the smoke stays cheap
+var beams := 0
+var salvos_left := SALVOS
+var foe: FlightBody
+var lod: Node3D # immersive_board_lod.gd
+var _beam_cd := randf_range(1.0, 3.0)
+var _salvo_cd := randf_range(1.0, 4.0)
+var _rack := 0 # rounds still to leave in this salvo
+var _rack_cd := 0.0
+var _scan := 0.0
+var _aim := Vector3.ZERO
+
+func _pilot_of() -> FlightBody:
+	for unit in _living_crew:
+		if is_instance_valid(unit) and unit.alive: return unit
+	return null
+
+## What the crew fights; a pilot told to hold a post ignores everything outside it, and so does the board.
+func _pick_foe() -> FlightBody:
+	var pilot := _pilot_of()
+	if pilot != null:
+		var t = pilot.get("_target")
+		if not is_instance_valid(t) or not t.alive: return null
+		if pilot.hold_point.is_finite() and t.global_position.distance_to(pilot.hold_point) > pilot.hold_radius: return null
+		return t
+	var best: FlightBody
+	var best_d := 6000.0
+	for unit in Game.live_hostiles_of(hull):
+		var d: float = unit.global_position.distance_to(global_position)
+		if unit is FlightBody and d < best_d:
+			best_d = d
+			best = unit
+	return best
+
+func _sees(from: Vector3) -> bool:
+	if preload("res://scripts/combat/smoke_screen.gd").blocks(from, foe.global_position): return false
+	return get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(from, foe.global_position, FlightBody.WORLD_LAYER)).is_empty()
+
+func _tick_weapons(dt: float) -> void:
+	if hull == null or not hull.alive or not is_instance_valid(fixture) or not is_instance_valid(fixture.projectiles): return
+	_beam_cd -= dt
+	_salvo_cd -= dt
+	_rack_cd -= dt
+	_scan -= dt
+	if _scan <= 0.0:
+		_scan = 0.25
+		var next := _pick_foe()
+		if next != foe: _aim = next.global_position if next != null else Vector3.ZERO
+		foe = next
+	if not is_instance_valid(foe) or not foe.alive:
+		_rack = 0
+		return
+	_aim = _aim.lerp(foe.global_position, 1.0 - exp(-dt / maxf(fixture._difficulty().ai_reaction_lag, 0.05)))
+	if _rack > 0:
+		if _rack_cd <= 0.0: _launch_round()
+		return
+	if _beam_cd > 0.0 and (_salvo_cd > 0.0 or salvos_left <= 0): return
+	var nose := -global_basis.z
+	var to := _aim - global_position
+	var dist := to.length()
+	var off := nose.angle_to(to)
+	if _beam_cd <= 0.0 and dist < BEAM_RANGE and off < BEAM_CONE:
+		_beam_cd = 0.3 # blocked: look again soon
+		var muzzle := global_transform * NOSE
+		if _sees(muzzle):
+			_beam_cd = BEAM_S * (1.0 if riders.size() > 1 else 1.35) * randf_range(0.85, 1.25)
+			_fire_beam(muzzle)
+			return
+	if _salvo_cd <= 0.0 and salvos_left > 0 and dist > SALVO_RANGE.x and dist < SALVO_RANGE.y and off < SALVO_CONE and Engine.get_physics_frames() - _salvo_gate > 50:
+		_salvo_cd = 0.4
+		if _sees(global_position + Vector3.UP * 6.0):
+			_salvo_gate = Engine.get_physics_frames()
+			_salvo_cd = SALVO_S * randf_range(0.85, 1.3)
+			salvos_left -= 1
+			_rack = TUBES.size()
+
+## The cannon hits like two of the crew's rifle shots, a round like half a bazooka rocket.
+const GUN_RIFLE := 6.0 # SuitProfile.gustav00().rifle_damage
+func _fire_beam(muzzle: Vector3) -> void:
+	const Pulse := preload("res://scripts/simulation/xi_beam_bolt.gd")
+	Pulse.flash(fixture.projectiles, hull, muzzle, muzzle.direction_to(_aim), GUN_RIFLE * hull.damage_mult * FlightBody.RIFLE_DAMAGE_MULT * 2.0, BEAM_SPREAD_DEG)
+	Audio.play_3d("xi_beam_rifle", muzzle, -1.0, randf_range(0.84, 0.90), 9000.0)
+	beams += 1
+	shots += 1
+	fixture.enemy_shots += 1
+	fixture._on_enemy_attack(hull)
+
+func _launch_round() -> void:
+	var tube: Vector3 = TUBES[_rack % TUBES.size()]
+	_rack -= 1
+	_rack_cd = SALVO_GAP_S
+	var from := global_transform * tube
+	var m := Missile._configure(from, (-global_basis.z + global_basis.y * 0.12).normalized(), foe, hull, 70.0 * 0.5)
+	m.blast_radius_override = FX.ROCKET_EXPL_R
+	m.no_reacquire = true
+	m.trail_level = Missile.Trail.LOW
+	m.make_straight()
+	m.deploy_time = 0.35 # out of the tube along the deck, then it points at the lead and goes
+	Missile._attach(fixture.projectiles, m, from)
+	FX.launch_flash(fixture.projectiles, from, 0.6)
+	Audio.play_3d("xi_missile_launch", from, -4.0, 1.0, 7000.0)
+	shots += 1
+	if _rack == 3: fixture._on_enemy_attack(hull)
+
+# ================================================================ flight on its own
+## Attack runs: in past the target on its own side, firing, then out and round again. It comes back for its crew
+## only when they are out of the fight - picking them up under fire just had them hop on and off.
+const RUN_SPEED := 185.0
+const TURN_RATE := 0.95
+const BREAK_IN_M := 520.0
+const BREAK_OUT_M := 1900.0
+const FLOOR_M := 230.0
+const PICKUP_CLEAR_M := 2800.0
+const STAY_S := 9.0
+const LEAVE_S := 50.0 # story: a board without crew fights on this long, then flies off
+var _side := 1.0 if randf() < 0.5 else -1.0
+var _tier := randf_range(60.0, 320.0)
+var _breaking := false
+var _climb := 0.0
+var _probe := 0.0
+var _alone := 0.0
+var _bank := 0.0
+
+func _wants_crew() -> bool:
+	if elapsed < STAY_S or _living_crew.is_empty(): return false
+	for unit in _living_crew:
+		var t = unit.get("_target")
+		if is_instance_valid(t) and t.alive and t.global_position.distance_to(unit.global_position) < PICKUP_CLEAR_M: return false
+	return true
+
+func _fly(dt: float) -> void:
+	var goal := -global_basis.z
+	if elapsed < 1.2: goal = (-global_basis.z + Vector3.UP * 0.35 + global_basis.x * _side * 0.4) # clear of the crew first
+	elif _alone > LEAVE_S and fixture.get("story_driven"):
+		goal = Vector3(global_position.x - fixture.player.global_position.x, 900.0, global_position.z - fixture.player.global_position.z) if is_instance_valid(fixture.player) else goal
+	elif is_instance_valid(foe):
+		var to := foe.global_position - global_position
+		var flat := Vector3(to.x, 0.0, to.z)
+		if _breaking and flat.length() > BREAK_OUT_M: _breaking = false
+		elif not _breaking and flat.length() < BREAK_IN_M:
+			_breaking = true
+			_side = -_side
+		var beside := flat.normalized().cross(Vector3.UP) * _side
+		if _breaking: goal = -flat.normalized() * 0.8 + beside * 0.8 + Vector3.UP * clampf((foe.global_position.y + _tier - global_position.y) / 500.0, -0.4, 0.6)
+		else: goal = to + beside * 130.0 + Vector3.UP * _tier * clampf(flat.length() / 1500.0, 0.0, 1.0)
+	elif _pilot_of() != null:
+		goal = _pilot_of().global_position + Vector3.UP * 120.0 + _pilot_of().global_basis.x * _side * 160.0 - global_position
+	goal = goal.normalized()
+	_probe -= dt
+	if _probe <= 0.0:
+		_probe = 0.25
+		var ahead := PhysicsRayQueryParameters3D.create(global_position, global_position + course * 3.0, FlightBody.WORLD_LAYER)
+		var below := global_position.y < FLOOR_M + course.y * -2.0
+		_climb = 1.0 if below or not get_world_3d().direct_space_state.intersect_ray(ahead).is_empty() else 0.0
+	if _climb > 0.0: goal = (Vector3(goal.x, 0.0, goal.z).normalized() * 0.5 + Vector3.UP).normalized()
+	var speed := move_toward(course.length(), RUN_SPEED, 70.0 * dt)
+	var dir := course.normalized() if course.length() > 5.0 else -global_basis.z
+	var before := dir
+	var angle := dir.angle_to(goal)
+	if angle > 0.001: dir = dir.slerp(goal, minf(1.0, TURN_RATE * dt / angle)).normalized() if angle < 3.1 else dir.rotated(Vector3.UP, TURN_RATE * dt)
+	course = dir * speed
+	global_position += course * dt
+	var turn := before.cross(dir).y / maxf(dt, 0.0001)
+	_bank = lerpf(_bank, clampf(turn * 0.9, -0.8, 0.8), 1.0 - exp(-3.0 * dt))
+	var level := Basis.looking_at(dir, Vector3.UP) if absf(dir.y) < 0.98 else global_basis
+	global_basis = level * Basis(Vector3.BACK, _bank)
 
 func _physics_process(dt:float) -> void:
 	if not alive or is_queued_for_deletion(): return
@@ -216,20 +396,18 @@ func _physics_process(dt:float) -> void:
 					unit.carried_by=null
 					unit.pedal_slot=0
 					remove_rider(unit)
+			_tick_weapons(dt)
 			return
 	if not is_instance_valid(owner_rider) or not owner_rider.alive: owner_rider=survivors[0]
 	elapsed+=dt
-	if elapsed<4.0 or survivors.is_empty():
-		var away:=global_basis.x*95.0+Vector3.UP*42.0
-		if survivors.is_empty() and is_instance_valid(fixture.player):
-			var delta_to:Vector3=fixture.player.global_position-global_position
-			var radial:=delta_to.normalized()
-			away=radial*clampf(delta_to.length()-700.0,-100.0,160.0)+radial.cross(Vector3.UP)*75.0
-		course=course.lerp(away,1.0-exp(-2.0*dt))
-		global_position+=course*dt
-		var target=fixture.player
-		if elapsed>=next_shot and is_instance_valid(target) and target.alive and target.team!=faction:
-			if (not is_instance_valid(fixture.get("gustav_team")) or get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(global_position,target.global_position,FlightBody.WORLD_LAYER)).is_empty()) and fire_gun(fixture.projectiles,target): next_shot=elapsed+0.7
+	_alone=_alone+dt if survivors.is_empty() else 0.0
+	if not _wants_crew():
+		_tick_weapons(dt)
+		_fly(dt)
+		if _alone>LEAVE_S+45.0 and fixture.get("story_driven"):
+			hull.retire()
+			alive=false
+			queue_free()
 		return
 	# Approach the moving seat, never move the pilot to the board.
 	var pilot:FlightBody=survivors[pickups%survivors.size()]

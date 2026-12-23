@@ -29,12 +29,14 @@ float n2(vec2 p) {
 	return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), f.x), f.y);
 }
 
+float thin_px(float px) { return 1.0 - smoothstep(0.8, 3.0, px); }
+
 void vertex() { wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }
 
 // One street. across = signed metres from the centre line, s = metres along it, ls = the same measured the way the
 // lamps were placed, id = street number, w = width, bodies = 1 where real car models are drawn.
 // x = street-lamp light, y = headlights, z = tail lights, w = lane marks.
-vec4 street(float across, float s, float ls, int id, float w, float px, float bodies) {
+vec4 street(vec2 p, vec2 heading, float across, float s, float ls, int id, float w, float px, float bodies) {
 	float side = abs(across);
 	if (w < 1.0 || side > w * 0.5 + 16.0) return vec4(0.0);
 	vec2 l = vec2(side - w * 0.5 + 2.5, mod(ls, lamp_step) - lamp_step * 0.5);
@@ -45,8 +47,9 @@ vec4 street(float across, float s, float ls, int id, float w, float px, float bo
 	float lane_w = lane_width(w);
 	float lane = floor(side / lane_w);
 	float q = s - TIME * fdir * car_speed(id, int(lane));
-	float there = lane < lanes - 0.5 && side < w * 0.5 && car_there(int(floor(q / CAR_STEP)), id, int(lane), dir) ? 1.0 : 0.0;
-	vec2 c = vec2(side - (lane + 0.5) * lane_w, mod(q, CAR_STEP) - CAR_STEP * 0.5);
+	int car = int(floor(q / CAR_STEP));
+	float there = lane < lanes - 0.5 && side < w * 0.5 && car_there(car, id, int(lane), dir, car_share(p, heading * fdir, id, w)) ? 1.0 : 0.0;
+	vec2 c = vec2(side - (lane + 0.5) * lane_w, mod(q, CAR_STEP) - CAR_STEP * 0.5 - car_offset(car, id, int(lane)));
 	float wide = 1.0 + px; // widen with distance so the stream stays visible instead of flickering
 	float lamp = exp(-(c.x * c.x / (1.6 * wide) + c.y * c.y / (3.0 * wide))) / wide * (1.0 - bodies);
 	float ahead = c.y * fdir - 2.2;
@@ -90,7 +93,8 @@ void fragment() {
 	vec4 here = texelFetch(plan, cell, 0);
 	float wx = texelFetch(plan, ivec2(int(line.x), cell.y), 0).r;
 	float wz = texelFetch(plan, ivec2(cell.x, int(line.y)), 0).g;
-	float urban = step(0.5, max(here.b, max(step(20.0, wx), step(20.0, wz))));
+	bool woods = here.b > 3.5;
+	float urban = step(0.5, max(woods ? 0.0 : here.b, max(step(20.0, wx), step(20.0, wz))));
 	vec4 r = vec4(abs(g.x) - wx * 0.5, abs(g.y) - wz * 0.5, 1e4, 1e4); // distance to each street's kerb
 	if (wx < 1.0) r.x = 1e4;
 	if (wz < 1.0) r.y = 1e4;
@@ -136,7 +140,10 @@ void fragment() {
 	field = mix(field, vec3(0.014, 0.022, 0.012), step(0.485, max(hedge.x, hedge.y)));
 	vec2 rim = min(p - vec2(-4800.0, -8400.0), vec2(4800.0 - p.x, 1e4)); // fields melt into the hills around the city
 	field = mix(vec3(0.03, 0.045, 0.025), field, smoothstep(0.0, 700.0, min(rim.x, min(rim.y, 4800.0 - p.x)) + 300.0 * (broad - 0.5)));
-	vec3 lot = here.b < 0.5 ? field : (here.b < 1.5 ? paved : (here.b < 2.5 ? park : plaza));
+	float trail = abs(in_lot.x * 0.6 + in_lot.y * 0.8 + 30.0 * sin(p.x * 0.013 + p.y * 0.009));
+	vec3 wood = mix(vec3(0.016, 0.024, 0.012), vec3(0.045, 0.045, 0.025), broad * 0.5 + grain * 0.5);
+	wood = mix(wood, vec3(0.10, 0.085, 0.06), (1.0 - smoothstep(1.2, 2.2, trail)) * thin_px(px));
+	vec3 lot = woods ? wood : here.b < 0.5 ? field : (here.b < 1.5 ? paved : (here.b < 2.5 ? park : plaza));
 	float water = here.b > 1.5 && here.b < 2.5 ? pond : 0.0;
 
 	vec3 asphalt = vec3(0.035, 0.037, 0.04) * (0.8 + 0.4 * grain);
@@ -146,7 +153,7 @@ void fragment() {
 	vec2 sq = by_x ? vec2(r.x, q.y * block) : vec2(r.y, q.x * block); // metres behind the kerb, metres along
 	vec3 bump = vec3(0.0, 0.0, 1.0);
 	float lots = (1.0 - on_road) * (1.0 - walk);
-	float soft = lots * (here.b > 1.5 && here.b < 2.5 ? step(2.0, path) : (here.b < 0.5 ? 1.0 : (here.b < 1.5 ? step(0.62, n2(p * 0.045 + 40.0)) * step(4.0, alley) : 0.0)));
+	float soft = lots * (woods ? step(2.2, trail) : here.b > 1.5 && here.b < 2.5 ? step(2.0, path) : (here.b < 0.5 ? 1.0 : (here.b < 1.5 ? step(0.62, n2(p * 0.045 + 40.0)) * step(4.0, alley) : 0.0)));
 	if (fine > 0.0) {
 		if (on_road > 0.5) {
 			vec3 t = textureGrad(asphalt_d, p / 3.1, dx / 3.1, dy / 3.1).rgb;
@@ -198,6 +205,11 @@ void fragment() {
 	float quay = step(rd, RIVER_W + 12.0) * (1.0 - river) * (1.0 - on_road) * (1.0 - port);
 	c = mix(c, vec3(0.17, 0.165, 0.15) * (0.85 + 0.3 * grain), quay);
 	water = max(water * (1.0 - on_road) * (1.0 - walk), river * (1.0 - on_road));
+	float ld = city_lake(p) + 5.0 * (n2(p * 0.05) - 0.5);
+	c = mix(c, mix(vec3(0.05, 0.045, 0.03), vec3(0.11, 0.10, 0.07), grain), (1.0 - smoothstep(4.0, 13.0, ld)) * (1.0 - on_road)); // bank
+	c = mix(c, vec3(0.16, 0.14, 0.11), (1.0 - smoothstep(1.4, 2.2, abs(ld - 22.0))) * thin_px(px) * (1.0 - on_road)); // path around it
+	float lake = 1.0 - smoothstep(-0.6, 0.6, ld);
+	water = max(water, lake);
 	float bridge = river * on_road * step(-1.6, kerb); // parapet
 	c = mix(c, vec3(0.3, 0.29, 0.27), bridge);
 	vec2 slab = floor(p / vec2(75.0, 120.0)); // the yard: concrete bays of different age, crane rails along the quay
@@ -214,10 +226,10 @@ void fragment() {
 
 	float eye = distance(wpos, CAMERA_POSITION_WORLD);
 	float bodies = 1.0 - smoothstep(CAR_RANGE - 45.0, CAR_RANGE - 15.0, eye);
-	vec4 sx = street(g.x, p.y, q.y * block, int(line.x), wx, px, bodies);
-	vec4 sz = street(g.y, p.x, q.x * block, int(line.y) + 50, wz, px, bodies);
-	vec4 sb = r.z < 1e3 ? street(ba, bs, bs + 10.0, 101, BLVD_W, px, bodies) : vec4(0.0);
-	vec4 sc = r.w < 1e3 ? street(ca, p.x, p.x, 103, COAST_W, px, bodies) : vec4(0.0);
+	vec4 sx = street(p, vec2(0.0, 1.0), g.x, p.y, q.y * block, int(line.x), wx, px, bodies);
+	vec4 sz = street(p, vec2(1.0, 0.0), g.y, p.x, q.x * block, int(line.y) + 50, wz, px, bodies);
+	vec4 sb = r.z < 1e3 ? street(p, ad, ba, bs, bs + 10.0, 101, BLVD_W, px, bodies) : vec4(0.0);
+	vec4 sc = r.w < 1e3 ? street(p, vec2(1.0, 0.0), ca, p.x, p.x, 103, COAST_W, px, bodies) : vec4(0.0);
 	sc.x *= step(ca, 0.0); // lamps on the sea side only
 	sx *= step(r.x, 1e3); sz *= step(r.y, 1e3);
 	// lane marks and traffic only on the street that owns this spot: no lines through a crossing
@@ -246,11 +258,15 @@ void fragment() {
 	ROUGHNESS = mix(mix(mix(0.9, 0.34, wet), 0.05, puddle), 0.08, water);
 	vec3 n = vec3(bump.x, 0.0, -bump.y) * fine * 0.75 * (1.0 - puddle) * (1.0 - water);
 	if (px < 0.05) n.xz += (ripple(p * 2.1, 0.0) + ripple(p * 3.3 + 4.0, 5.0)) * 0.09 * (0.25 + puddle) * wet * (1.0 - px / 0.05);
+	if (water > 0.5 && px < 6.0) { // small waves, enough to break the mirror
+		vec2 wv = vec2(n2(p * 0.22 + TIME * 0.5) - n2(p * 0.22 + vec2(1.3, 0.0) + TIME * 0.5), n2(p.yx * 0.27 - TIME * 0.45) - n2(p.yx * 0.27 + vec2(1.3, 0.0) - TIME * 0.45));
+		n.xz += wv * 0.10 * (1.0 - smoothstep(2.0, 6.0, px));
+	}
 	n.y = 1.0;
 	n = normalize(n);
 	NORMAL = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);
 	SPECULAR = 0.4;
-	float power = night * (1.0 - blackout);
+	float power = night * (1.0 - blackout) * (1.0 - state_at(p).g);
 	float pools = max(max(sx.x, sz.x) * urban, max(sb.x, sc.x)) * (1.0 - water);
 	vec3 e = vec3(1.0, 0.55, 0.22) * pools * power * (0.02 + 1.6 * c.r + 0.06 * puddle);
 	// mirror image of the lamps: the reflected ray is followed up to lamp height for a fan of tilts (a rough wet
@@ -280,6 +296,16 @@ void fragment() {
 	e += vec3(1.0, 0.62, 0.3) * quay * exp(-(el * el + pow(rd - RIVER_W - 6.0, 2.0)) / 70.0) * power * 0.12 * urban;
 	float shimmer = smoothstep(0.55, 0.8, n2(vec2(p.x * 0.05, p.y * 0.5) + vec2(0.0, TIME * 0.7)));
 	e += vec3(1.0, 0.55, 0.25) * river * (1.0 - on_road) * smoothstep(20.0, RIVER_W, rd) * exp(-el * el / 60.0) * shimmer * power * 0.10;
+	if (ld < 60.0) { // lakes: lamps on the path, their streaks on the water, a pale sheen of sky
+		vec2 lq = p.x > -900.0 ? (p - vec2(350.0, -7300.0)) / vec2(780.0, 480.0) : (p - vec2(-1300.0, -3650.0)) / vec2(330.0, 210.0);
+		float around = atan(lq.y, lq.x) * (p.x > -900.0 ? 640.0 : 270.0);
+		float ll = mod(around, 46.0) - 23.0;
+		e += vec3(1.0, 0.62, 0.3) * exp(-(ll * ll + (ld - 22.0) * (ld - 22.0)) / 60.0) * power * 0.35;
+		float broken = smoothstep(0.45, 0.8, n2(vec2(around * 0.12, ld * 0.6) + vec2(0.0, TIME * 0.6)));
+		e += vec3(1.0, 0.55, 0.25) * lake * exp(ld / 26.0) * exp(-ll * ll / 30.0) * broken * power * 0.16;
+		float graze = 1.0 - abs(normalize(CAMERA_POSITION_WORLD - wpos).y);
+		e += vec3(0.020, 0.034, 0.062) * lake * (0.25 + graze * graze) * (0.75 + 0.5 * n2(p * vec2(0.012, 0.05) + TIME * 0.05));
+	}
 	vec2 mast = floor(p / 170.0); // floodlight masts over the yard: scattered, some dark
 	vec2 fl = p - (mast + 0.25 + 0.5 * vec2(h(mast), h(mast + 3.0))) * 170.0;
 	e += mix(vec3(0.8, 0.9, 1.0), vec3(1.0, 0.75, 0.45), step(0.5, h(mast + 8.0))) * port * power * step(0.35, h(mast + 5.0)) * exp(-dot(fl, fl) / 1100.0) * 0.07;

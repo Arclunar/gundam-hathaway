@@ -102,10 +102,49 @@ var saber_cooldown_left := 0.0
 var lunge_target: Node3D = null # set while a lunge is moving the hull
 signal saber_refused(cooldown_left: float)
 var slash_time := 0.0 # seconds into the current stage
+var melee = null # MEL-001: MeleeSystem (melee lab only); null = the three-stage combo below
 var _slash_queued := false
 var _slash_hit_done := true
 var _shield_was_held := false
 var missiles_launched := 0 # Simulation count (micro + funnel), for tests
+
+# PERF-002: the next enemy is built one step per frame while the last one is still falling; a whole suit at once was a
+# 170 ms stall. Until deploy() it is a hidden visual tree: no group, Game registration, physics shape or sound.
+var standby := false
+var _stage := 0
+var _staged_model: Node3D
+
+func _ready() -> void:
+	if standby:
+		process_mode = Node.PROCESS_MODE_DISABLED
+		collision_layer = 0
+		collision_mask = 0
+	else:
+		super()
+
+## True when nothing is left to build.
+func stage_step() -> bool:
+	match _stage:
+		0:
+			_staged_model = _mount_visual()
+			visible = false # only now: hidden parts are left out when the hull is measured
+		1: _apply_owner_materials()
+		2: # its own copy of the clips, one file per frame
+			for path in profile.model_anim_files:
+				if prepared_clips.has(path) or not ResourceLoader.exists(path): continue
+				prepared_clips[path] = ModelAnimator._extra_anims(path).map(func(clip): return [clip[0], clip[1].duplicate()])
+				return false
+		3: _bind_visual(_staged_model)
+		_: return true
+	_stage += 1
+	return false
+
+func deploy() -> void:
+	while not stage_step(): pass
+	standby = false
+	process_mode = Node.PROCESS_MODE_INHERIT
+	visible = true
+	_ready()
 
 func map_has_atmosphere() -> bool:
 	return Game.active_map == null or Game.active_map.time_of_day.preset != TimeOfDay.Preset.SPACE
@@ -158,7 +197,7 @@ func initialize_simulation() -> void:
 # E6: third-person Y reticle as a depth-tested 3D billboard beyond the hull, so the hull hides it.
 # Texture/material are placeholders (existing 2D PNG); the artist owns the final look. 1P stays 2D.
 const Y_RETICLE_TEX := preload("res://assets/ui/simulation/hud/aim/reticle_y_3d_normal.png") # E6 final art (bold strokes, mipmapped); weapon_hud swaps the on-target state
-const Y_RETICLE_SCREEN_FRAC := 0.06 # sprite height as a fraction of screen height
+const Y_RETICLE_SCREEN_FRAC := 0.036 # sprite height as a fraction of screen height (12-23 user: was 0.06)
 var y_reticle_3d_enabled := true
 var y_reticle_3d: Sprite3D
 var _replay_observer := false
@@ -259,7 +298,7 @@ func _physics_process(delta: float) -> void:
 	var intent
 	if auto_pilot != null and allowed:
 		intent = auto_pilot.sample(self, delta)
-		if profile.id == SuitProfile.Id.GUSTAV00:
+		if has_method("pedal_action"): # Gustav / Messer
 			intent.pilot_deck = has_pedal()
 			input_adapter.constrain(intent, delta)
 	else:
@@ -317,6 +356,7 @@ func _physics_process(delta: float) -> void:
 	# Only this dynamics object integrates velocity and orientation. No old
 	# _think/_apply_flight, assist, rescue, saber dash or target-speed writer runs.
 	dynamics.advance(command, delta)
+	if melee != null: melee.steer(self, delta) # a dash / bind / knock-back overrides this step
 	global_basis = dynamics.attitude
 	# CharacterBody performs the only movement commit. Average step velocity
 	# realizes the integrated displacement; collision recovery belongs here.
@@ -709,6 +749,9 @@ func _shield_clip(base: String) -> String:
 ## D4 / mot007 §A.3: 3 inside a stage's window chains the next stage whether or not it hit (r2).
 ## Presses before the switch point are buffered; after it they switch at once; one press per window.
 func _tick_saber_combo(delta: float) -> void:
+	if melee != null:
+		melee.weapon_tick(self, delta)
+		return
 	saber_cooldown_left = maxf(saber_cooldown_left - delta, 0.0)
 	if slash_stage == 0:
 		if command.saber_pressed and not shield_up:

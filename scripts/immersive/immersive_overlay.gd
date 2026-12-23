@@ -193,7 +193,13 @@ var _card_tween: Tween
 
 var _card_text := ["", ""]
 func caption(text: String) -> void:
-	if _captions.size() < 4: _captions.append(text)
+	if _captions.size() < (4 if _chapters.is_empty() else 1): _captions.append(text)
+
+## Story chapters: never dropped, shown before the passing remarks, long enough to read.
+var _chapters: Array = []
+var _caption_len := 5.5
+func chapter(lines: Array) -> void: _chapters.append_array(lines)
+func reading() -> bool: return _caption_left > 0.0 or not _chapters.is_empty()
 
 func flash(amount: float) -> void:
 	_flash = maxf(_flash, amount)
@@ -206,10 +212,12 @@ func _process(delta: float) -> void:
 	_mat.set_shader_parameter("clock", _clock)
 	_rect.visible = _flash > 0.001 or _rain > 0.001 or _noise > 0.001 # no screen copy when there is nothing to draw
 	_caption_left -= delta
-	if _caption_left <= 0.0 and not _captions.is_empty():
-		_caption.text = _captions.pop_front()
-		_caption_left = 5.5
-	_caption.modulate.a = clampf(minf(_caption_left, 5.5 - _caption_left) / 0.6, 0.0, 1.0) if _caption_left > 0.0 else 0.0
+	if _caption_left <= 0.0 and not (_chapters.is_empty() and _captions.is_empty()):
+		var from: Array = _captions if _chapters.is_empty() else _chapters
+		_caption.text = from.pop_front()
+		_caption_len = clampf(_caption.text.length() * 0.13 + 1.5, 5.5, 9.0)
+		_caption_left = _caption_len
+	_caption.modulate.a = clampf(minf(_caption_left, _caption_len - _caption_left) / 0.6, 0.0, 1.0) if _caption_left > 0.0 else 0.0
 
 ## Called by the environment every physics tick.
 var _hud

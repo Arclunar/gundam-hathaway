@@ -94,6 +94,8 @@ func start(parent: Node, at: Vector3, kind: String, size: float, surface: bool, 
 	ground = surface
 	if kind in ["std","micro","funnel","hit"] and not ground:
 		fire_speed = 1.28
+	elif reactor: # 12-22 user: a fireball this size swelled to full in 0.2 s and read as a flash
+		fire_speed = 0.5
 	gain = brightness
 	duration = WRECK_LIFE if reactor or kind == "wreck" else (HIT_LIFE if kind == "hit" else BURST_LIFE)
 	if intercepted: duration = SmokeScreen.LIFE_S
@@ -166,10 +168,11 @@ func _process(delta: float) -> void:
 	if age >= duration or retiring <= 0.0:
 		queue_free()
 		return
+	var light_speed := minf(fire_speed, 1.0)
 	if light:
-		light.light_energy = retiring * gain * 32.0 * (0.35+0.65*smoothstep(0.0,0.055,age)) * pow(maxf(0.0,1.0-age),3)
-		light.light_color = Color(1.0,0.85,0.56).lerp(Color(1.0,0.28,0.06),minf(age*1.8,1.0))
-		if age >= 1.0:
+		light.light_energy = retiring * gain * 32.0 * (0.35+0.65*smoothstep(0.0,0.055,age)) * pow(maxf(0.0,1.0-age*light_speed),3)
+		light.light_color = Color(1.0,0.85,0.56).lerp(Color(1.0,0.28,0.06),minf(age*1.8*light_speed,1.0))
+		if age*light_speed >= 1.0:
 			light.queue_free()
 			light = null
 	if wave:
@@ -214,7 +217,7 @@ func _process(delta: float) -> void:
 			frame = minf(frame,24.0)
 		var heat := 1.0-smoothstep(0.52,1.0,age*fire_speed)
 		var angle := sin(seed_angle + i*2.4)*0.24*(1.0-u)
-		var growth := 0.22 + 0.78*(1.0-exp(-t*12.0))
+		var growth := 0.22 + 0.78*(1.0-exp(-t*(2.6 if reactor else 12.0)))
 		card.scale = Vector3.ONE * radius * growth * (3.25 if i==0 else 1.68) * (1.0+u*0.38)
 		card.position = drift + offsets[i]*growth + Vector3.UP*radius*((0.78 if ground else 0.15)*growth+u*1.1)
 

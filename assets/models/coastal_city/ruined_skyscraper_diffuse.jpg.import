@@ -3,9 +3,10 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://cji0fgdx1hlar"
-path="res://.godot/imported/ruined_skyscraper_diffuse.jpg-3b5f19ea0cd501030426e9238bd53563.ctex"
+path.bptc="res://.godot/imported/ruined_skyscraper_diffuse.jpg-3b5f19ea0cd501030426e9238bd53563.bptc.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc"],
+"vram_texture": true
 }
 generator_parameters={
 "md5": "a155c44ce2be305b4a3fee56c488bcf3"
@@ -14,12 +15,12 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/models/coastal_city/ruined_skyscraper_diffuse.jpg"
-dest_files=["res://.godot/imported/ruined_skyscraper_diffuse.jpg-3b5f19ea0cd501030426e9238bd53563.ctex"]
+dest_files=["res://.godot/imported/ruined_skyscraper_diffuse.jpg-3b5f19ea0cd501030426e9238bd53563.bptc.ctex"]
 
 [params]
 
-compress/mode=0
-compress/high_quality=false
+compress/mode=2
+compress/high_quality=true
 compress/lossy_quality=0.7
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0

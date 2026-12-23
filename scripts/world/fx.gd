@@ -595,7 +595,14 @@ static func legacy_hit_burst(parent: Node, at: Vector3, scale := 1.0) -> Node3D:
 ## 返回大爆炸的延迟秒数：调用方在这之后再隐藏机体。unit 先被释放时用最后记下的位置。
 const WRECK_BIG_DELAY := 0.75
 const WRECK_SMALL_AT := [0.0, 0.28, 0.52]
-static func wreck_airburst(parent: Node, unit: Node3D, hull_r: float) -> float:
+## 反应堆殉爆（用户 12-22：先小范围爆炸，再变成大范围）：机身上的小爆炸越来越密、越来越大，中途炸开一次机体大小的火球，
+## 最后才是反应堆的大火球。
+const COOKOFF_SMALL_AT := [0.0, 0.5, 0.9, 1.2, 1.45, 1.65, 1.8, 1.95]
+const COOKOFF_BIG_DELAY := 2.35
+const COOKOFF_SCALE := 20.0
+static func wreck_airburst(parent: Node, unit: Node3D, hull_r: float, cookoff := false) -> float:
+	var small: Array = COOKOFF_SMALL_AT if cookoff else WRECK_SMALL_AT
+	var big: float = COOKOFF_BIG_DELAY if cookoff else WRECK_BIG_DELAY
 	var root := Node3D.new()
 	root.name = "WreckAirburst"
 	parent.add_child(root)
@@ -603,19 +610,23 @@ static func wreck_airburst(parent: Node, unit: Node3D, hull_r: float) -> float:
 	var s := clampf(hull_r / 6.0, 0.6, 2.0) # 实战 1–2 km 外要读得出是爆炸
 	var t := root.create_tween()
 	var prev := 0.0
-	for at_s: float in WRECK_SMALL_AT:
+	for at_s: float in small:
 		t.tween_interval(maxf(at_s - prev, 0.001))
 		prev = at_s
 		t.tween_callback(func():
 			if is_instance_valid(unit): last[0] = unit.global_position
 			var off := Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1)).limit_length(1.0) * hull_r * 0.7
-			hit_burst(parent, last[0] + off, s * randf_range(0.8, 1.15)))
-	t.tween_interval(WRECK_BIG_DELAY - prev)
+			hit_burst(parent, last[0] + off, s * randf_range(0.8, 1.15) * (1.0 + at_s if cookoff else 1.0))
+			if not cookoff: return
+			Audio.play_3d("boom_m", last[0], -6.0 + at_s * 3.0, randf_range(0.9, 1.15), 16000.0)
+			if at_s == small[-2]: missile_explosion(parent, last[0], "wreck"))
+	t.tween_interval(big - prev)
 	t.tween_callback(func():
 		if is_instance_valid(unit): last[0] = unit.global_position
-		missile_explosion(parent, last[0], "wreck"))
+		if cookoff: cinematic_burst(parent, last[0], "reactor", MISSILE_EXPL_R["wreck"] * COOKOFF_SCALE, false, "ReactorBurst", 1.45)
+		else: missile_explosion(parent, last[0], "wreck"))
 	t.tween_callback(root.queue_free)
-	return WRECK_BIG_DELAY
+	return big
 
 
 ## 起火坠落（结局 B）：挂在坠落机体上的小火 + 浓黑烟尾。停：FX.stop_emitting(返回的节点)。

@@ -11,6 +11,8 @@ uniform sampler2D plan : filter_nearest, repeat_disable;
 uniform sampler2D shore_tex : filter_linear, repeat_disable;
 uniform vec2 plan_origin;
 uniform float power = 1.0; // street electricity
+uniform vec4 livery = vec4(0.0); // a > 0: one paint for all, lights on (emergency vehicles)
+varying float grid; // power left here
 varying vec3 paint;
 varying float lamp_light;
 varying flat int kind;
@@ -43,6 +45,7 @@ vec3 coat(float r) { // what drives around: white, silver, grey, black, some col
 void vertex() {
 	kind = int(UV2.y + 0.5);
 	lamp_light = 0.0;
+	grid = power * (1.0 - state_at(MODEL_MATRIX[3].xz).g);
 	float r = fract(float(city_mix(uint(INSTANCE_ID) + uint(abs(MODEL_MATRIX[3].x) * 10.0)) & 0xffffu) / 65536.0);
 	if (traffic) {
 		// INSTANCE_CUSTOM: axis, street offset, lane + 8 * (dir > 0), slot
@@ -57,10 +60,10 @@ void vertex() {
 		float cs = axis == 0 ? cam.y : (axis == 2 ? dot(cam - BLVD_A, ad) : cam.x);
 		float run = TIME * float(dir) * car_speed(id, lane);
 		int car = int(floor((cs - run) / CAR_STEP)) + int(INSTANCE_CUSTOM.w);
-		float s = (float(car) + 0.5) * CAR_STEP + run;
+		float s = (float(car) + 0.5) * CAR_STEP + run + car_offset(car, id, lane);
 		float share = city_hash(ivec3(car, id, lane + 40));
 		int mine = share < 0.74 ? 0 : (share < 0.93 || lane > 0 ? 1 : 2);
-		bool ok = mine == body && car_there(car, id, lane, dir) && (axis > 1 || lane == 0 || line % 4 == 0) && abs(s - cs) < CAR_RANGE; // only avenues have more lanes
+		bool ok = mine == body && (axis > 1 || lane == 0 || line % 4 == 0) && abs(s - cs) < CAR_RANGE; // only avenues have more lanes
 		vec2 p = vec2(0.0);
 		vec2 q = vec2(0.0);
 		float w = axis == 2 ? BLVD_W : COAST_W;
@@ -80,6 +83,11 @@ void vertex() {
 		if (axis == 2) ok = ok && s > 0.0 && s < distance(BLVD_A, BLVD_B);
 		if (axis == 3) ok = ok && s < COAST_END && s > -4800.0;
 		ok = ok && float(lane) < lane_count(w) - 0.5;
+		if (ok) {
+			if (axis > 1) p = on_street(axis, line, 0.0, s);
+			vec2 heading = (axis == 0 ? vec2(0.0, 1.0) : (axis == 2 ? ad : vec2(1.0, 0.0))) * float(dir);
+			ok = car_there(car, id, lane, dir, car_share(p, heading, id, w));
+		}
 		if (ok) {
 			float across = float(dir) * (float(lane) + 0.5) * lane_width(w);
 			vec2 f;
@@ -106,12 +114,14 @@ void vertex() {
 			NORMAL = right * NORMAL.x + vec3(0.0, NORMAL.y, 0.0) + fwd * NORMAL.z;
 			float ls = axis == 0 ? q.y * 240.0 : (axis == 1 ? q.x * 240.0 : (axis == 2 ? s + 10.0 : s));
 			lamp_light = exp(-pow(mod(ls, 60.0) - 30.0, 2.0) / 230.0);
+			grid = power * (1.0 - state_at(p).g);
 		}
 		if (!ok) VERTEX = vec3(0.0, -1.0e5, 0.0) / 0.0; // not a number: the triangle is dropped
 		r = city_hash(ivec3(car, id, lane + 90));
 	} else lamp_light = 0.35;
 	paint = coat(r);
 	if (body == 2) paint = mix(vec3(0.5, 0.5, 0.48), vec3(0.02, 0.18, 0.12), step(0.5, r));
+	if (livery.a > 0.0) paint = livery.rgb;
 }
 
 void fragment() {
@@ -121,12 +131,12 @@ void fragment() {
 	CLEARCOAT = UV2.x * 0.6;
 	CLEARCOAT_ROUGHNESS = 0.08;
 	float glow = 0.0;
-	if (kind == 1) glow = 5.0 * power;
-	else if (kind == 5) glow = 1.1 * power;
-	else if (kind == 4) glow = traffic ? (COLOR.g > 0.5 && COLOR.b > 0.5 ? 9.0 : 8.0) : 0.02; // parked cars are dark
-	else if (kind == 2 || kind == 3) glow = (fract(TIME / 26.0) < 0.5) == (kind == 2) ? 4.0 * power : 0.02;
+	if (kind == 1) glow = 5.0 * grid;
+	else if (kind == 5) glow = 1.1 * grid;
+	else if (kind == 4) glow = traffic || livery.a > 0.0 ? (COLOR.g > 0.5 && COLOR.b > 0.5 ? 9.0 : 8.0) : 0.02; // parked cars are dark
+	else if (kind == 2 || kind == 3) glow = (fract(TIME / 26.0) < 0.5) == (kind == 2) ? 4.0 * grid : 0.02;
 	vec3 up = (INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz;
-	vec3 warm = vec3(1.0, 0.56, 0.24) * (0.10 + 0.55 * max(up.y, 0.0)) * lamp_light * power;
+	vec3 warm = vec3(1.0, 0.56, 0.24) * (0.10 + 0.55 * max(up.y, 0.0)) * lamp_light * grid;
 	float rim = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0) * step(UV.x, 0.3); // glass and paint mirror the lit street
-	EMISSION = rim * (vec3(0.05, 0.06, 0.10) + vec3(0.30, 0.17, 0.08) * lamp_light * power) + COLOR.rgb * glow + warm * (ALBEDO * 0.8 + 0.05 * UV2.x);
+	EMISSION = rim * (vec3(0.05, 0.06, 0.10) + vec3(0.30, 0.17, 0.08) * lamp_light * grid) + COLOR.rgb * glow + warm * (ALBEDO * 0.8 + 0.05 * UV2.x);
 }

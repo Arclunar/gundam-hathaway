@@ -2,6 +2,7 @@ extends RefCounted
 ## The Simulation route owns manual base animation, final arm IK and gun grip.
 const Snapshot = preload("res://scripts/simulation/muzzle_snapshot.gd")
 const Geometry = preload("res://scripts/flight/gun_motion.gd")
+static var _geometry := {} # model -> rifle axis and tip (12-23 perf: scanned every vertex again for each spawned suit)
 var host
 var sk: Skeleton3D
 var upper := -1
@@ -84,12 +85,17 @@ func bind(body) -> void:
 	head = -1 if penelope else sk.find_bone("Head")
 	spine = sk.find_bone("Spine")
 	shoulder_r = sk.find_bone("Shoulder.R")
-	var geometry: Dictionary = Geometry.weapon_geometry(body) if gun >= 0 else {}
+	var p: SuitProfile = body.profile
+	var key := "%s|%d|%.4f|%.4f|%.4f|%.4f" % [p.model_path, p.id, p.target_height, p.model_yaw_deg, body.flight_pitch_deg, float(gun >= 0)]
+	var known: bool = _geometry.has(key)
+	var geometry: Dictionary = _geometry[key] if known else Geometry.weapon_geometry(body) if gun >= 0 else {}
 	if geometry.is_empty() and hand >= 0: # 12-11 Penelope: no Weapon.R rig; the rifle is rigid parts under Hand.R
 		geometry = _hand_rifle_geometry(body, hand)
-		if not geometry.is_empty():
-			gun = hand
-			aim_from_tip = true
+		if not geometry.is_empty(): geometry.in_hand = true
+	if not known: _geometry[key] = geometry
+	if geometry.has("in_hand"):
+		gun = hand
+		aim_from_tip = true
 	if mini(mini(upper,lower),mini(hand,gun)) < 0 or geometry.is_empty(): return
 	var rest: Transform3D = body.global_transform.affine_inverse()*sk.global_transform*sk.get_bone_global_rest(gun)
 	tip_local = rest.affine_inverse() * geometry.tip

@@ -3,9 +3,10 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://bkgl7e4yfvhsm"
-path="res://.godot/imported/modern_office_skyscraper_diffuse.jpg-201aa14ed072db820b2a415d7bbbd36d.ctex"
+path.bptc="res://.godot/imported/modern_office_skyscraper_diffuse.jpg-201aa14ed072db820b2a415d7bbbd36d.bptc.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc"],
+"vram_texture": true
 }
 generator_parameters={
 "md5": "69292d6ca9ead573b4f633e18070814f"
@@ -14,12 +15,12 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/models/coastal_city/modern_office_skyscraper_diffuse.jpg"
-dest_files=["res://.godot/imported/modern_office_skyscraper_diffuse.jpg-201aa14ed072db820b2a415d7bbbd36d.ctex"]
+dest_files=["res://.godot/imported/modern_office_skyscraper_diffuse.jpg-201aa14ed072db820b2a415d7bbbd36d.bptc.ctex"]
 
 [params]
 
-compress/mode=0
-compress/high_quality=false
+compress/mode=2
+compress/high_quality=true
 compress/lossy_quality=0.7
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0

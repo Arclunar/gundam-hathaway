@@ -45,25 +45,44 @@ func _init(player) -> void:
 # their own bind slots without rotating any of the neighbouring shin armour.
 # Keep the authored rest skin for every slot and change only the joint delta.
 func _bind_leg(m: MeshInstance3D) -> void:
+	if not m.skin or not m.mesh: return
+	var source := m.mesh
+	if not _cuts.has(source): _cuts[source] = _cut_leg(m)
+	var cut: Dictionary = _cuts[source]
+	if cut.is_empty(): return
+	var skin := cut.skin.duplicate() as Skin
+	for knee in cut.knees: salvo_rig._knees.append(knee.merged({"skin":skin},true))
+	links.append({"node":m,"original":m.skin,"mesh":source,"skin":skin,"joints":cut.joints})
+	m.mesh = cut.mesh
+	m.skin = skin
+
+# Source mesh -> its cut version. Reading the arrays back and uploading them again took ~80 ms for every suit built,
+# in the middle of a fight; the result only depends on the model.
+static var _cuts := {}
+func _cut_leg(m: MeshInstance3D) -> Dictionary:
 	var left := m.name == &"tripo_part_2"
 	var side := 1 if left else -1
 	var has_cap := left or m.name == &"tripo_part_4"
 	var surfaces := [3,14,4] if left else ([] if has_cap else [0])
-	if not m.skin or not m.mesh or (left and m.mesh.get_surface_count() < 17): return
+	if left and m.mesh.get_surface_count() < 17: return {}
 	var skin := m.skin.duplicate() as Skin
 	var split := ArrayMesh.new() if has_cap else null
 	var joints: Array[Dictionary] = []
+	var knees: Array[Dictionary] = []
 	for surface in m.mesh.get_surface_count():
 		var data := m.mesh.surface_get_arrays(surface)
 		if surface == 0 and has_cap and m.mesh.surface_get_name(surface) == "Material_tripo_part_4":
+			var first := salvo_rig._knees.size()
 			salvo_rig.bind_knee(data, skin, left)
+			knees = salvo_rig._knees.slice(first) # kept with the cut; _bind_leg adds them with each suit's own skin
+			salvo_rig._knees.resize(first)
 		if surface in surfaces:
 			var fin := surface == 4 or m.name == &"tripo_part_46"
 			var bone := ("Thigh." if fin else "Shin.") + ("L" if left else "R")
 			var ids: PackedInt32Array = data[Mesh.ARRAY_BONES]
-			if ids.is_empty(): return
+			if ids.is_empty(): return {}
 			var slot := ids[0]
-			if skin.get_bind_name(slot) != StringName(bone) and skin.get_bind_bone(slot) != rig.find_bone(bone): return
+			if skin.get_bind_name(slot) != StringName(bone) and skin.get_bind_bone(slot) != rig.find_bone(bone): return {}
 			var rest := skin.get_bind_pose(slot)
 			if left:
 				var original := slot
@@ -85,9 +104,7 @@ func _bind_leg(m: MeshInstance3D) -> void:
 			split.add_surface_from_arrays(m.mesh.surface_get_primitive_type(surface),data)
 			split.surface_set_material(surface,m.mesh.surface_get_material(surface))
 			split.surface_set_name(surface,m.mesh.surface_get_name(surface))
-	links.append({"node":m,"original":m.skin,"mesh":m.mesh,"skin":skin,"joints":joints})
-	if split: m.mesh = split
-	m.skin = skin
+	return {"mesh":split if split else m.mesh,"skin":skin,"joints":joints,"knees":knees}
 
 func _thigh(side: int) -> Transform3D:
 	return Transform3D(Basis(Vector3(-22.968,10.957*side,-12.9*side),Vector3(-7.116*side,-25.981,-9.4),Vector3(-15.357*side,-4.35,23.648)),Vector3(0.365-1.284*side,-2.726,-2.136))
@@ -229,18 +246,30 @@ func _shoulder_pose(morph: float, recorded_bones := false) -> void:
 # The small gold-tipped stabilizer is a separate skinned part on the left
 # but surface 2 on the right wing. Isolate that surface, never turn the spar.
 func _bind_short_fin(m: MeshInstance3D) -> void:
+	if not m.mesh or not m.skin: return
+	var source := m.mesh
+	if not _cuts.has(source): _cuts[source] = _cut_short_fin(m)
+	var cut: Dictionary = _cuts[source]
+	if cut.is_empty(): return
+	var skin := cut.skin.duplicate() as Skin
+	short_fins.append(cut.fin.merged({"node":m,"original":m.skin,"mesh":source,"skin":skin}))
+	m.mesh = cut.mesh
+	m.skin = skin
+
+func _cut_short_fin(m: MeshInstance3D) -> Dictionary:
 	var left := m.name == &"tripo_part_27"
 	var surface := 0 if left else 2
-	if not m.mesh or not m.skin or m.mesh.get_surface_count() <= surface: return
+	if m.mesh.get_surface_count() <= surface: return {}
 	var skin := m.skin.duplicate() as Skin
 	var data := m.mesh.surface_get_arrays(surface)
 	var ids: PackedInt32Array = data[Mesh.ARRAY_BONES]
-	if ids.is_empty(): return
+	if ids.is_empty(): return {}
 	var slot := ids[0]
 	var bone := "Movie_tripo_part_27" if left else "Movie_BackWingRightRigidPivot"
-	if skin.get_bind_name(slot) != StringName(bone) and skin.get_bind_bone(slot) != rig.find_bone(bone): return
+	if skin.get_bind_name(slot) != StringName(bone) and skin.get_bind_bone(slot) != rig.find_bone(bone): return {}
 	var rest := skin.get_bind_pose(slot)
 	var original := m.mesh
+	var split := original
 	if not left:
 		var previous := slot
 		slot = skin.get_bind_count()
@@ -251,19 +280,17 @@ func _bind_short_fin(m: MeshInstance3D) -> void:
 		for j in ids.size():
 			if ids[j] == previous: ids[j] = slot
 		data[Mesh.ARRAY_BONES] = ids
-		var split := ArrayMesh.new()
+		split = ArrayMesh.new()
 		for j in original.get_surface_count():
 			split.add_surface_from_arrays(original.surface_get_primitive_type(j),data if j == surface else original.surface_get_arrays(j))
 			split.surface_set_material(j,original.surface_get_material(j))
 			split.surface_set_name(j,original.surface_get_name(j))
-		m.mesh = split
 	var frame := Transform3D(Basis(Vector3(29.083,1.774,2.140),Vector3(2.494,-6.709,-28.325),Vector3(-1.228,28.379,-6.830)),Vector3(-6.409,8.368,3.974)) if left else Transform3D(Basis(Vector3(-29.096,1.529,2.151),Vector3(-2.416,-5.839,-28.524),Vector3(-1.063,-28.585,5.942)),Vector3(6.347,6.448,3.599))
 	var side := -1.0 if left else 1.0
-	short_fins.append({"node":m,"original":m.skin,"mesh":original,"skin":skin,"index":slot,"rest":rest,
+	return {"mesh":split,"skin":skin,"fin":{"index":slot,"rest":rest,
 		"axis":(frame.basis.inverse()*Vector3.UP).normalized()*side,
 		"center":frame.affine_inverse()*Vector3(0.925+side*4.0,8.44,3.1),
-		"slide":frame.basis.inverse()*Vector3(side*2.18,0,-1.05)})
-	m.skin = skin
+		"slide":frame.basis.inverse()*Vector3(side*2.18,0,-1.05)}}
 
 func _sweep_fins(weight: float) -> void:
 	if is_equal_approx(weight,last_sweep): return

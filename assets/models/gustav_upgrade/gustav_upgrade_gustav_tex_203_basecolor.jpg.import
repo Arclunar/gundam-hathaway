@@ -3,9 +3,10 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://c0txr8huyk01l"
-path="res://.godot/imported/gustav_upgrade_gustav_tex_203_basecolor.jpg-066566dfa54475f71e8e40691985e03f.ctex"
+path.bptc="res://.godot/imported/gustav_upgrade_gustav_tex_203_basecolor.jpg-066566dfa54475f71e8e40691985e03f.bptc.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc"],
+"vram_texture": true
 }
 generator_parameters={
 "md5": "c7acad4fe6873ad8ac2f858e6a29de8b"
@@ -14,12 +15,12 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/models/gustav_upgrade/gustav_upgrade_gustav_tex_203_basecolor.jpg"
-dest_files=["res://.godot/imported/gustav_upgrade_gustav_tex_203_basecolor.jpg-066566dfa54475f71e8e40691985e03f.ctex"]
+dest_files=["res://.godot/imported/gustav_upgrade_gustav_tex_203_basecolor.jpg-066566dfa54475f71e8e40691985e03f.bptc.ctex"]
 
 [params]
 
-compress/mode=0
-compress/high_quality=false
+compress/mode=2
+compress/high_quality=true
 compress/lossy_quality=0.7
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0

@@ -3,9 +3,10 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://csybp4hvamp75"
-path="res://.godot/imported/ruined_skyscraper_normal.jpg-e576f3b0dca1ceb21ef826d7b20289f2.ctex"
+path.s3tc="res://.godot/imported/ruined_skyscraper_normal.jpg-e576f3b0dca1ceb21ef826d7b20289f2.s3tc.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc"],
+"vram_texture": true
 }
 generator_parameters={
 "md5": "3fb2d8b4c8d0672aea2c3b574c0b2377"
@@ -14,17 +15,17 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/models/coastal_city/ruined_skyscraper_normal.jpg"
-dest_files=["res://.godot/imported/ruined_skyscraper_normal.jpg-e576f3b0dca1ceb21ef826d7b20289f2.ctex"]
+dest_files=["res://.godot/imported/ruined_skyscraper_normal.jpg-e576f3b0dca1ceb21ef826d7b20289f2.s3tc.ctex"]
 
 [params]
 
-compress/mode=0
+compress/mode=2
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0
 compress/hdr_compression=1
-compress/normal_map=0
+compress/normal_map=1
 compress/channel_pack=0
 mipmaps/generate=true
 mipmaps/limit=-1

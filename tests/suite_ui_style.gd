@@ -660,32 +660,24 @@ static func _cel_shading(t: T) -> void:
 	#    逐通道在阴天黄昏的低亮度区会把三通道打到不同的阶上 ⇒ **拆色相**
 	#    （实测：(0.30,0.24,0.20) 的棕天空 → (0.333,0.167,0.167) 的饱和红），
 	#    并且把 `1/(2×阶数)` 以下的通道**整段归零** ⇒ 地面楼体全黑。
-	t.ok(shader_src.contains("floor(enc * color_steps + 0.5) / color_steps"),
+	t.ok(shader_src.contains("float level = enc * color_steps"),
 		"色阶量化在**感知域亮度**上做（`enc = pow(lum, 1/2.2)`），不是逐通道 floor(c×steps)")
-	t.ok(shader_src.contains("pow(lum, 1.0 / 2.2)"),
+	t.ok(shader_src.contains("pow(around / weight, 1.0 / 2.2)"),
 		"感知域变换在位（保暗部：最暗一阶边界从 0.083 降到 ~0.006 线性）")
 	t.ok(shader_src.contains("mix(1.0, saturation, intensity)"),
 		"饱和度受 `intensity` 控制（原来漏了 ⇒ 总开关 0 时画面仍被改色）")
 
 	# ③ 默认值：**关**。见 `settings.gd` 那段注释的完整理由。
-	#    ⚠️ 这条**故意钉得死**：把它改回 true 之前先回答"云为什么不见了"。
 	var set_code := _code("scripts/autoload/settings.gd")
 	t.ok(set_code.contains("var cel_shading := false"),
-		"三渲二后处理**默认关**（screen_texture 快照里没有透明几何 ⇒ 云会全部消失）")
+		"三渲二**默认关**（画质调校都是在没有它的画面上做的，由玩家自己选）")
 	t.ok(set_code.contains("cel_migrated"),
 		"老存档一次性迁移到位（旧档里的 `true` 是空操作时期写下的，不是玩家的有效选择）")
-	# ⚠️ 近战黑屏修复守卫（批 19）：深度描边必须带**绝对米数下限**。
-	# 纯相对差在近战（相机距机体 5 m ⇒ 阈值 ≈ 2 cm）下全屏过阈 → 整屏被
-	# 描成边 ⇒ "近战斗什么都看不到"。这条钉死 shader 里必须有下限比较，
-	# 想动它先想清楚是不是真的要恢复那个全屏黑的 bug。
-	t.ok(shader_src.contains("outline_min_depth_diff"),
-		"深度描边有绝对米数下限（outline_min_depth_diff，近战黑屏修复）")
-	t.ok(shader_src.contains("diff < outline_min_depth_diff"),
-		"下限真正参与深度差判定（不只是声明了没用）")
-	# ⚠️ 进战斗地图黑屏修复守卫（批 19）：深度描边必须是**二阶差分**（对称外推）。
-	# 一阶相对差在海洋图上被掠射渐变全屏击穿（俯角 10° 的海面相邻像素深度差
-	# ≈ 4 m，相对差 >> 阈值）→ 大半屏被描成边 → "进战斗地图什么都看不到"。
-	# 二阶差分对平滑渐变外推恒准、对跳变必偏——这是不能回退的算法级修复。
+	# 光束/尾焰/云被盖掉的修复守卫：screen_texture 不含半透明物体，面片必须排在它们全部之前。
+	for host: String in ["scripts/main.gd", "scripts/testbed/xi_testbed.gd"]:
+		t.ok(_code(host).contains("render_priority = -128"), "%s：cel 面片在透明队列最先画（否则光束、云会消失）" % host)
+	# 描边：反向深度与 1/距离 成正比，平面上两侧邻点的均值恰好等于中心 ⇒ 不需要米数下限，也不会整屏描黑。
+	t.ok(not shader_src.contains("d >= 0.9999"), "不再按旧的正向深度判断天空（那样一条轮廓线都画不出）")
 	t.ok(shader_src.contains("depth_edge_pair") and shader_src.contains("pred"),
 		"深度描边走二阶差分（对称外推，平滑渐变不描、跳变才描）")
 	t.ok(not shader_src.contains("depth_rel("),

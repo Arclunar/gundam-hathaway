@@ -3,9 +3,10 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://c0sl5vlypn00c"
-path="res://.godot/imported/gustav_faceted_gustav_tex_088_basecolor.jpg-f4a2907cc4de0cc0a8dc34baa351e08b.ctex"
+path.bptc="res://.godot/imported/gustav_faceted_gustav_tex_088_basecolor.jpg-f4a2907cc4de0cc0a8dc34baa351e08b.bptc.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc"],
+"vram_texture": true
 }
 generator_parameters={
 "md5": "e5768d766b82d8a20cdac743b462c1ea"
@@ -14,12 +15,12 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/models/gustav_upgrade/gustav_faceted_gustav_tex_088_basecolor.jpg"
-dest_files=["res://.godot/imported/gustav_faceted_gustav_tex_088_basecolor.jpg-f4a2907cc4de0cc0a8dc34baa351e08b.ctex"]
+dest_files=["res://.godot/imported/gustav_faceted_gustav_tex_088_basecolor.jpg-f4a2907cc4de0cc0a8dc34baa351e08b.bptc.ctex"]
 
 [params]
 
-compress/mode=0
-compress/high_quality=false
+compress/mode=2
+compress/high_quality=true
 compress/lossy_quality=0.7
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0

@@ -35,7 +35,9 @@ var _base_pos := {}
 var _wrote_rot := {}
 var _wrote_pos := {}
 var _hand_rest := {}
-var _prest := {}              # idx -> 父骨 rest 的旋转（骨架空间 → 父局部）
+var _prest := {}              # idx -> 父骨 rest 的旋转（机体轴 → 父局部）
+var _frame := Quaternion.IDENTITY # 机体轴 → 骨架空间：梅萨的模型在骨架里转了 90°
+var attitude: Node            # suit_attitude.gd：整机倾斜 + 对应的四肢动作
 var _last_xf: Transform3D
 var _has_last := false
 var _vel := Vector3.ZERO
@@ -89,6 +91,7 @@ static func attach(unit: Node3D) -> Node:
 	var layer: Node = load("res://scripts/ai/gustav_motion_layer.gd").new()
 	layer.name = "GustavMotionLayer"
 	layer.body = unit
+	layer.attitude = preload("res://scripts/flight/suit_attitude.gd").attach(unit)
 	unit.add_child(layer)
 	return layer
 
@@ -102,15 +105,19 @@ func _setup() -> void:
 	var skels := body.find_children("*", "Skeleton3D", true, false)
 	if skels.is_empty(): return
 	skel = skels[0]
+	if body.get("model_pivot") != null:
+		_frame = (skel.global_basis.orthonormalized().inverse() * body.model_pivot.global_basis.orthonormalized()).get_rotation_quaternion()
+	var alias := {"Thruster.L": "RearThruster.L", "Thruster.R": "RearThruster.R", "SkirtB": "RearWaist", "Backpack": "RearPack"} # Messer
 	for n in ["Hips", "Spine", "Chest", "Neck", "Head", "UpperArm.L", "UpperArm.R", "LowerArm.L", "LowerArm.R",
 			"Hand.L", "Hand.R", "Thigh.L", "Thigh.R", "Shin.L", "Shin.R", "Foot.L", "Foot.R",
 			"Skirt.L", "Skirt.R", "SkirtB", "SkirtF.L", "SkirtF.R", "Thruster.L", "Thruster.R", "Backpack"]:
 		var i := skel.find_bone(n)
+		if i < 0: i = skel.find_bone(alias.get(n, ""))
 		if i < 0: continue
 		_b[n] = i
 		if n == "Hand.L" or n == "Hand.R": _hand_rest[i] = skel.get_bone_global_rest(i).basis.orthonormalized()
 		var p := skel.get_bone_parent(i)
-		_prest[i] = skel.get_bone_global_rest(p).basis.orthonormalized().get_rotation_quaternion() if p >= 0 else Quaternion.IDENTITY
+		_prest[i] = _frame.inverse() * (skel.get_bone_global_rest(p).basis.orthonormalized().get_rotation_quaternion() if p >= 0 else Quaternion.IDENTITY)
 	var anim = body.get("model_anim")
 	if anim != null and anim.get("player") != null:
 		_mixer = anim.player
@@ -185,7 +192,7 @@ func _apply_grenade_aim() -> void:
 	var hd := skel.find_bone("hand_L")
 	if la < 0 or hd < 0: return
 	var fore := skel.get_bone_global_pose(hd).origin - skel.get_bone_global_pose(la).origin
-	var want := _to_skel((tg as Node3D).global_position - skel.global_position)
+	var want := _frame * _to_skel((tg as Node3D).global_position - skel.global_position)
 	if fore.length() < 1e-5 or want.length() < 1e-5: return
 	var ang := fore.angle_to(want)
 	var axis := fore.cross(want)
@@ -208,7 +215,7 @@ func _on_damaged(_amount: float, source: Node3D, _type: int) -> void:
 	_hit_v += axis * deg_to_rad(HIT_KICK_DEG) * 28.0
 
 func _to_skel(v_world: Vector3) -> Vector3:
-	return skel.global_basis.orthonormalized().inverse() * v_world
+	return _frame.inverse() * (skel.global_basis.orthonormalized().inverse() * v_world)
 
 func _spring_velocity(x: Vector3, v: Vector3, target: Vector3, f: float, z: float, dt: float) -> Vector3:
 	var w := TAU * f
@@ -391,6 +398,11 @@ func _apply(arm_filter_only := false) -> void:
 			rot["UpperArm."+side] = Quaternion(X,0.31*lift)*Quaternion(Z,sx*0.09*lift)*rot["UpperArm."+side]
 			rot["LowerArm."+side] = Quaternion(X,0.22*lift)*rot["LowerArm."+side]
 			rot["Hand."+side] = Quaternion.IDENTITY
+	if attitude != null:
+		var limbs: Dictionary = attitude.limbs(1.0 - 0.8 * _stance)
+		for n in limbs:
+			if arm_filter_only and not rot.has(n): continue
+			rot[n] = limbs[n] * rot[n] if rot.has(n) else limbs[n]
 	for n in rot:
 		if not _b.has(n): continue
 		if _arm_w < 0.01 and n in ARM_BONES: continue # 让给武器层：一个字节都不写

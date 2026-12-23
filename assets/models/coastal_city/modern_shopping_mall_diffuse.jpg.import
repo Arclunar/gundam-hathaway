@@ -3,9 +3,10 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://c83ba1tgf8o8b"
-path="res://.godot/imported/modern_shopping_mall_diffuse.jpg-70fa56fd27fb5d4c10433c940e90dbd7.ctex"
+path.bptc="res://.godot/imported/modern_shopping_mall_diffuse.jpg-70fa56fd27fb5d4c10433c940e90dbd7.bptc.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc"],
+"vram_texture": true
 }
 generator_parameters={
 "md5": "1a50dfefa2eb4f20c6a163629da43552"
@@ -14,12 +15,12 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/models/coastal_city/modern_shopping_mall_diffuse.jpg"
-dest_files=["res://.godot/imported/modern_shopping_mall_diffuse.jpg-70fa56fd27fb5d4c10433c940e90dbd7.ctex"]
+dest_files=["res://.godot/imported/modern_shopping_mall_diffuse.jpg-70fa56fd27fb5d4c10433c940e90dbd7.bptc.ctex"]
 
 [params]
 
-compress/mode=0
-compress/high_quality=false
+compress/mode=2
+compress/high_quality=true
 compress/lossy_quality=0.7
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0

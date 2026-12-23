@@ -927,7 +927,7 @@ static func colony_ruins() -> MapDef:
 	m.time_of_day.sky_ground = Color(0.001,0.002,0.005)
 	# Match Pacific night combat's cool moonlight; keep the space preset's clear vacuum.
 	var night := pacific().time_of_day
-	m.time_of_day.sun_rotation_deg = night.sun_rotation_deg
+	m.time_of_day.sun_rotation_deg = Vector3(-58.0, -42.0, 0.0) # the night light before the Moon was lowered: this interior was lit for it
 	m.time_of_day.sun_color = night.sun_color
 	m.time_of_day.sun_energy = night.sun_energy
 	m.time_of_day.exposure = night.exposure

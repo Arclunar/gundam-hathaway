@@ -91,7 +91,7 @@ extends Node
 
 ## ## 兼容
 ##
-## `locked` 这个布尔被 5 处读（玩家侧导弹/军刀门禁、AI 的三种武器与 `_is_locked_by_player()`、
+## `locked` 这个布尔被 5 处读（玩家侧导弹/军刀门禁、AI 的三种武器、
 ## HUD、main），`target` 被 5 处读、且被测试**直写**（`suite_abilities` 的丢枪用例）。
 ## 所以**两个字段名全部保留**：`locked` 是纯派生（`tier() == Tier.LOCK`），
 ## `target` 保留了一个**可写的**属性（赋值 = 强制换锁定对象，见 `_set_main`）。
@@ -261,7 +261,7 @@ var _auto_engages := 0
 ## 导弹 / 军刀 / 精确提前量全部关闭、HUD 不画主目标框。
 var _main: FlightBody = null
 
-## 当前**锁定对象**。HUD 的主目标框、导弹与军刀的门禁、AI 的 `is_locked_by_player()` 都读它。
+## 当前**锁定对象**。HUD 的主目标框、导弹与军刀的门禁都读它（AI 不读：锁定是视觉锁定，目标察觉不到）。
 ##
 ## **保留字段名**（5 处调用点 + 测试直写都不用改），但真源换成了 `_main`。
 ##
@@ -448,9 +448,16 @@ static func salvo_split(total: int, k: int) -> Array[int]:
 
 # ============================================================ 每帧
 
+var _owed := 0.0
 func _physics_process(delta: float) -> void:
 	if unit == null or not is_instance_valid(unit) or not unit.alive:
 		return
+	# 12-23 perf (36 AI seekers: 1.4 ms a tick): an AI seeker runs every 2nd tick with the time it is owed.
+	if not unit.is_player:
+		_owed += delta
+		if (Engine.get_physics_frames() + get_instance_id()) % 2 != 0: return
+		delta = _owed
+		_owed = 0.0
 	_add_cd = maxf(_add_cd - delta, 0.0)
 	# 12-22 perf: an AI seeker re-scans (sight lines through smoke, cloud, city) every 4th tick, staggered; the player's every tick.
 	if unit.is_player or (Engine.get_physics_frames() + get_instance_id()) % 4 == 0: _refresh_candidates()

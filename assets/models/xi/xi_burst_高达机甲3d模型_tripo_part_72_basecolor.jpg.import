@@ -3,9 +3,10 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://bim3q8g6wxkes"
-path="res://.godot/imported/xi_burst_高达机甲3d模型_tripo_part_72_basecolor.jpg-47af344b7122df28133f7d6ba1dc2f77.ctex"
+path.bptc="res://.godot/imported/xi_burst_高达机甲3d模型_tripo_part_72_basecolor.jpg-47af344b7122df28133f7d6ba1dc2f77.bptc.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc"],
+"vram_texture": true
 }
 generator_parameters={
 "md5": "e0966971e281ce9685493669808e2b78"
@@ -14,12 +15,12 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/models/xi/xi_burst_高达机甲3d模型_tripo_part_72_basecolor.jpg"
-dest_files=["res://.godot/imported/xi_burst_高达机甲3d模型_tripo_part_72_basecolor.jpg-47af344b7122df28133f7d6ba1dc2f77.ctex"]
+dest_files=["res://.godot/imported/xi_burst_高达机甲3d模型_tripo_part_72_basecolor.jpg-47af344b7122df28133f7d6ba1dc2f77.bptc.ctex"]
 
 [params]
 
-compress/mode=0
-compress/high_quality=false
+compress/mode=2
+compress/high_quality=true
 compress/lossy_quality=0.7
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0

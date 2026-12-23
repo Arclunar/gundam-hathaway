@@ -37,7 +37,7 @@ func run() -> void:
 	fixture.lock.force_lock()
 	fixture.player.fc_target = ai
 	fixture.player.lock_progress = 1.0
-	check(ai._is_locked_by_player(), "actual completed player lock reaches AI")
+	check(not ai.has_method("_is_locked_by_player"), "visual lock is silent: the AI has no lock sensor")
 	ai.set_state(BanditAI.State.ATTACK)
 	var longest := 0.0
 	var run_length := 0.0

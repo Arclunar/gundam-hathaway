@@ -366,10 +366,13 @@ func _build_supply(federation_player: bool) -> void:
 		return
 	# Mafty side: a surfaced submarine behind the player's start (primitive stand-in model).
 	supply_point = Vector3(5600.0, 0.0, 4600.0)
+	add_submarine(self, supply_point)
+
+static func add_submarine(parent: Node, at: Vector3) -> void:
 	var sub := Node3D.new()
 	sub.name = "MaftySubmarine"
-	add_child(sub)
-	sub.position = supply_point
+	parent.add_child(sub)
+	sub.position = at
 	sub.rotation.y = deg_to_rad(-30.0)
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = Color(0.09, 0.1, 0.11)

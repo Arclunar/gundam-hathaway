@@ -3,10 +3,36 @@ extends RefCounted
 ## (perf_probe --perf-cold), because missile models, Gustav FX frames, FX textures and sounds load on first use.
 ## Load them once at testbed start and keep a reference so they stay cached.
 static var _held: Array = []
+static var _ran := false
 const UFX := preload("res://scripts/ai/gustav_upgrade_fx.gd")
 
+## 12-22 user "深度优化": reading the models one after another on the main thread was 16 s of a 37 s start. The other
+## cores read them at the same time, already while the sortie menu is open; the later load() calls find them ready.
+static var _fetching: PackedStringArray = []
+static func prefetch(args: PackedStringArray) -> void:
+	if DisplayServer.get_name() == "headless": return # the dummy renderer is not thread-safe: random crashes in headless checks
+	const LowTex := preload("res://scripts/flight/low_texture_models.gd")
+	var want := PackedStringArray(["res://assets/models/xi_pod/xi_pod.glb", "res://assets/models/sortie_ships/valiant.scn", "res://assets/models/sortie_ships/seaweed.scn",
+		preload("res://scripts/testbed/gustav_model.gd").selected(), SuitProfile.by_id(SuitProfile.Id.GUSTAV00).model_path, SuitProfile.by_id(SuitProfile.Id.XI).model_path,
+		"res://assets/models/pedal_states/kilce_both.glb", "res://assets/models/pedal_states/kilce_empty.glb"])
+	if "--immersive-city" in args:
+		for f in ResourceLoader.list_directory("res://assets/models/coastal_city/"):
+			if f.get_extension() == "glb": want.append("res://assets/models/coastal_city/" + f)
+		want.append("res://assets/models/penelope_movie/penelope_recess_test.scn")
+	if "--immersive" in args and not "--player-gustav" in args and not "--penelope" in args:
+		for id in preload("res://scripts/immersive/immersive_allies.gd").SUITS: want.append(SuitProfile.by_id(id).model_path)
+	for path in want:
+		path = LowTex.resolve_model(path)
+		if path in _fetching or not ResourceLoader.exists(path) or ResourceLoader.has_cached(path): continue
+		if ResourceLoader.load_threaded_request(path, "", true) == OK: _fetching.append(path)
+
+static func collect() -> void:
+	for path in _fetching: _held.append(ResourceLoader.load_threaded_get(path))
+	_fetching.clear()
+
 static func run() -> void:
-	if not _held.is_empty(): return
+	if _ran: return
+	_ran = true
 	var t := Time.get_ticks_msec()
 	for dir in ["res://assets/models/missiles/", "res://assets/models/gustav_upgrade/fx/", "res://assets/models/gustav_weapons/", "res://assets/vfx/missile/", "res://assets/vfx/xi_beam/"]:
 		for f in ResourceLoader.list_directory(dir):

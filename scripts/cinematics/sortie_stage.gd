@@ -25,10 +25,8 @@ func _ready()->void:
 	_build_hardware()
 func _build_environment()->void:
 	var env:=Environment.new();env.background_mode=Environment.BG_SKY
-	var sky:=Sky.new();var sky_mat:=ProceduralSkyMaterial.new()
-	sky_mat.sky_top_color=Color(.008,.015,.05) if night else Color(.13,.35,.68)
-	sky_mat.sky_horizon_color=Color(.06,.09,.15) if night else Color(.65,.78,.85)
-	sky_mat.ground_bottom_color=Color(.01,.025,.04);sky_mat.ground_horizon_color=sky_mat.sky_horizon_color;sky.sky_material=sky_mat;env.sky=sky
+	var sky:=Sky.new();var sky_mat:=WorldBuilder.new_sky_material();WorldBuilder.apply_sky(sky_mat,TimeOfDay.night() if night else TimeOfDay.day())
+	sky_mat.set_shader_parameter("disc_dir",WorldBuilder.celestial_dir(Vector3(-32,-35,0)));sky.sky_material=sky_mat;env.sky=sky
 	env.ambient_light_source=Environment.AMBIENT_SOURCE_COLOR;env.ambient_light_color=Color(.38,.5,.75) if night else Color(.7,.8,.9);env.ambient_light_energy=.5 if night else .85
 	if adelaide_launch:
 		env.ambient_light_color=Color(.52,.58,.64);env.ambient_light_energy=.14 if night else .22

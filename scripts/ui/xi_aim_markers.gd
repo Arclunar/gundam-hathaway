@@ -25,7 +25,7 @@ const ART := {
 }
 const LABEL := Color("#C8906C")
 const INK := Color("#C8CCDC")
-const Y_SCALE := 0.5          # §2.8b Pending user confirmation
+const Y_SCALE := 0.3          # §2.8b; 12-23 user: smaller (was 0.5)
 const MARKER_HALF_4K := 45.0  # target_far triangle half width (80 units at 55.8%), hover hit box
 const SPREAD_TEX_R := 120.0
 static var _cache := {}
@@ -180,6 +180,7 @@ static func targets(h) -> void:
 		var label: String = ("MS-%02d" if tr.identified else "UNKNOWN-%02d") % tid
 		_label(h, tid, item[1], Vector2(58, 50) * f, "%s  %s" % [label, dist_text(tr.get("distance", 0.0))], fs, Color(LABEL, 0.9))
 	ships(h, p, f, fs)
+	allies(h, p, f, fs)
 	objectives(h, p, f, fs)
 
 ## 12-21 user: surface ships on the panoramic screen - a hull-and-mast symbol (not the MS triangle), amber hostile /
@@ -189,16 +190,27 @@ const SHIP_GROUP := &"cockpit_ship_contacts"
 const SHIP_RANGE_M := 20000.0
 const CIVIL_RANGE_M := 4000.0
 ## 12-22 immersive city story: mission objective (a building) - gold diamond + name + distance, always shown.
+## None of them in view: a gold arrow points to the nearest one (it can be behind you). Meta "always_cue" (the two
+## places of a choice): an arrow whenever that one is out of view.
 const OBJECTIVE_GROUP := &"cockpit_objective"
 static func objectives(h, p, f: float, fs: int) -> void:
 	if not is_instance_valid(p): return
 	var screen := Rect2(Vector2.ZERO, h.size)
+	var seen := false
+	var nearest = null
+	var nearest_m := INF
 	for c in h.get_tree().get_nodes_in_group(OBJECTIVE_GROUP):
 		if not is_instance_valid(c) or not c.alive: continue
 		var top: Vector3 = c.global_position + Vector3.UP * float(c.get_meta(&"marker_height", 30.0))
-		if not h._visible(top): continue
 		var at: Vector2 = h._project(top)
-		if not screen.has_point(at): continue
+		if not h._visible(top) or not screen.has_point(at):
+			var m: float = p.global_position.distance_to(top)
+			if c.has_meta(&"always_cue"): _objective_cue(h, c, m, f, fs)
+			elif m < nearest_m:
+				nearest_m = m
+				nearest = c
+			continue
+		seen = true
 		var col := Color(1.0, 0.85, 0.35, 0.95)
 		var r := 14.0 * f * 2.0
 		var dia := PackedVector2Array([at + Vector2(0, -r), at + Vector2(r, 0), at + Vector2(0, r), at + Vector2(-r, 0), at + Vector2(0, -r)])
@@ -206,6 +218,36 @@ static func objectives(h, p, f: float, fs: int) -> void:
 		h.draw_polyline(dia, col, 1.8 * f * 2.0, true)
 		var text := "%s  %s" % [str(c.get_meta(&"contact_name", "目标")), dist_text(p.global_position.distance_to(top))]
 		_label(h, 6000 + c.get_instance_id() % 100000, at, Vector2(r + 20.0 * f, 0.0), text, fs, col)
+	if not seen and nearest != null: _objective_cue(h, nearest, nearest_m, f, fs)
+
+static func _objective_cue(h, c, dist: float, f: float, fs: int) -> void:
+	var to: Vector3 = c.global_position + Vector3.UP * float(c.get_meta(&"marker_height", 30.0))
+	var local: Vector3 = h.camera.global_basis.inverse() * h.camera.global_position.direction_to(to)
+	var dir := Vector2(local.x, -local.y)
+	dir = dir.normalized() if dir.length_squared() > 0.000001 else Vector2.RIGHT
+	var tip: Vector2 = h.size * 0.5 + dir * h.size.y * 0.31 # inside the red lock-target cue
+	var side := dir.orthogonal()
+	var s := 2.0 * f
+	var tri := PackedVector2Array([tip, tip - dir * 34.0 * s + side * 17.0 * s, tip - dir * 24.0 * s, tip - dir * 34.0 * s - side * 17.0 * s])
+	var col := Color(1.0, 0.85, 0.35, 0.95)
+	h.draw_colored_polygon(tri, col)
+	tri.append(tri[0])
+	h.draw_polyline(tri, Color(0, 0, 0, 0.6), 1.5 * s, true)
+	_label(h, 6000 + c.get_instance_id() % 100000, tip - dir * 17.0 * s, Vector2(26.0 * s, 0.0), "%s  %s" % [str(c.get_meta(&"contact_name", "目标")), dist_text(dist)], fs, col)
+
+## 12-22: friendly suits (the story's Messers) - the friendly ships' blue, a chevron, hull and distance.
+static func allies(h, p, f: float, fs: int) -> void:
+	if not p is FlightBody: return
+	for u in Game.live_allies_of(p):
+		if not is_instance_valid(u) or not u.visible or not h._visible(u.global_position): continue
+		var at: Vector2 = h._project(u.global_position) - Vector2(0.0, 40.0 * f)
+		if not Rect2(Vector2.ZERO, h.size).has_point(at): continue
+		var col := Color(0.5, 0.82, 1.0, 0.95)
+		var r := 13.0 * f * 2.0
+		var v := PackedVector2Array([at + Vector2(-r, -r * 0.7), at, at + Vector2(r, -r * 0.7)])
+		h.draw_polyline(v, Color(0, 0, 0, 0.5), 5.0 * f * 2.0, true)
+		h.draw_polyline(v, col, 2.4 * f * 2.0, true)
+		_label(h, 7000 + u.get_instance_id() % 100000, at, Vector2(r + 14.0 * f, -r), "%s  %d%%  %s" % [u.display_name, roundi(u.hp_ratio() * 100.0), dist_text(p.global_position.distance_to(u.global_position))], fs, col)
 
 static func ships(h, p, f: float, fs: int) -> void:
 	var contacts: Array = h.get_tree().get_nodes_in_group(SHIP_GROUP)

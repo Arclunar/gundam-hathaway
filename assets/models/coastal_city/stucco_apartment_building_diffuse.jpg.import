@@ -3,9 +3,10 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://dhjm1shlgdtv"
-path="res://.godot/imported/stucco_apartment_building_diffuse.jpg-ca7421d167f889472d8bc81fc5093155.ctex"
+path.bptc="res://.godot/imported/stucco_apartment_building_diffuse.jpg-ca7421d167f889472d8bc81fc5093155.bptc.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc"],
+"vram_texture": true
 }
 generator_parameters={
 "md5": "7e3a83f7c8c1a88ff590d2a57030f485"
@@ -14,12 +15,12 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/models/coastal_city/stucco_apartment_building_diffuse.jpg"
-dest_files=["res://.godot/imported/stucco_apartment_building_diffuse.jpg-ca7421d167f889472d8bc81fc5093155.ctex"]
+dest_files=["res://.godot/imported/stucco_apartment_building_diffuse.jpg-ca7421d167f889472d8bc81fc5093155.bptc.ctex"]
 
 [params]
 
-compress/mode=0
-compress/high_quality=false
+compress/mode=2
+compress/high_quality=true
 compress/lossy_quality=0.7
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0

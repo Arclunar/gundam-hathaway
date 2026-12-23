@@ -93,7 +93,7 @@ static func install(anim: ModelAnimator, body) -> bool:
 					neutral[str(path.get_subname(0))] = source.rotation_track_interpolate(track,0.0)
 		var root: Transform3D = body.global_transform.affine_inverse() * sk.global_transform
 		var clips := {"slash": build(sk,root,p,base,neutral)}
-		if p.id in [SuitProfile.Id.XI,SuitProfile.Id.XI_FINAL]:
+		if p.id in [SuitProfile.Id.XI,SuitProfile.Id.XI_FINAL,SuitProfile.Id.MESSER_M01,SuitProfile.Id.MESSER_CMD,SuitProfile.Id.MESSER_F01]:
 			# mot007 §A: combo stages 2/3; §A.6: the same set again on the cruise neutral so wings stay deployed.
 			clips["slash_2"] = build(sk,root,p,base,neutral,2)
 			clips["slash_3"] = build(sk,root,p,base,neutral,3)

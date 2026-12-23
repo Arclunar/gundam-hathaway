@@ -57,6 +57,7 @@ func sync(hud: Control, enabled: bool, cabin_roll := 0.0, body_fixed := false) -
 		resolution=Vector2i((hud.size*hud.get_screen_transform().get_scale()).round())
 	if view.size!=resolution and resolution.x>0 and resolution.y>0:
 		view.size=resolution
+		view.msaa_3d=Viewport.MSAA_2X if resolution.y>1500 else Viewport.MSAA_4X # 4K: twice the pixels already, 4x cost ~1 GB of video memory
 	composite.size=hud.size
 	eye.fov=hud.camera.fov
 	eye.keep_aspect=hud.camera.keep_aspect

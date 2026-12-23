@@ -69,7 +69,7 @@ static func _night_ocean(t: T) -> void:
 	# ⑤ 天体方向：镜面带的方向源，必须是可算的纯函数
 	var moon := WorldBuilder.celestial_dir(night.sun_rotation_deg)
 	t.near(moon.length(), 1.0, 0.001, "天体方向是单位向量")
-	t.gt(moon.y, 0.5, "夜里天体在地平线之上（月光确实是从上方照下来的）")
+	t.gt(moon.y, 0.4, "夜里天体在地平线之上（月光确实是从上方照下来的）")
 	t.not_ok(WorldBuilder.celestial_dir(day.sun_rotation_deg).is_equal_approx(moon),
 		"换时段天体方向真的变了（不是把同一个常量抄两遍）")
 

@@ -3,9 +3,10 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://cs1pkn24a8tcw"
-path="res://.godot/imported/std_missile_std_missile_emit.png-ab75da5e910bf350f64fff171fc01e90.ctex"
+path.bptc="res://.godot/imported/std_missile_std_missile_emit.png-ab75da5e910bf350f64fff171fc01e90.bptc.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc"],
+"vram_texture": true
 }
 generator_parameters={
 "md5": "4fd744d4f49aecd0ad260f25834d18f1"
@@ -14,12 +15,12 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/models/missiles/std_missile_std_missile_emit.png"
-dest_files=["res://.godot/imported/std_missile_std_missile_emit.png-ab75da5e910bf350f64fff171fc01e90.ctex"]
+dest_files=["res://.godot/imported/std_missile_std_missile_emit.png-ab75da5e910bf350f64fff171fc01e90.bptc.ctex"]
 
 [params]
 
-compress/mode=0
-compress/high_quality=false
+compress/mode=2
+compress/high_quality=true
 compress/lossy_quality=0.7
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0

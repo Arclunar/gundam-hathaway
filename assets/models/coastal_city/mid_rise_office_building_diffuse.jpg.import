@@ -3,9 +3,10 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://doynjq0eimx61"
-path="res://.godot/imported/mid_rise_office_building_diffuse.jpg-be64ac4010dca4ba91c5dd7f5ca4b04b.ctex"
+path.bptc="res://.godot/imported/mid_rise_office_building_diffuse.jpg-be64ac4010dca4ba91c5dd7f5ca4b04b.bptc.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc"],
+"vram_texture": true
 }
 generator_parameters={
 "md5": "a3af17c564c919357dc6aa1d5122b527"
@@ -14,12 +15,12 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/models/coastal_city/mid_rise_office_building_diffuse.jpg"
-dest_files=["res://.godot/imported/mid_rise_office_building_diffuse.jpg-be64ac4010dca4ba91c5dd7f5ca4b04b.ctex"]
+dest_files=["res://.godot/imported/mid_rise_office_building_diffuse.jpg-be64ac4010dca4ba91c5dd7f5ca4b04b.bptc.ctex"]
 
 [params]
 
-compress/mode=0
-compress/high_quality=false
+compress/mode=2
+compress/high_quality=true
 compress/lossy_quality=0.7
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0

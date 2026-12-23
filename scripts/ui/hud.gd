@@ -1969,7 +1969,7 @@ func _compact_cockpit() -> bool:
 	return is_instance_valid(_cockpit_3d) and _cockpit_3d.visible and is_instance_valid(player) and not cockpit_only
 
 func _messer_cockpit() -> bool:
-	return _compact_cockpit() and preload("res://scripts/ui/messer_cockpit.gd").supports(player.profile.id)
+	return _compact_cockpit() and preload("res://scripts/ui/messer_cockpit.gd").supports(player.profile.id) and not _xi_cinema_cockpit()
 
 func _xi_cinema_cockpit() -> bool:
 	return _compact_cockpit() and preload("res://scripts/ui/cinema_route.gd").cabin(player)
@@ -2664,6 +2664,7 @@ func _draw_off_screen_arrow(world: Vector3) -> void:
 ## 色用 HUD 绿 —— §4.7 调色板契约（只用语义色），友军本来就是"我方"语义。
 ## 框下一行小字报距离。只画镜头前方的 —— 身后看雷达；每帧友军数量个位数，无分配压力。
 func _draw_allies() -> void:
+	if _sim_player(): return # xi_aim_markers.allies
 	if player == null or not is_instance_valid(player):
 		return
 	var pf := player as FlightBody

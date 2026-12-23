@@ -3,9 +3,10 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://bbbpsxxu4n44t"
-path="res://.godot/imported/lifeguard_tower_diffuse.jpg-ab1430c285754c2d0e83b9d36297c9fa.ctex"
+path.bptc="res://.godot/imported/lifeguard_tower_diffuse.jpg-ab1430c285754c2d0e83b9d36297c9fa.bptc.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc"],
+"vram_texture": true
 }
 generator_parameters={
 "md5": "e9c6ec9062232d97c3215644b3c0f396"
@@ -14,12 +15,12 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/models/coastal_city/lifeguard_tower_diffuse.jpg"
-dest_files=["res://.godot/imported/lifeguard_tower_diffuse.jpg-ab1430c285754c2d0e83b9d36297c9fa.ctex"]
+dest_files=["res://.godot/imported/lifeguard_tower_diffuse.jpg-ab1430c285754c2d0e83b9d36297c9fa.bptc.ctex"]
 
 [params]
 
-compress/mode=0
-compress/high_quality=false
+compress/mode=2
+compress/high_quality=true
 compress/lossy_quality=0.7
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0

@@ -3,9 +3,10 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://h5ji6r6aomhr"
-path="res://.godot/imported/messer_f01_messer_f01_tripo_part_60_basecolor.jpg-c60542bc9fbcd5e3784401151363cc60.ctex"
+path.bptc="res://.godot/imported/messer_f01_messer_f01_tripo_part_60_basecolor.jpg-c60542bc9fbcd5e3784401151363cc60.bptc.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc"],
+"vram_texture": true
 }
 generator_parameters={
 "md5": "7b5041b1ff3185d255203ba6fc46dc9b"
@@ -14,12 +15,12 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/models/messer_f01/messer_f01_messer_f01_tripo_part_60_basecolor.jpg"
-dest_files=["res://.godot/imported/messer_f01_messer_f01_tripo_part_60_basecolor.jpg-c60542bc9fbcd5e3784401151363cc60.ctex"]
+dest_files=["res://.godot/imported/messer_f01_messer_f01_tripo_part_60_basecolor.jpg-c60542bc9fbcd5e3784401151363cc60.bptc.ctex"]
 
 [params]
 
-compress/mode=0
-compress/high_quality=false
+compress/mode=2
+compress/high_quality=true
 compress/lossy_quality=0.7
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0

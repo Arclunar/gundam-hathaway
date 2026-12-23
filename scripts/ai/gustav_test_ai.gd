@@ -5,7 +5,6 @@ var policy_seed := 8100
 var policy_rng := RandomNumberGenerator.new()
 var observed_velocity := Vector3.ZERO
 var observed_target: FlightBody
-var lock_evade_cooldown := 0.0
 var escape_direction := Vector3.RIGHT
 var avoidance_active := false
 var avoidance_side := 1.0
@@ -93,17 +92,23 @@ func incoming_missiles() -> Array[Node]:
 	if _incoming_snapshot == null: _incoming_snapshot = super.incoming_missiles()
 	return _incoming_snapshot
 
-## A suit beyond SuitLod.TINY_M thinks and steers every second tick (with the time it is owed) and glides in between.
-var far_tick := false
+## Set by SuitLod from the camera distance: think and steer every far_tick-th tick (with the time it is owed), glide in between.
+var far_tick := 1
 var _owed := 0.0
 func _physics_process(delta: float) -> void:
 	_owed += delta
-	if far_tick and alive and not is_carried() and not saber_active() and (Engine.get_physics_frames() + policy_seed) % 2 == 0:
-		global_position += fm.velocity * delta
+	if far_tick > 1 and alive and not saber_active() and (Engine.get_physics_frames() + policy_seed) % far_tick != 0:
+		if is_carried(): _apply_carried(delta) # a rider stays on its seat
+		else: global_position += fm.velocity * delta
 		return
 	var step := _owed
 	_owed = 0.0
 	super._physics_process(step)
+
+## MEL-003: during a beam-saber exchange MeleeSystem sets this tick's velocity and attitude (_think is paused by `scripted`).
+var melee = null
+func _before_flight_move(delta: float) -> bool:
+	return (melee != null and melee.steer_body(self, delta)) or super(delta)
 
 func _think(delta: float) -> void:
 	_in_decision = true
@@ -117,7 +122,6 @@ func _think(delta: float) -> void:
 	_local_snapshot = null
 
 func _tick_aim_error(delta: float) -> void:
-	lock_evade_cooldown = maxf(0.0, lock_evade_cooldown - delta)
 	suppressed_left = maxf(0.0, suppressed_left - delta)
 	if suppressed_left > 0.0: # new random wander each tick, eased so the aim shakes rather than teleports
 		_suppress_offset = _suppress_offset.lerp(Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1)) * SUPPRESS_SPREAD, 0.25)
@@ -142,13 +146,24 @@ func _tick_aim_error(delta: float) -> void:
 const PEDAL_DISMOUNT_DIST := 2500.0
 func _maybe_dismount_for_combat() -> void:
 	if not has_pedal() or is_carried() or not is_instance_valid(_target): return
-	if global_position.distance_to(_target.global_position) <= PEDAL_DISMOUNT_DIST: release_pedal()
+	# 12-23 user: ride the board's guns in, jump off close (each pair at its own range); a shot-up board is left early
+	var off := PEDAL_DISMOUNT_DIST if pedal.hp < pedal.max_hp * 0.5 else 1100.0 + (policy_seed % 5) * 160.0
+	if global_position.distance_to(_target.global_position) <= off: release_pedal()
 
-func _is_locked_by_player() -> bool:
-	var player := Game.live_player()
-	if is_instance_valid(player) and player.has_method("fc_locked"):
-		if player.fc_locked() and player.fc_target == self: return true
-	return super._is_locked_by_player()
+## 12-23: a loaded board turns flat, nose first with a slight bank, instead of standing on its edge (roll-and-pull).
+const BOARD_BANK := 0.45
+func _steer(desired_dir: Vector3, delta: float) -> void:
+	if pedal == null or not has_pedal():
+		super._steer(desired_dir, delta)
+		return
+	var b := global_basis
+	var local := b.inverse() * desired_dir.normalized()
+	var left := -atan2(local.x, -local.z)
+	var bank := clampf(left * 0.8, -BOARD_BANK, BOARD_BANK) - atan2(b.x.y, b.y.y)
+	control_input = Vector3(
+		clampf(atan2(local.y, Vector2(local.x, local.z).length()) / PITCH_REF, -1.0, 1.0),
+		clampf(left / PITCH_REF, -1.0, 1.0),
+		clampf(wrapf(bank, -PI, PI) / ROLL_REF, -1.0, 1.0))
 
 func set_state(next: State) -> void:
 	if state == next: return
@@ -157,7 +172,6 @@ func set_state(next: State) -> void:
 		var lateral := (_aim_pos() - global_position).normalized().cross(Vector3.UP)
 		if lateral.length_squared() < 0.01: lateral = right()
 		escape_direction = (lateral.normalized() * policy_rng.randf_range(-1.0, 1.0) + Vector3.UP * 0.25).normalized()
-		lock_evade_cooldown = evade_seconds() + 4.0
 	super.set_state(next)
 
 ## Only missiles predicted to approach within 350 m in the next 3 s prolong EVADE.
@@ -193,17 +207,14 @@ func _decide_desired_direction() -> Vector3:
 	# defense animation a chance to play before EVADE takes over.
 	var defending := dist > PEDAL_DISMOUNT_DIST and not vulcan_overheated and not weapons_locked() and not _local_incoming().is_empty()
 	var danger := not defending and imminent_missile()
-	var lock_pressure := not defending and _is_locked_by_player() and lock_evade_cooldown <= 0.0
 	if defending and state == State.EVADE: set_state(State.SEEK)
 	if danger and state != State.EVADE:
 		set_state(State.EVADE)
 	match state:
 		State.SEEK:
 			if dist < engage_dist(): set_state(State.ATTACK)
-			elif lock_pressure: set_state(State.EVADE)
 		State.ATTACK:
-			if lock_pressure and _state_time > AGGRESSION / maxf(skill, 0.2): set_state(State.EVADE)
-			elif dist > engage_dist() * 1.35: set_state(State.SEEK)
+			if dist > engage_dist() * 1.35: set_state(State.SEEK)
 			# 12-12: inside its turn circle with the nose way off -> it just orbits (250-790 m, no shot).
 			# Extend away, then come back nose-on.
 			elif dist < OVERSHOOT_DIST_M and _state_time > 2.0 and Ballistics.angle_off_boresight(forward(), _aim_pos() - global_position) > OVERSHOOT_DEG: set_state(State.EXTEND)
@@ -589,6 +600,12 @@ func has_rifle() -> bool:
 
 func grenade_ready() -> bool:
 	return pod_node != null and grenade_ammo > 0 and (loadout != Loadout.BOTH or bazooka_dropped)
+
+# Xi's beam sound, pitched down so Gustav reads heavier and is told apart by ear.
+func _play_rifle_sound() -> void:
+	var pitch := randf_range(0.84, 0.90)
+	if is_player: Audio.play_self("xi_beam_rifle", -5.0, pitch)
+	else: Audio.play_3d("xi_beam_rifle", global_position, -3.0, pitch, _shot_audio_range())
 
 func fire_beam(trigger: bool, target: Node3D = null, lead := false) -> bool:
 	if trigger and not has_rifle(): return false

@@ -10,7 +10,7 @@ func evaluate(intent, raised: float, target: Vector3, dt: float):
 	lean=lean.lerp(goal,1.0-exp(-7.0*dt))
 	tuck=maxf(0.0,tuck-dt)
 	carry=move_toward(carry,(0.95 if intent.fps_aim else 0.68)-0.28*maxf(lean.x,0.0) if host.carrying else 0.0,dt*3.5)
-	slashing=host.carrying
+	slashing=host.carrying or host.slash_left>0.0
 	var snapshot=super.evaluate(intent,raised,target,dt)
 	if host.carrying and available:
 		var grip_index:=sk.find_bone("hand_R")
@@ -41,7 +41,11 @@ func _undo_twists() -> void:
 	var x: Vector3=host.global_basis.x
 	var z: Vector3=host.global_basis.z
 	var fold:=sin(PI*pow(tuck/0.8,2.0))
-	_twist(sk.find_bone("Hips"),Quaternion(x,deg_to_rad(-17*lean.x+9*lean.z))*Quaternion(z,deg_to_rad(-19*lean.y)))
+	# 12-22: posture from the actual flight (suit_attitude.gd); the rifle arm is solved after this and keeps its aim.
+	var frame: Quaternion=host.global_basis.get_rotation_quaternion()
+	var limbs: Dictionary=host.attitude.limbs(1.0)
+	for bone in limbs: _twist(sk.find_bone(bone),frame*limbs[bone]*frame.inverse())
+	_twist(sk.find_bone("Hips"),Quaternion(x,deg_to_rad(-9*lean.x+6*lean.z))*Quaternion(z,deg_to_rad(-9*lean.y)))
 	for side in ["L","R"]:
 		var sign_side:=1 if side=="R" else -1
 		_twist(sk.find_bone("Thigh."+side),Quaternion(x,deg_to_rad(33*fold+26*lean.z-6*lean.x))*Quaternion(z,deg_to_rad(sign_side*13*fold+8*lean.y)))

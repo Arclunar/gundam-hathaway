@@ -3,9 +3,10 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://dy0r7bp72jwbo"
-path="res://.godot/imported/small_apartment_building_orm.jpg-b41d6ce71159b92cfd69f130dcdb8cba.ctex"
+path.s3tc="res://.godot/imported/small_apartment_building_orm.jpg-b41d6ce71159b92cfd69f130dcdb8cba.s3tc.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc"],
+"vram_texture": true
 }
 generator_parameters={
 "md5": "aa34786231fb61224d672f6f42140d78"
@@ -14,11 +15,11 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/models/coastal_city/small_apartment_building_orm.jpg"
-dest_files=["res://.godot/imported/small_apartment_building_orm.jpg-b41d6ce71159b92cfd69f130dcdb8cba.ctex"]
+dest_files=["res://.godot/imported/small_apartment_building_orm.jpg-b41d6ce71159b92cfd69f130dcdb8cba.s3tc.ctex"]
 
 [params]
 
-compress/mode=0
+compress/mode=2
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/uastc_level=0

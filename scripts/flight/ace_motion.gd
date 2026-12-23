@@ -3,6 +3,7 @@ extends RefCounted
 const Math := preload("res://scripts/flight/saber_motion.gd")
 const Sample := preload("res://scripts/flight/gun_motion.gd")
 static var _cache: Dictionary = {}
+static var _baked: Dictionary = {}
 const AUTHORED_VERTICAL := ["fly_u","fly_d","dash_u","dash_d"]
 static func supports(p: SuitProfile) -> bool:
 	return p.id not in [SuitProfile.Id.GP03D,SuitProfile.Id.NEUE_ZIEL,SuitProfile.Id.GP03S]
@@ -122,7 +123,32 @@ static func build(sk: Skeleton3D,root: Transform3D,p: SuitProfile,base: String,n
 		for bone: int in tracks: clip.track_insert_key(tracks[bone],time,values["r"][bone])
 	return clip
 
+## 12-23 perf: Xi / Penelope baked these again for every spawned suit (~190 ms in one frame). The clips are the same for
+## the same model, so the first suit bakes and the others take its clips.
+static func _baked_once(step: String,anim: ModelAnimator,body,bake: Callable) -> void:
+	if anim==null or not anim.ready or body._model_skel==null: return
+	var p: SuitProfile=body.profile
+	var key: String="%s|%d|%s|%s|%.4f|%.4f|%s|%s" % [step,p.id,p.model_path,anim._track_base(),p.target_height,p.model_yaw_deg,anim.idle_action,p.model_anim_files]
+	var library:=anim.player.get_animation_library(ModelAnimator.DEFAULT_LIBRARY)
+	if not _baked.has(key):
+		var before: Dictionary={}
+		for n in library.get_animation_list(): before[n]=library.get_animation(n)
+		bake.call(anim,body)
+		var clips: Dictionary={}
+		for n in library.get_animation_list():
+			if before.get(n)!=library.get_animation(n): clips[n]=library.get_animation(n)
+		_baked[key]={"clips":clips,"actions":anim.actions.duplicate(),"overrides":anim.pose_overrides.duplicate()}
+		return
+	for n in _baked[key].clips:
+		if library.has_animation(n): library.remove_animation(n)
+		library.add_animation(n,_baked[key].clips[n])
+	anim.actions.merge(_baked[key].actions)
+	anim.pose_overrides.merge(_baked[key].overrides,true)
+
 static func finish(anim: ModelAnimator,body) -> void:
+	_baked_once("finish",anim,body,_bake_finish)
+
+static func _bake_finish(anim: ModelAnimator,body) -> void:
 	if anim==null or not anim.ready or body.profile.id not in [SuitProfile.Id.XI,SuitProfile.Id.XI_FINAL,SuitProfile.Id.PENELOPE] or body._model_skel==null: return
 	var sk: Skeleton3D=body._model_skel
 	var root: Transform3D=body.global_transform.affine_inverse()*sk.global_transform
@@ -167,6 +193,9 @@ static func cruise_ready(body) -> bool:
 ## A private cruise family keeps the authored wing/shoulder/weapon baseline.
 ## Only locomotion joints receive deltas; a dash alone never raises the rifle.
 static func install_cruise(anim: ModelAnimator, body) -> void:
+	_baked_once("cruise",anim,body,_bake_cruise)
+
+static func _bake_cruise(anim: ModelAnimator, body) -> void:
 	if not supports(body.profile) or body._model_skel == null or not anim.has_cruise_hold(): return
 	var sk: Skeleton3D = body._model_skel
 	var root: Transform3D = body.global_transform.affine_inverse()*sk.global_transform

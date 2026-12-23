@@ -83,9 +83,9 @@ func _process(delta: float) -> void:
 	z_index = -1 if enabled and hud.player.profile.id == SuitProfile.Id.NEUE_ZIEL else 0
 	view.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	surface_view.render_target_update_mode = SubViewport.UPDATE_DISABLED
-	var use_messer: bool = enabled and preload("res://scripts/ui/messer_cockpit.gd").supports(hud.player.profile.id)
-	messer.sync(hud,use_messer,delta)
 	var use_xi: bool = enabled and preload("res://scripts/ui/cinema_route.gd").cabin(hud.player)
+	var use_messer: bool = enabled and not use_xi and preload("res://scripts/ui/messer_cockpit.gd").supports(hud.player.profile.id)
+	messer.sync(hud,use_messer,delta)
 	xi_cinema.sync(hud,use_xi and not hud.perf_off.has("xi_cabin"),delta)
 	texture_rect.visible = not use_messer and not use_xi
 	if use_xi:

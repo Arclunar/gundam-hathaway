@@ -46,6 +46,8 @@ var star_brightness := 2.6
 ## Fraction of old star candidates retained on atmospheric maps. Space bypasses it.
 var star_coverage := 0.38
 var sky_haze := 0.12
+## Thin high cloud drawn by the sky shader (0 = none: overcast and space).
+var sky_cirrus := 0.55
 
 # ---- 主光（太阳 / 月亮）----
 var sun_color := Color(1.0, 0.965, 0.90)
@@ -271,6 +273,7 @@ static func dusk_overcast() -> TimeOfDay:
 	t.sky_horizon_power = 0.55
 	t.star_amount = 0.0
 	t.star_brightness = 0.0
+	t.sky_cirrus = 0.0
 	t.disc_amount = 0.0
 	t.disc_color = Color(0.55, 0.42, 0.34)
 	t.disc_size = 0.02
@@ -355,7 +358,7 @@ static func night() -> TimeOfDay:
 	# 自家机体就是一个纯黑剪影，玩家连自己的姿态都看不出来。
 	# 夜感靠天空、星空和夜航灯撑，不靠把机体压黑。
 	t.sun_energy = 0.44
-	t.sun_rotation_deg = Vector3(-58.0, -42.0, 0.0)
+	t.sun_rotation_deg = Vector3(-30.0, -42.0, 0.0) # 12-23 user: Moon 30 deg up (was 58), in view in level flight
 	t.disc_amount = 1.3
 	t.disc_color = Color(0.80, 0.87, 1.0)
 	t.disc_size = 0.010
@@ -441,6 +444,7 @@ static func space() -> TimeOfDay:
 	# ---- 星空：轨道上星空是主画面（但 `star_amount` 的 hint 上限是 3.0，别一上来顶满）----
 	t.star_amount = 1.0
 	t.star_brightness = 2.9
+	t.sky_cirrus = 0.0
 	# ---- 主光：硬、白、无暖偏（真空中没有瑞利散射）----
 	t.sun_color = Color(1.0, 0.99, 0.97)
 	t.sun_energy = 2.2

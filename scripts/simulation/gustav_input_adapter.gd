@@ -16,7 +16,7 @@ func constrain(cmd, delta: float) -> void:
 	cmd.missile_stream=false
 	cmd.funnel_pressed=false
 	cmd.funnel_held=false
-	cmd.saber_pressed=false
+	if not (is_instance_valid(body) and body.can_slash and not body.has_pedal()): cmd.saber_pressed=false
 	cmd.rifle_mode_step=0
 	if is_instance_valid(body) and body.has_pedal():
 		if cmd.pilot_deck: return

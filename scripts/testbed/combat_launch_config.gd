@@ -16,6 +16,9 @@ static func parse(args: PackedStringArray) -> Dictionary:
 		result.count=0 if "--flight-only" in args else 1
 		result.suit=SuitProfile.Id.MESSER_M01
 		result.map=MapDef.Id.DAVAO
+	elif "--player-messer" in args and "--simulation" in args:
+		result.count=0 if "--flight-only" in args else 1
+		result.map=MapDef.Id.DAVAO
 	var seen := {}
 	for i in args.size():
 		var flag := args[i]
@@ -30,7 +33,7 @@ static func parse(args: PackedStringArray) -> Dictionary:
 			var choices:=["PAIR","SOLO","OFF"] if flag=="--enemy-pedal" else ["ON","OFF"]
 			if value not in choices:
 				result.ok=false; result.error="无效踏板选项 "+value; return result
-			if flag=="--enemy-pedal": result.enemy_pedal=value
+			if flag=="--enemy-pedal": result.enemy_pedal="PAIR" if "--immersive" in args else value # 12-23 user: two to a board there
 			elif flag=="--gustav-team": result.gustav_team=value=="ON"
 			else: result.player_pedal=value=="ON"
 		elif flag in ["--enemy-count","--enemy-count2"]:

@@ -354,7 +354,7 @@ func _process(delta: float) -> void:
 	k_weapon.disabled = not in_fight or p.has_method("initialize_simulation")  # Simulation V0.2: rifle only
 	k_target.disabled = not in_fight or not is_instance_valid(hud.lock)
 	k_flare.disabled = not in_fight
-	k_form.disabled = not in_fight or p.profile.id == SuitProfile.Id.GUSTAV00
+	k_form.disabled = not in_fight or p.has_method("pedal_action")
 	k_bright.active = brightness < 1.0
 	k_bright.sub = "%d%%" % roundi(brightness * 100.0)
 	k_text.active = view.text_scale > 1.0
@@ -402,7 +402,7 @@ func _process(delta: float) -> void:
 	view.lamps_left = [["AP", str(roundi(p.hp)), "normal"], ["I-F", str(roundi(p.ifield_hp)), "normal"],
 		["RFL", "%d/%d" % [mag, cap], "normal"], ["MSL", str(p.funnel_count), "normal"],
 		["LOCK", "ON" if locked else "--", "active" if locked else "normal"], ["PAUSED" if not live else "LIVE", "", "normal"]]
-	if p.profile.id == SuitProfile.Id.GUSTAV00:
+	if p.has_method("pedal_action"):
 		var mounted:bool = p.has_pedal()
 		if mounted:
 			view.lamps_left[2] = ["BEAM", "%.1fs" % p.deck_cd if p.deck_cd > 0 else "RDY", "normal"]

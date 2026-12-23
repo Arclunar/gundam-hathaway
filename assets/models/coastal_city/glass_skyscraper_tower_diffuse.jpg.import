@@ -3,9 +3,10 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://dlg6iyd7qtbew"
-path="res://.godot/imported/glass_skyscraper_tower_diffuse.jpg-d2bea622cee37da922be525d47249d31.ctex"
+path.bptc="res://.godot/imported/glass_skyscraper_tower_diffuse.jpg-d2bea622cee37da922be525d47249d31.bptc.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc"],
+"vram_texture": true
 }
 generator_parameters={
 "md5": "f5f8265c785ebb1a55d2b6bd371cb939"
@@ -14,12 +15,12 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/models/coastal_city/glass_skyscraper_tower_diffuse.jpg"
-dest_files=["res://.godot/imported/glass_skyscraper_tower_diffuse.jpg-d2bea622cee37da922be525d47249d31.ctex"]
+dest_files=["res://.godot/imported/glass_skyscraper_tower_diffuse.jpg-d2bea622cee37da922be525d47249d31.bptc.ctex"]
 
 [params]
 
-compress/mode=0
-compress/high_quality=false
+compress/mode=2
+compress/high_quality=true
 compress/lossy_quality=0.7
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0

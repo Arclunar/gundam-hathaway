@@ -4,7 +4,7 @@ signal depart(args: PackedStringArray)
 const V := preload("res://scripts/ui/menu_visuals.gd")
 const Config := preload("res://scripts/testbed/combat_launch_config.gd")
 const PAGES := ["选择自机", "敌机编组", "作战环境", "作战规则", "试飞设置"]
-const PLAYERS := ["XI", "PENELOPE", "GUSTAV00", "ARIZEUS"]
+const PLAYERS := ["XI", "PENELOPE", "GUSTAV00", "MESSER_M01", "MESSER_F01", "MESSER_CMD", "ARIZEUS"]
 ## 12-20 user: one entry for Xi / Penelope / Gustav tests - the custom-launcher options live here too.
 const RULES := ["难度", "测试模式", "第二种敌机", "第二种数量", "自动录制"]
 const DIFFICULTIES := ["EASY", "NORMAL", "HARD", "SUPER_HARD"]
@@ -61,7 +61,7 @@ func _rows() -> int:
 	return [PLAYERS.size(), catalog.suits.size() + 1, maps.size(), rules.size(), SETTINGS.size()][page]
 
 func _row(i: int) -> Rect2:
-	var h := minf(92.0, 534.0 / _rows())
+	var h := minf(92.0, (322.0 if page == 0 else 534.0) / _rows()) # the pilot page keeps room for the info below
 	return Rect2(PAGE.position.x + 29, 246 + h * i, PAGE.size.x - 58, h - 7)
 
 func _nav(i: int) -> Rect2:
@@ -130,6 +130,7 @@ func _launch() -> void:
 	if PLAYERS[pilot] == "PENELOPE": args.append("--penelope")
 	if PLAYERS[pilot] == "ARIZEUS": args.append("--player-arizeus")
 	if PLAYERS[pilot] == "GUSTAV00": args.append("--player-gustav")
+	if PLAYERS[pilot].begins_with("MESSER_"): args.append_array(["--player-messer", PLAYERS[pilot].trim_prefix("MESSER_")])
 	starting = true
 	Audio.play_ui("ui_confirm")
 	queue_redraw()

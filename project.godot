@@ -278,6 +278,15 @@ select_contact_9={
 
 [rendering]
 
+limits/global_shader_variables/buffer_size=262144
+
 anti_aliasing/quality/msaa_3d=1
 anti_aliasing/quality/use_debanding=true
 environment/defaults/default_clear_color=Color(0.42, 0.62, 0.88, 1)
+
+[shader_globals]
+
+sky_clock={
+"type": "float",
+"value": 0.0
+}

@@ -1230,7 +1230,7 @@ func _map_stage_clouds(m: MapDef) -> void:
 
 ## 阶段④：应用时段（天空/主光/环境/海面/云的五处联动）。
 func _map_stage_tod(m: MapDef) -> void:
-	_sky_mat.shader=load("res://shaders/axis_sky.gdshader" if m.id in [MapDef.Id.AXIS,MapDef.Id.COLONY_RUINS] else SKY_SHADER)
+	_sky_mat.set_shader_parameter("nebula", 1.0 if m.id in [MapDef.Id.AXIS, MapDef.Id.COLONY_RUINS] else 0.0)
 	apply_time_of_day(m.time_of_day)
 
 
@@ -1288,30 +1288,7 @@ func apply_time_of_day(tod: TimeOfDay) -> void:
 		return
 	time_of_day = tod
 	if _sky_mat != null:
-		_sky_mat.set_shader_parameter("zenith", tod.sky_zenith)
-		_sky_mat.set_shader_parameter("horizon", tod.sky_horizon)
-		_sky_mat.set_shader_parameter("ground", tod.sky_ground)
-		_sky_mat.set_shader_parameter("horizon_power", tod.sky_horizon_power)
-		# ---- 地平线以下的过渡宽度（剧情模式轮 B2 新提上来的一行）----
-		#
-		# ⚠️ 它原来**只活在 shader 里**（`sky.gdshader` 的 `uniform float ground_blend = 0.18`），
-		# 十个 sky uniform 里没有它 —— 也就是**没有任何时段能调**。
-		# 夜里 0.18 够用（`night()` 的 `sky_ground` 本来就接近黑），
-		# 但轨道图要靠它把**地球临边**做成一条有厚度的亮带（见 `TimeOfDay.space()`）。
-		# `TimeOfDay.ground_blend` 的默认值**就是 0.18** ⇒ 拿默认值灌回去与从前逐位相同。
-		_sky_mat.set_shader_parameter("ground_blend", tod.ground_blend)
-		_sky_mat.set_shader_parameter("star_amount", tod.star_amount)
-		_sky_mat.set_shader_parameter("star_brightness", tod.star_brightness)
-		_sky_mat.set_shader_parameter("atmosphere", 0.0 if tod.preset == TimeOfDay.Preset.SPACE else 1.0)
-		_sky_mat.set_shader_parameter("star_coverage", tod.star_coverage)
-		_sky_mat.set_shader_parameter("haze_strength", tod.sky_haze)
-		_sky_mat.set_shader_parameter("scatter_strength", tod.sky_scatter_strength)
-		_sky_mat.set_shader_parameter("scatter_power", tod.sky_scatter_power)
-		_sky_mat.set_shader_parameter("scatter_color", tod.sun_color)
-		_sky_mat.set_shader_parameter("disc_amount", tod.disc_amount)
-		_sky_mat.set_shader_parameter("disc_color", tod.disc_color)
-		_sky_mat.set_shader_parameter("disc_size", tod.disc_size)
-		_sky_mat.set_shader_parameter("disc_halo", tod.disc_halo)
+		apply_sky(_sky_mat, tod)
 
 	if sun != null:
 		sun.light_color = tod.sun_color
@@ -1454,7 +1431,7 @@ func _push_anim_time() -> void:
 	if _ocean_mat != null:
 		_ocean_mat.set_shader_parameter("wave_time", _anim_time)
 	if _sky_mat != null:
-		_sky_mat.set_shader_parameter("sky_time", _anim_time)
+		RenderingServer.global_shader_parameter_set(&"sky_clock", _anim_time)
 
 
 ## 把动画时钟**钉死**在某一秒（供 `tests/pixprobe` 用；游戏里不会调用）。
@@ -1484,17 +1461,53 @@ static func celestial_dir(rotation_deg: Vector3) -> Vector3:
 	return d.normalized() if d.length_squared() > 0.000001 else Vector3.UP
 
 
+## Everything the sky shader takes from a time of day, except the direction of the disc.
+static func apply_sky(mat: ShaderMaterial, tod: TimeOfDay) -> void:
+	mat.set_shader_parameter("zenith", tod.sky_zenith)
+	mat.set_shader_parameter("horizon", tod.sky_horizon)
+	mat.set_shader_parameter("ground", tod.sky_ground)
+	mat.set_shader_parameter("horizon_power", tod.sky_horizon_power)
+	# ---- 地平线以下的过渡宽度（剧情模式轮 B2 新提上来的一行）----
+	#
+	# ⚠️ 它原来**只活在 shader 里**（`sky.gdshader` 的 `uniform float ground_blend = 0.18`），
+	# 十个 sky uniform 里没有它 —— 也就是**没有任何时段能调**。
+	# 夜里 0.18 够用（`night()` 的 `sky_ground` 本来就接近黑），
+	# 但轨道图要靠它把**地球临边**做成一条有厚度的亮带（见 `TimeOfDay.space()`）。
+	# `TimeOfDay.ground_blend` 的默认值**就是 0.18** ⇒ 拿默认值灌回去与从前逐位相同。
+	mat.set_shader_parameter("ground_blend", tod.ground_blend)
+	mat.set_shader_parameter("star_amount", tod.star_amount)
+	mat.set_shader_parameter("star_brightness", tod.star_brightness)
+	mat.set_shader_parameter("atmosphere", 0.0 if tod.preset == TimeOfDay.Preset.SPACE else 1.0)
+	mat.set_shader_parameter("star_coverage", tod.star_coverage)
+	mat.set_shader_parameter("haze_strength", tod.sky_haze)
+	mat.set_shader_parameter("scatter_strength", tod.sky_scatter_strength)
+	mat.set_shader_parameter("scatter_power", tod.sky_scatter_power)
+	mat.set_shader_parameter("scatter_color", tod.sun_color)
+	mat.set_shader_parameter("disc_amount", tod.disc_amount)
+	mat.set_shader_parameter("disc_color", tod.disc_color)
+	mat.set_shader_parameter("disc_size", tod.disc_size)
+	mat.set_shader_parameter("disc_halo", tod.disc_halo)
+	mat.set_shader_parameter("moon", 1.0 if tod.preset == TimeOfDay.Preset.NIGHT else 0.0)
+	mat.set_shader_parameter("cirrus", tod.sky_cirrus)
+
+
+## The sky material with its star, Moon and cirrus maps (also used by the sortie cutscene).
+static func new_sky_material() -> ShaderMaterial:
+	var mat := ShaderMaterial.new()
+	mat.shader = load(SKY_SHADER)
+	for map_name: String in ["star_table", "moon_map", "cirrus_map"]:
+		mat.set_shader_parameter(map_name, load("res://assets/sky/%s.%s" % [map_name.trim_suffix("_map"), "png" if map_name in ["star_table", "moon_map"] else "jpg"]))
+	return mat
+
+
 func _build_environment() -> void:
 	var env := Environment.new()
 	env.background_mode = Environment.BG_SKY
 
 	# 天空改用自定义 sky shader（要画星星和月亮，ProceduralSkyMaterial 画不了）
 	var sky := Sky.new()
-	var sky_mat := ShaderMaterial.new()
-	if ResourceLoader.exists(SKY_SHADER):
-		sky_mat.shader = load(SKY_SHADER)
-	_sky_mat = sky_mat
-	sky.sky_material = sky_mat
+	_sky_mat = new_sky_material()
+	sky.sky_material = _sky_mat
 	env.sky = sky
 
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY

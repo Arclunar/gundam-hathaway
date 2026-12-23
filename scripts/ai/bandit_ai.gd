@@ -1177,7 +1177,7 @@ func _check_discard() -> void:
 			Difficulty.TRIGGER_HP_BELOW:
 				fire = hp_ratio() <= float(rule.get("threshold", 0.0))
 			Difficulty.TRIGGER_FIRST_LOCKED:
-				fire = _is_locked_by_player()
+				fire = hp_ratio() < 1.0 # the lock is visual and silent: the first hit is what it notices
 		if fire:
 			if i < _discard_rule_used.size():
 				_discard_rule_used[i] = true
@@ -1306,7 +1306,7 @@ func _drive_throttle(dist: float) -> void:
 ## 想要盾就一直调 `raise_shield()`，它自己会在冷却/已举时拒绝。
 ## 不要直接写 `shield_up` —— 那样会绕过计时器，盾永远不落。
 func _drive_shield(dist: float) -> void:
-	var want := (dist < 1600.0 and _is_locked_by_player()) or hp_ratio() < 0.25
+	var want := (dist < 1600.0 and not incoming_missiles().is_empty()) or hp_ratio() < 0.25
 	if _boss.enabled(self) and profile.shield_reduction>0:want=want or _boss.evading(self)
 	if want:
 		raise_shield()
@@ -1316,8 +1316,7 @@ func _drive_flares(delta: float) -> void:
 	if _flare_timer > 0.0:
 		return
 	var incoming := incoming_missiles().size()
-	var locked := _is_locked_by_player()
-	if incoming <= 0 and not locked:
+	if incoming <= 0:
 		return
 	var md := 0.45
 	if difficulty != null:
@@ -1352,17 +1351,8 @@ func _drive_flares(delta: float) -> void:
 # ------------------------------------------------------------ 态势感知
 
 func _is_threatened() -> bool:
-	return not incoming_missiles().is_empty() or _is_locked_by_player()
-
-
-func _is_locked_by_player() -> bool:
-	var p := Game.player
-	if p == null or not is_instance_valid(p):
-		return false
-	var l = p.get("lock")
-	if l is LockOnSystem:
-		return (l as LockOnSystem).target == self and (l as LockOnSystem).locked
-	return false
+	# The player's lock is visual (camera + fire control), no radar: nothing to warn the target. It reacts to what it sees.
+	return not incoming_missiles().is_empty()
 
 
 func state_name() -> String:

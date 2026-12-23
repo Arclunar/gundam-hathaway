@@ -1440,9 +1440,16 @@ func break_off(by_break := true) -> Array:
 var _cockpit_hidden := false
 
 ## Keep the world/physics platform active; only its imported exterior and thrust are hidden.
+## Writes only on a change (or a rebuilt model): called every frame, and the far-board LOD hides _model while far -
+## re-showing it each frame made both of them re-propagate visibility through ~690 meshes (36 suits: ~5 ms a frame).
+var _synced_model_id := 0
 func sync_cockpit_visibility(hidden: bool) -> void:
-	_cockpit_hidden = hidden and is_ridden()
-	if is_instance_valid(_model): _model.visible = not _cockpit_hidden
+	var now_hidden := hidden and is_ridden()
+	var model_id := _model.get_instance_id() if is_instance_valid(_model) else 0
+	if now_hidden == _cockpit_hidden and model_id == _synced_model_id: return
+	_synced_model_id = model_id
+	_cockpit_hidden = now_hidden
+	if is_instance_valid(_model) and not (_model.top_level and not _model.visible): _model.visible = not _cockpit_hidden # top_level + hidden = parked by the far-board LOD
 	var thrust := get_node_or_null("PedalPropulsion") as Node3D
 	if is_instance_valid(thrust): thrust.visible = not _cockpit_hidden
 
