@@ -10,7 +10,7 @@
 
 保留可选择的 Classic 操控和现有游戏内容。新增可运行的 Simulation Control 模式、Flight Lab、Weapon Lab、Interaction Lab，交付代码、自动化测试与原版回归报告、键位说明、参数调优说明、实际运行截图或录像、架构说明及后续 AI 接入接口。
 
-以单台柯西＋单环境为开发基底，不必进入完整游戏菜单即可启动测试。已有入口 [xi_test.cmd](../../xi_test.cmd) 和 [xi_testbed.tscn](../../scenes/xi_testbed.tscn) 作为整合起点。保留正在开发的单屏驾驶舱和双屏中央触控屏功能，使驾驶、射击与座舱可以联合验收。
+以单台柯西＋单环境为开发基底，不必进入完整游戏菜单即可启动测试。已有入口 [xi_test.cmd](../../launch_test/xi_test.cmd) 和 [xi_testbed.tscn](../../scenes/xi_testbed.tscn) 作为整合起点。保留正在开发的单屏驾驶舱和双屏中央触控屏功能，使驾驶、射击与座舱可以联合验收。
 
 最优先的射击问题：光束必须从当前可见枪械的实际枪口发出，并沿实际枪口方向传播，不能从相机、机体中心、缓存的错误位置或脱离枪管的方向凭空出现。
 
@@ -179,4 +179,4 @@ V0.1 以模式路由、新驾驶和可测基底为第一交付；V0.2 整合武�
 - [ ] 实现并验证 V0.2。
 - [ ] 独立 QA、联合验收及问题修复闭环。
 
-相关文档：[项目完整说明](../../docs/PROJECT_README.md)、[开发 TODO](../../docs/TODO.md)、[高保真机甲驾驶与物理损伤模拟器](../../docs/高保真机甲驾驶与物理损伤模拟器.md)、[驾驶舱验收约定](../../docs/CKP-001_acceptance.md)。
+相关文档：[项目完整说明](../../docs/backup/PROJECT_README.md)、[开发 TODO](../../docs/TODO.md)、[高保真机甲驾驶与物理损伤模拟器](../../docs/design/高保真机甲驾驶与物理损伤模拟器.md)、[驾驶舱验收约定](../../docs/backup/CKP-001_acceptance.md)。

@@ -2,7 +2,7 @@
 
 状态：**调研基线 / 驾驶舱实现已获授权**。记录日期：2026-12-03（Asia/Shanghai）。
 
-本文件保留初始调研与参考依据。用户后续已授权按 [需求文档](高保真机甲驾驶与物理损伤模拟器.md) 先实现驾驶舱，当前任务为 CKP-001；下面的历史“暂不实现”描述记录初稿阶段，不再作为阻止该任务的约束。电影细节仍须通过参考镜头验证。任务入口见 [TODO](TODO.md#cinema-cockpit)。
+本文件保留初始调研与参考依据。用户后续已授权按 [需求文档](高保真机甲驾驶与物理损伤模拟器.md) 先实现驾驶舱，当前任务为 CKP-001；下面的历史“暂不实现”描述记录初稿阶段，不再作为阻止该任务的约束。电影细节仍须通过参考镜头验证。任务入口见 [TODO](../TODO.md#cinema-cockpit)。
 
 ## 1. 需求与范围
 
@@ -35,9 +35,9 @@
 
 本地和远端当前一致，因而本地源码可用于本次原工程分析；以后开发前须重新检查提交与差异。
 
-根目录 [README](PROJECT_README.md) 与 [HANDOFF](HANDOFF.md) 包含大量旧快照，不能把其中机体数量、测试条数、键位和功能描述当成当前事实。
+根目录 [README](../backup/PROJECT_README.md) 与 [HANDOFF](../backup/HANDOFF.md) 包含大量旧快照，不能把其中机体数量、测试条数、键位和功能描述当成当前事实。
 
-特别是 [仪表盘相机跟随修订](DESIGN-2026-10-08-仪表盘相机跟随修订.md) 明确规定仪表随镜头贴屏，现代码也保留这一路线。**本次用户提出的真实三维舱内观察目标与该旧方案不同**：未来电影院式驾驶舱需要舱内固定的实体仪表。旧文档保留为历史记录；本文件只登记新的目标，不在本阶段更改旧行为。
+特别是 [仪表盘相机跟随修订](../backup/DESIGN-2026-10-08-仪表盘相机跟随修订.md) 明确规定仪表随镜头贴屏，现代码也保留这一路线。**本次用户提出的真实三维舱内观察目标与该旧方案不同**：未来电影院式驾驶舱需要舱内固定的实体仪表。旧文档保留为历史记录；本文件只登记新的目标，不在本阶段更改旧行为。
 
 ## 3. 参考资料核验与证据等级
 
@@ -87,19 +87,19 @@
 
 | 系统 | 当前入口与事实 | 可复用部分 | 与目标的差距 |
 |---|---|---|---|
-| 第一人称相机 | [chase_camera.gd](../scripts/flight/chase_camera.gd)：`_fpv_eye_local()` 从 `rig_anchor("head")` 加偏移取得眼位；`head_look_basis()` 组合独立头部朝向 | 视角切换、眼位接口、环视状态、失焦释放、平滑回正 | 头部锚点不是已校准的驾驶员座椅眼位；缺少完整颈部/座椅空间定义 |
+| 第一人称相机 | [chase_camera.gd](../../scripts/flight/chase_camera.gd)：`_fpv_eye_local()` 从 `rig_anchor("head")` 加偏移取得眼位；`head_look_basis()` 组合独立头部朝向 | 视角切换、眼位接口、环视状态、失焦释放、平滑回正 | 头部锚点不是已校准的驾驶员座椅眼位；缺少完整颈部/座椅空间定义 |
 | 独立环视 | 同文件 `set_head_look_active()` / `add_head_look()`；偏航绕回，俯仰限 ±89.5°；松开指数回正 | 保留与飞行/常规鼠标准星分开的输入路径 | 需验证持续自由观察、回中策略与未来舱体遮挡；不能把转头写成机头转向 |
-| 球面显示层 | [cockpit_panorama.gd](../scripts/ui/cockpit_panorama.gd)：透明独立 World3D、透视 Camera3D、程序球面线片；`RADIUS=10.0` | 现有标线生成、机体家族配色、世界姿态导轨 | 当前是透明图形覆盖，并非把实时外景投到真实显示内壁；10 是覆盖层尺度，不是电影半径 |
+| 球面显示层 | [cockpit_panorama.gd](../../scripts/ui/cockpit_panorama.gd)：透明独立 World3D、透视 Camera3D、程序球面线片；`RADIUS=10.0` | 现有标线生成、机体家族配色、世界姿态导轨 | 当前是透明图形覆盖，并非把实时外景投到真实显示内壁；10 是覆盖层尺度，不是电影半径 |
 | 球面坐标 | `sync()` 将 `eye.basis` 设为游戏相机朝向，又令 `body.basis=eye.basis*Basis(...,cabin_roll)` | 已有相机同步与姿态导轨分离 | 当前壳体图形随相机组织；不能仅凭历史文档“机体系”措辞认定它已是固定舱体中的球面 |
-| 三联实体仪表 | [cockpit_3d.gd](../scripts/ui/cockpit_3d.gd)：独立透明 World3D，正交相机，按视口像素布局生成外壳、斜框、支架、屏面 | 几何生成、屏面分区、材质与局部灯光 | 是三维几何的贴屏合成；转头时仪表不会自然离开视野，尺寸也不是人体尺度 |
-| 仪表内容链路 | `cockpit_3d` 实例化 [zorin_cockpit_surface.gd](../scripts/ui/zorin_cockpit_surface.gd)，经 [gp03_cockpit_surface.gd](../scripts/ui/gp03_cockpit_surface.gd) 继承 [cockpit_surface.gd](../scripts/ui/cockpit_surface.gd)，柯西走基类绘制 | 中屏雷达/状态/地形页、推力/滚转、现有机体线稿；屏面为只读绘制 | 已有状态联动，不能重复造假数据；未来需从 HUD 继承链中整理只读展示边界 |
+| 三联实体仪表 | [cockpit_3d.gd](../../scripts/ui/cockpit_3d.gd)：独立透明 World3D，正交相机，按视口像素布局生成外壳、斜框、支架、屏面 | 几何生成、屏面分区、材质与局部灯光 | 是三维几何的贴屏合成；转头时仪表不会自然离开视野，尺寸也不是人体尺度 |
+| 仪表内容链路 | `cockpit_3d` 实例化 [zorin_cockpit_surface.gd](../../scripts/ui/zorin_cockpit_surface.gd)，经 [gp03_cockpit_surface.gd](../../scripts/ui/gp03_cockpit_surface.gd) 继承 [cockpit_surface.gd](../../scripts/ui/cockpit_surface.gd)，柯西走基类绘制 | 中屏雷达/状态/地形页、推力/滚转、现有机体线稿；屏面为只读绘制 | 已有状态联动，不能重复造假数据；未来需从 HUD 继承链中整理只读展示边界 |
 | 仪表刷新 | `INSTRUMENT_HZ=30.0`；隐藏关闭视口更新；全周天层逐帧同步 | 已有刷新预算 | 新舱体不能为每块屏各复制外部世界渲染；姿态/视线需保持逐帧响应 |
-| HUD/武器标记 | [hud.gd](../scripts/ui/hud.gd)、[cockpit_readouts.gd](../scripts/ui/cockpit_readouts.gd)：准星、锁定、速度/海拔、耐久、力场、武器等 | 真实读数与世界目标投影 | 多处仍是二维投影；要逐项决定舱固定、球面固定、世界固定或虚像深度 |
-| 舱体资产 | 柯西当前路径由 `cockpit_3d` 构建仪表，未见该路径装配完整座椅、操纵杆和舱内实体壳体 | 已有仪表模型与 [cockpit_states](../assets/cockpit_states) 图像/资源 | 完整内饰及驾驶员身体仍须进一步资产审计；不能把未接入等同于仓库绝对没有任何可用资产 |
-| 飞行 | [flight_model.gd](../scripts/flight/flight_model.gd)、[flight_body.gd](../scripts/flight/flight_body.gd)、[player_controller.gd](../scripts/flight/player_controller.gd) | 姿态与速度矢量分离、油门/推进/悬停、输入、碰撞与状态 | 现有为街机模型；本阶段不重写气动，也不虚构 DCS 级真实飞行参数 |
-| 柯西动画 | [suit_profile.gd](../scripts/data/suit_profile.gd)、[xi_movie_motion.gd](../scripts/flight/xi_movie_motion.gd)、[form_weld.gd](../scripts/flight/form_weld.gd)、[model_anim_fsm.gd](../scripts/flight/model_anim_fsm.gd) | `form_on` 曲线、`Movie_` 骨轨、形态混合、已绑定的柯西资产及尾部动作 | 舱内座椅/操纵杆动作未由这些外部动画自动保证；不可照搬外部机体骨骼位移到驾驶员头部 |
-| 渲染 | [world_builder.gd](../scripts/world/world_builder.gd)、[settings.gd](../scripts/autoload/settings.gd)、[cel_post.gdshader](../shaders/cel_post.gdshader) | ACES、时段/雾/辉光、云海夜景、质量档与动态效果 | 独立仪表世界照明与外部世界分离；屏面 [cockpit_display.gdshader](../shaders/cockpit_display.gdshader) 为 unshaded，不能默认已有屏幕照亮座椅的效果 |
-| 启动/出击/音频 | [boot.gd](../scripts/boot.gd)、[sortie_director.gd](../scripts/cinematics/sortie_director.gd)、[audio_director.gd](../scripts/audio/audio_director.gd) | 分段加载、出击演出、音频总线/3D 播放、系统告警 | 程序加载完成不是电影中的座舱启动；需以真实事件驱动显示、机械动作与声音的共同时间线 |
+| HUD/武器标记 | [hud.gd](../../scripts/ui/hud.gd)、[cockpit_readouts.gd](../../scripts/ui/cockpit_readouts.gd)：准星、锁定、速度/海拔、耐久、力场、武器等 | 真实读数与世界目标投影 | 多处仍是二维投影；要逐项决定舱固定、球面固定、世界固定或虚像深度 |
+| 舱体资产 | 柯西当前路径由 `cockpit_3d` 构建仪表，未见该路径装配完整座椅、操纵杆和舱内实体壳体 | 已有仪表模型与 [cockpit_states](../../assets/cockpit_states) 图像/资源 | 完整内饰及驾驶员身体仍须进一步资产审计；不能把未接入等同于仓库绝对没有任何可用资产 |
+| 飞行 | [flight_model.gd](../../scripts/flight/flight_model.gd)、[flight_body.gd](../../scripts/flight/flight_body.gd)、[player_controller.gd](../../scripts/flight/player_controller.gd) | 姿态与速度矢量分离、油门/推进/悬停、输入、碰撞与状态 | 现有为街机模型；本阶段不重写气动，也不虚构 DCS 级真实飞行参数 |
+| 柯西动画 | [suit_profile.gd](../../scripts/data/suit_profile.gd)、[xi_movie_motion.gd](../../scripts/flight/xi_movie_motion.gd)、[form_weld.gd](../../scripts/flight/form_weld.gd)、[model_anim_fsm.gd](../../scripts/flight/model_anim_fsm.gd) | `form_on` 曲线、`Movie_` 骨轨、形态混合、已绑定的柯西资产及尾部动作 | 舱内座椅/操纵杆动作未由这些外部动画自动保证；不可照搬外部机体骨骼位移到驾驶员头部 |
+| 渲染 | [world_builder.gd](../../scripts/world/world_builder.gd)、[settings.gd](../../scripts/autoload/settings.gd)、[cel_post.gdshader](../../shaders/cel_post.gdshader) | ACES、时段/雾/辉光、云海夜景、质量档与动态效果 | 独立仪表世界照明与外部世界分离；屏面 [cockpit_display.gdshader](../../shaders/cockpit_display.gdshader) 为 unshaded，不能默认已有屏幕照亮座椅的效果 |
+| 启动/出击/音频 | [boot.gd](../../scripts/boot.gd)、[sortie_director.gd](../../scripts/cinematics/sortie_director.gd)、[audio_director.gd](../../scripts/audio/audio_director.gd) | 分段加载、出击演出、音频总线/3D 播放、系统告警 | 程序加载完成不是电影中的座舱启动；需以真实事件驱动显示、机械动作与声音的共同时间线 |
 
 ## 5. 空间建模与投影研究路线
 
@@ -170,7 +170,7 @@ CGWORLD 网页图片不是最终调色标准；最终使用剧场版实际画面
 
 ## 8. 分阶段 TODO 与完成条件
 
-全部待实施事项统一登记在 [docs/TODO.md](TODO.md)。顺序如下：
+全部待实施事项统一登记在 [docs/TODO.md](../TODO.md)。顺序如下：
 
 | 阶段 | 工作 | 进入下一阶段的条件 |
 |---|---|---|

@@ -2,7 +2,7 @@
 
 ## 快速进入
 
-双击 [柯西 Custom](../../xi_test_combat_custom.cmd)，敌机数量、机型、地图和踏板均按回车。默认在太平洋遇到 2 台古斯塔夫 00，编为一组。也可从[佩涅罗佩 Custom](../../penelope_test_combat_custom.cmd) 或[古斯塔夫 Custom](../../gustav_test_combat_custom.cmd)进入。古斯塔夫玩家入口仍默认对战梅萨，要看敌方共板，手动选 2 台、GUSTAV00 和太平洋。
+双击 [柯西 Custom](../../launch_test/xi_test_combat_custom.cmd)，敌机数量、机型、地图和踏板均按回车。默认在太平洋遇到 2 台古斯塔夫 00，编为一组。也可从[佩涅罗佩 Custom](../../launch_test/penelope_test_combat_custom.cmd) 或[古斯塔夫 Custom](../../launch_test/gustav_test_combat_custom.cmd)进入。古斯塔夫玩家入口仍默认对战梅萨，要看敌方共板，手动选 2 台、GUSTAV00 和太平洋。
 
 选择 GUSTAV00 时，地图之后先选「古斯塔夫小队协作」（两台及以上），再选「古斯塔夫敌机踏板」（一台及以上）。两项独立。协作默认开启，选择 2 / OFF 可保留相同的踏板设置对比单机决策。数量只统计机体。
 

@@ -17,7 +17,7 @@
 
 ## 功能核对
 
-在[柯西 Custom](../../xi_test_combat_custom.cmd)的 Simulation 模式按 F1 进入舱内，中键环视，F9 开双屏。主屏保留期望和实际准星。副屏只显示中央仪表，圆表对应推力与滚转，底部保留原操作。依次点 RADAR、SUIT、TERRAIN，核对内容、选中反馈与读数。再按 F9 退出，检查单屏中控仍可用 F11 切换。详见[操作手册](../XI_PLAYTEST_GUIDE.md)。
+在[柯西 Custom](../../launch_test/xi_test_combat_custom.cmd)的 Simulation 模式按 F1 进入舱内，中键环视，F9 开双屏。主屏保留期望和实际准星。副屏只显示中央仪表，圆表对应推力与滚转，底部保留原操作。依次点 RADAR、SUIT、TERRAIN，核对内容、选中反馈与读数。再按 F9 退出，检查单屏中控仍可用 F11 切换。详见[操作手册](../XI_PLAYTEST_GUIDE.md)。
 
 画面验收区分电影中的可见形状与游戏额外需要的触控标签、实时读数和操作反馈。电影中的字幕、人物、固定读数和爆炸画面不作为常驻画面。
 
