@@ -49,6 +49,8 @@ var pose_overrides: Dictionary = {}
 var motion_skeleton: Skeleton3D
 var motion_suit := -1
 var shot_rebase: Callable
+## Takes a runtime pose layer off the bones before a snapshot, or the layer is added twice during and after the blend.
+var before_snapshot: Callable
 
 func _motion_blend(action: String, blend: float) -> float:
 	if not is_instance_valid(motion_skeleton) or blend <= 0.0: return blend
@@ -58,6 +60,7 @@ func _motion_blend(action: String, blend: float) -> float:
 	else: blend = 0.22 if motion_suit == int(SuitProfile.Id.PENELOPE) else 0.18
 	# Freeze the evaluated pose, rather than letting the outgoing attack continue
 	# moving beneath the blend. This also works after a non-looping dash ends.
+	if before_snapshot.is_valid(): before_snapshot.call()
 	# The library is instance-local. Keep the binding and replace only pose values.
 	var library := player.get_animation_library(DEFAULT_LIBRARY)
 	var snapshot := library.get_animation("__ace_snapshot") if library.has_animation("__ace_snapshot") else null

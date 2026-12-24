@@ -120,24 +120,30 @@ func _setup() -> void:
 			for i in _spread:
 				_cruise_pos[i] = reference["p"][i]
 		anim.player.mixer_applied.connect(_apply)
+		anim.before_snapshot = _unwrite
 
 func _process(delta: float) -> void:
 	if skel == null or not is_instance_valid(skel) or delta <= 0.0: return
 	_w = smoothstep(0.0, 1.0, clampf(float(body.get("cruise_morph")), 0.0, 1.0))
 	if _w < 0.0001:
 		_k = 0.0; _lag = Vector3.ZERO; _lag_v = Vector3.ZERO
-		for i in _wrote_rot:
-			if skel.get_bone_pose_rotation(i).is_equal_approx(_wrote_rot[i]):
-				skel.set_bone_pose_rotation(i, _base_rot[i])
-		_wrote_rot.clear()
-		for i in _wrote_pos: # 退出巡航：动画不一定带 Thigh 位移轨，外移要自己还原
-			if skel.get_bone_pose_position(i).is_equal_approx(_wrote_pos[i]): skel.set_bone_pose_position(i, _base_pos[i])
-		_wrote_pos.clear()
+		_unwrite()
 		return
 	_k = 0.0
 	_lag = Vector3.ZERO
 	_lag_v = Vector3.ZERO
 	_apply()
+
+## 还原动画原值：退出巡航时用（动画不一定带 Thigh 位移轨）；切动作拍姿势快照前也要用，否则收腿会叠加两次（夹腿）。
+func _unwrite() -> void:
+	if skel == null or not is_instance_valid(skel): return
+	for i in _wrote_rot:
+		if skel.get_bone_pose_rotation(i).is_equal_approx(_wrote_rot[i]):
+			skel.set_bone_pose_rotation(i, _base_rot[i])
+	_wrote_rot.clear()
+	for i in _wrote_pos:
+		if skel.get_bone_pose_position(i).is_equal_approx(_wrote_pos[i]): skel.set_bone_pose_position(i, _base_pos[i])
+	_wrote_pos.clear()
 
 func _apply() -> void:
 	if skel == null or not is_instance_valid(skel) or _w < 0.0001: return
