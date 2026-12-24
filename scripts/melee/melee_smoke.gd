@@ -68,6 +68,7 @@ func run(testbed) -> void:
 	var a_big: bool = sys.is_big(a)
 	var b_big: bool = sys.is_big(b)
 	print("MELEE_SMOKE %s vs %s" % [a.profile.display_name, b.profile.display_name])
+	if a_big != b_big: (b if a_big else a).invincible = true # a hit would destroy it: tried last, in 9
 	sys.rng.seed = 7
 	sys.refused.connect(func(u, text): print("    refused %s: %s" % [u.name, text]))
 	sys.missed.connect(func(u):
@@ -78,7 +79,7 @@ func run(testbed) -> void:
 	pa.tap = true
 	check(await until(func(): return fb.state == S.KNOCK), "unanswered dash hits")
 	var share: float = sys.DMG_SAME if a_big == b_big else (sys.DMG_BIG_TO_SMALL if a_big else sys.DMG_SMALL_TO_BIG)
-	check(absf(b.hp - 1000.0 * (1.0 - share)) < 1.0, "damage %.0f of 1000 (hp %.1f)" % [1000.0 * share, b.hp])
+	if not b.invincible: check(absf(b.hp - 1000.0 * (1.0 - share)) < 1.0, "damage %.0f of 1000 (hp %.1f)" % [1000.0 * share, b.hp])
 	var d0: float = a.global_position.distance_to(b.global_position)
 	await until(func(): return fb.state == S.IDLE)
 	check(a.global_position.distance_to(b.global_position) > d0 + 100.0, "loser knocked back %.0f m" % (a.global_position.distance_to(b.global_position) - d0))
@@ -197,5 +198,12 @@ func run(testbed) -> void:
 	pb.tap = true
 	await until(func(): return fa.state != S.DASH and fa.state != S.IDLE, 3.0)
 	check(fa.state == S.BIND or (a_big != b_big and S.KNOCK in [fa.state, fb.state]), "head-on dashes clash (%s / %s)" % [S.keys()[fa.state], S.keys()[fb.state]])
+	# 9 a big suit's hit destroys a small one, full hull and shield up
+	if a_big and not b_big:
+		await stage()
+		b.invincible = false
+		b.shield_up = true
+		pa.tap = true
+		check(await until(func(): return not is_instance_valid(b) or not b.alive), "a big suit's hit destroys the small one")
 	print("MELEE_SMOKE_RESULT %s (%d failed)" % ["OK" if bad == 0 else "FAIL", bad])
 	lab.get_tree().quit(1 if bad else 0)

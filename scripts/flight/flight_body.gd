@@ -5970,6 +5970,9 @@ func take_damage(amount: float, source: Node3D, damage_type := Damage.Type.RAM) 
 
 	if damage_type == Damage.Type.SABER and source is FlightBody:
 		source.combat_buffs.melee_hit(source,self)
+		if not invincible and MeleeSystem.fells(source, self): # whatever hull, I-field, shield or board it has left
+			destroy(source)
+			return
 	if has_pedal() and combat_buffs.kick_left <= 0.0:
 		_route_damage_through_pedal(amount, source, damage_type)
 		return

@@ -251,6 +251,9 @@ func _ready() -> void:
 	_spawn_player()
 	if Replay.mode == "play": Replay.current.begin_movie()
 	await _frames(10)
+	# PERF-006: a suit model's fist is measured at its first enlisting, ~100 ms each: here, not two seconds into the fight
+	var melee_front = immersive_env.get_node_or_null("MeleeFront") if is_instance_valid(immersive_env) else null
+	if melee_front != null: melee_front._enlist(1000)
 	if loading != null: loading.queue_free()
 	if not is_instance_valid(player) or not is_instance_valid(hud.player) or chase.target != player or (simulation_mode and not player.simulation_ready):
 		banner.text = "启动失败：玩家、相机或 HUD 初始化失败，请查看 Godot 日志。"

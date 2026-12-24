@@ -50,7 +50,7 @@ const BIG_BIND_S := 1.0
 const SMALL_BIND_S := 1.6 # small attacks big and is parried: it must break off within this time
 ## Damage as a share of the loser's hull.
 const DMG_SAME := 0.20
-const DMG_BIG_TO_SMALL := 0.45
+const DMG_BIG_TO_SMALL := 0.45 # only felt by an invincible suit, the others are destroyed: fells()
 const DMG_SMALL_TO_BIG := 0.10
 const LOW_M := 90.0 # AI suits do not sink below this during an exchange
 
@@ -184,6 +184,10 @@ func fighter(unit) -> Fighter:
 
 static func is_big(unit) -> bool:
 	return unit.profile.id in [SuitProfile.Id.XI, SuitProfile.Id.XI_FINAL, SuitProfile.Id.PENELOPE, SuitProfile.Id.ARIZEUS]
+
+## 12-24 user: a big suit's melee hit always destroys one of these (FlightBody.take_damage).
+static func fells(attacker, victim) -> bool:
+	return is_big(attacker) and victim.profile.id in [SuitProfile.Id.GUSTAV00, SuitProfile.Id.MESSER_M01, SuitProfile.Id.MESSER_CMD, SuitProfile.Id.MESSER_F01]
 
 static func girth(unit) -> float:
 	for c in unit.get_children():
