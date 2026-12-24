@@ -6528,8 +6528,8 @@ func _begin_crash() -> void:
 	var effects := _wreck_fx_parent()
 	if effects != null:
 		if wreck_show and _felled == Vector3.ZERO: FX.hit_burst(effects, global_position, 1.0) # would hide the burning cut
-		WreckTrail.new().start(effects, hull_radius(), self)
-		if _felled != Vector3.ZERO: preload("res://scripts/melee/cut_fire.gd").start(effects, self, _felled_stroke, _felled, profile.target_height)
+		if _felled == Vector3.ZERO: WreckTrail.new().start(effects, hull_radius(), self)
+		else: preload("res://scripts/melee/cut_fire.gd").start(effects, self, _felled_stroke, _felled, profile.target_height)
 
 func _tick_crash(delta: float) -> void:
 	_crash_left -= delta

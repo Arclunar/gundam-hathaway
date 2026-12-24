@@ -165,6 +165,7 @@ func drop(f: Fighter) -> void:
 ## Draws the blade, the clash light and its sparks once, far ahead, so the first real clash does not stutter.
 func warm_up(parent: Node3D, at: Vector3) -> void:
 	preload("res://scripts/melee/clash_glare.gd").spawn(parent, at, Color.WHITE, 1.0).feed(at, 1.0)
+	preload("res://scripts/melee/cut_fire.gd").warm_up(parent, at)
 	var blade: Node3D = preload("res://scripts/melee/beam_saber.gd").make(8.0, 0.0, Color.WHITE)
 	parent.add_child(blade)
 	blade.global_position = at
