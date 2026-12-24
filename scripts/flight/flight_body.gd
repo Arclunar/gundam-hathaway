@@ -5971,6 +5971,8 @@ func take_damage(amount: float, source: Node3D, damage_type := Damage.Type.RAM) 
 	if damage_type == Damage.Type.SABER and source is FlightBody:
 		source.combat_buffs.melee_hit(source,self)
 		if not invincible and MeleeSystem.fells(source, self): # whatever hull, I-field, shield or board it has left
+			_felled = (global_position - source.global_position).normalized()
+			_felled_stroke = MeleeSystem.stroke_of(source, _felled)
 			destroy(source)
 			return
 	if has_pedal() and combat_buffs.kick_left <= 0.0:
@@ -6495,6 +6497,13 @@ const CRASH_SEA_Y := 0.0
 var _crash_left := -1.0
 var _crash_vel := Vector3.ZERO
 var _crash_spin := Vector3.ZERO
+## 12-24 user: a suit cut down by a big one's saber sinks slowly, burning, and blows up 2 s later. Direction away from the
+## attacker, zero for every other death.
+var _felled := Vector3.ZERO
+var _felled_stroke := Vector3.RIGHT # which way the blade went through
+const FELLED_S := 2.0
+const FELLED_FALL := 35.0 # m/s
+const FELLED_PUSH := 45.0 # m/s, out of the attacker's way
 const WreckTrail := preload("res://scripts/world/wreck_trail.gd")
 
 func crashing() -> bool:
@@ -6511,16 +6520,21 @@ func _begin_crash() -> void:
 		_gustav_fall.bind(_model_skel)
 	_crash_left = CRASH_MAX_S
 	_wreck_timer = -1000.0 # no queue_free until the impact
-	_crash_vel = (fm.velocity if fm != null else velocity) * 0.6
+	_crash_vel = (fm.velocity if fm != null else velocity) * (0.6 if _felled == Vector3.ZERO else 1.0) + _felled * FELLED_PUSH
 	_crash_spin = Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1)).normalized() * randf_range(1.2, 2.4)
+	if _felled != Vector3.ZERO:
+		_crash_left = FELLED_S
+		_crash_spin *= 0.3
 	var effects := _wreck_fx_parent()
 	if effects != null:
-		if wreck_show: FX.hit_burst(effects, global_position, 1.0)
+		if wreck_show and _felled == Vector3.ZERO: FX.hit_burst(effects, global_position, 1.0) # would hide the burning cut
 		WreckTrail.new().start(effects, hull_radius(), self)
+		if _felled != Vector3.ZERO: preload("res://scripts/melee/cut_fire.gd").start(effects, self, _felled_stroke, _felled, profile.target_height)
 
 func _tick_crash(delta: float) -> void:
 	_crash_left -= delta
-	_crash_vel += Vector3.DOWN * CRASH_GRAVITY * delta
+	if _felled != Vector3.ZERO: _crash_vel = _crash_vel.lerp(Vector3.DOWN * FELLED_FALL, 1.0 - exp(-1.5 * delta)) # slows like the attacker's follow-through
+	else: _crash_vel += Vector3.DOWN * CRASH_GRAVITY * delta
 	var step := _crash_vel * delta
 	var q := PhysicsRayQueryParameters3D.create(global_position, global_position + step)
 	q.exclude = [get_rid()]
@@ -6577,9 +6591,9 @@ func destroy(killer: Node3D, reason := "") -> void:
 	_wreck_timer = 2.2
 	_end_saber()
 	# Missile inner ring (missile.gd sets kill_style "blast"): blown apart at once, no show.
-	var cookoff := _gustav_cookoff()
-	var blast: bool = cookoff or (wreck_show and str(get_meta("kill_style", "")) == "blast")
-	var fall: bool = not blast and (crash_fall or (wreck_show and randf() < preload("res://scripts/data/sim_tuning.gd").f("wreck.fall_chance", CRASH_FALL_CHANCE)))
+	var cookoff := _felled == Vector3.ZERO and _gustav_cookoff()
+	var blast: bool = cookoff or (_felled == Vector3.ZERO and wreck_show and str(get_meta("kill_style", "")) == "blast")
+	var fall: bool = not blast and (crash_fall or _felled != Vector3.ZERO or (wreck_show and randf() < preload("res://scripts/data/sim_tuning.gd").f("wreck.fall_chance", CRASH_FALL_CHANCE)))
 	if cookoff and _wreck_fx_parent() != null:
 		_cookoff = true
 		_hide_left = FX.wreck_airburst(_wreck_fx_parent(), self, hull_radius(), true)

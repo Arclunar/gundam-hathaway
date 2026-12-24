@@ -489,6 +489,28 @@ func _tick_stream(delta: float) -> void:
 	last_beam = {"tick": command.tick_id, "origin": origin, "point": result["point"], "collider": victim, "charge": 0.0, "mode": combat.mode, "kill": false}
 	combat.stream_tick(delta)
 
+## The rifle's charge glow; the loading warm-up makes one too (its material took ~17 ms at the first shot).
+static func charge_glow() -> Sprite3D:
+	var glow := Sprite3D.new()
+	glow.texture = XiBeam.MUZZLE_FLARE_NOSTAR
+	glow.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	glow.shaded = false
+	glow.no_depth_test = true # only lives for the 70 ms charge; keeps it in front of the own forearm
+	glow.render_priority = 1
+	if _charge_material == null:
+		var add := StandardMaterial3D.new() # additive + unclamped modulate (vertex colour carries it)
+		add.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		add.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		add.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		add.no_depth_test = true
+		add.render_priority = 1
+		add.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+		add.vertex_color_use_as_albedo = true
+		add.albedo_texture = XiBeam.MUZZLE_FLARE_NOSTAR
+		_charge_material = add
+	glow.material_override = _charge_material
+	return glow
+
 func _tick_beam(delta: float) -> void:
 	_tick_stream_hum(delta)
 	if combat.mode == Combat.Mode.STREAM and charge_left <= 0.0:
@@ -510,24 +532,7 @@ func _tick_beam(delta: float) -> void:
 		return
 	if is_instance_valid(projectile_container) and combat.authorize(muzzle_snapshot,command.tick_id):
 		charge_left = BEAM_CHARGE
-		_charge_sprite = Sprite3D.new()
-		_charge_sprite.texture = XiBeam.MUZZLE_FLARE_NOSTAR
-		_charge_sprite.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-		_charge_sprite.shaded = false
-		_charge_sprite.no_depth_test = true # only lives for the 70 ms charge; keeps it in front of the own forearm
-		_charge_sprite.render_priority = 1
-		if _charge_material == null:
-			var add := StandardMaterial3D.new() # additive + unclamped modulate (vertex colour carries it)
-			add.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-			add.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-			add.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-			add.no_depth_test = true
-			add.render_priority = 1
-			add.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-			add.vertex_color_use_as_albedo = true
-			add.albedo_texture = XiBeam.MUZZLE_FLARE_NOSTAR
-			_charge_material = add
-		_charge_sprite.material_override = _charge_material
+		_charge_sprite = charge_glow()
 		projectile_container.add_child(_charge_sprite)
 		_charge_sprite.global_position = muzzle_snapshot.transform.origin + muzzle_snapshot.forward * CHARGE_FORWARD
 		_charge_sprite.pixel_size = CHARGE_MAX_M * 0.3 / float(XiBeam.MUZZLE_FLARE_NOSTAR.get_width())

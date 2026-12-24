@@ -189,6 +189,17 @@ static func is_big(unit) -> bool:
 static func fells(attacker, victim) -> bool:
 	return is_big(attacker) and victim.profile.id in [SuitProfile.Id.GUSTAV00, SuitProfile.Id.MESSER_M01, SuitProfile.Id.MESSER_CMD, SuitProfile.Id.MESSER_F01]
 
+## Which way the attacker's blade goes through somebody straight ahead (world, unit length): from the windup to the
+## follow-through of its cut. A thrust goes in along `away`, every other cut across the hull.
+static func stroke_of(attacker, away: Vector3) -> Vector3:
+	var f = attacker.melee.fighter(attacker) if attacker.get("melee") != null else null
+	var name: String = f.cut if f != null else "diagonal"
+	var from: Dictionary = Moves.CUTS[name][0]
+	var to: Dictionary = Moves.CUTS[name][2]
+	var way: Vector3 = attacker.global_basis.orthonormalized() * (to.hand + to.blade - from.hand - from.blade)
+	if name == "thrust": return away
+	return (way - away * way.dot(away)).normalized()
+
 static func girth(unit) -> float:
 	for c in unit.get_children():
 		if c is CollisionShape3D and c.shape is CapsuleShape3D: return c.shape.radius
@@ -316,7 +327,8 @@ func steer(unit, delta: float) -> void:
 	else:
 		unit.ram_guard_left = maxf(unit.ram_guard_left, 0.3) # hulls this close touch; that is not a ramming attack
 		if not f.body: _hush(f)
-	if f.state not in [S.IDLE, S.KNOCK, S.MISS, S.BREAK, S.OPEN] and not _live(f.foe): _enter(f, S.IDLE)
+	# FOLLOW goes on when the hit destroyed the foe: cut short, the attacker kept its dash speed and flew into the wreck
+	if f.state not in [S.IDLE, S.FOLLOW, S.KNOCK, S.MISS, S.BREAK, S.OPEN] and not _live(f.foe): _enter(f, S.IDLE)
 	match f.state:
 		S.DASH: _dash(f, delta)
 		S.FOLLOW:

@@ -97,12 +97,14 @@ func _ready() -> void:
 	_cinematic_sky()
 	SmokeScreen.extra_block = blocks
 	tree_exiting.connect(func(): SmokeScreen.extra_block = Callable())
-	get_tree().create_timer(0.4, false).timeout.connect(_warm_gpu)
 
 ## 12-22 perf: the first explosion of a fight froze ~125 ms (GPU pipelines compile on first draw; the testbed's
 ## combat_warmup spawns its FX 20 km under the map, out of view, so it only pays the CPU side). Fire every combat /
-## city effect once, 8 km ahead inside the view: in the night storm it reads as a far-off flash.
-func _warm_gpu() -> void:
+## city effect once, 8 km ahead inside the view. PERF-007: called by the testbed under the loading screen (it used to run
+## in the first second of play, a 69 ms frame), and the materials are kept: Godot drops a compiled shader with the last
+## material using it, so the glass cost 22 ms again whenever none was left in the air.
+var _warm_materials: Array = []
+func warm_gpu() -> void:
 	var cam := get_viewport().get_camera_3d()
 	if cam == null or replaying(): return
 	var at := cam.global_position - cam.global_basis.z * 8000.0
@@ -120,6 +122,10 @@ func _warm_gpu() -> void:
 		root.add_child(_puffs(4, 1.0, 2.0, Vector3.UP, 1.0, 2.0, Color(1.0, 0.5, 0.2, 0.8), 0.0, 0.0, true))
 	if city != null: city.warm(at)
 	splash(at, 0.2)
+	FX.launch_flash(parent, at)
+	var glow := preload("res://scripts/simulation/xi_simulation_player.gd").charge_glow()
+	_fx_root(at, 1.0).add_child(glow)
+	for p: GPUParticles3D in find_children("*", "GPUParticles3D", true, false): _warm_materials.append_array([p.process_material, p.draw_pass_1, p.material_override])
 
 func replaying() -> bool:
 	return tb.Replay.mode == "play"

@@ -954,7 +954,7 @@ func _debris(at: Vector3, amount: int, speed: float, box: Vector3, life := 6.0, 
 	p.emitting = true
 	root.add_child(p)
 
-## GPU warm-up (immersive_env._warm_gpu): one of each city effect, far ahead in view.
+## GPU warm-up (immersive_env.warm_gpu): one of each city effect, far ahead in view.
 func warm(at: Vector3) -> void:
 	_dust(at, 4, 2.0, 3.0)
 	_glass(at, 4)

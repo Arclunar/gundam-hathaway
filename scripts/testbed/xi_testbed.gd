@@ -254,6 +254,12 @@ func _ready() -> void:
 	# PERF-006: a suit model's fist is measured at its first enlisting, ~100 ms each: here, not two seconds into the fight
 	var melee_front = immersive_env.get_node_or_null("MeleeFront") if is_instance_valid(immersive_env) else null
 	if melee_front != null: melee_front._enlist(1000)
+	# PERF-007: the same for the first missile (it asks every enemy for its hull radius) and the first drawn combat effects
+	for u in Game.units:
+		if is_instance_valid(u) and u.has_method("hull_radius"): u.hull_radius()
+	if is_instance_valid(immersive_env):
+		immersive_env.warm_gpu()
+		for i in 3: await get_tree().process_frame # drawn once behind the loading screen
 	if loading != null: loading.queue_free()
 	if not is_instance_valid(player) or not is_instance_valid(hud.player) or chase.target != player or (simulation_mode and not player.simulation_ready):
 		banner.text = "启动失败：玩家、相机或 HUD 初始化失败，请查看 Godot 日志。"
