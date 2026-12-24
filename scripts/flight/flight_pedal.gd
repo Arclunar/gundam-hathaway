@@ -365,6 +365,11 @@ const HP_RATIO := 0.62
 ## 而且它和"转向变钝 ×0.8"（`RIDE_TURN_MUL`）正好是一对**取舍**：
 ## 直线回速好、转弯差 ⇒ 逼出"它转弯吃亏的那几秒"这个可打的窗口。
 const RIDE_THROTTLE_RESPONSE := 1.45
+## 12-24 user: Simulation boards fly 2.5 times as fast (tuning pedal.speed_mult). 1 elsewhere: the campaign keeps the
+## ceiling explained above.
+var speed_mult := 1.0
+static func sim_speed_mult() -> float:
+	return preload("res://scripts/data/sim_tuning.gd").f("pedal.speed_mult", 2.5)
 ## 骑乘期间的转向折扣。
 ##
 ## 这是踏板的**代价**，也是"贴上去逼它脱板"能成立的原因：

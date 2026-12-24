@@ -3,7 +3,7 @@ extends Node
 ## The seed decides the garrison: squads of 6 Gustavs, each with its own name, leader and pilots (immersive_pilots.gd:
 ## every pilot has a file, hidden except in hints / the after-action report / the log, and a combat style from it):
 ##  - 守备中队 hold a district (one of them the objective); 巡逻中队 fly a route between districts
-##    (not every story has both); the 快速反应中队 waits at the inland base; maybe a second one;
+##    (not every story has both); the 快速反应中队 waits at the inland base with one or two more;
 ##    A wiped squad is replaced from the base after a while.
 ## The Penelope (Circe unit, on loan) is never announced: at a random moment she drops out of the clouds behind you,
 ## breaks off half-way through the fight and comes back later for the end.
@@ -39,6 +39,7 @@ const PEN_WAIT_S := 70.0 # then she waits for her chosen moment at most this lon
 const PEN_FIGHT_S := 110.0 # the first fight at most this long
 const CHOICE_S := 180.0
 const CHAPTER_GAP_S := 22.0
+const SPARE_S := Vector2(90.0, 150.0) # between the take-offs of the reserve squads
 const REFILL_S := Vector2(25.0, 45.0) # a wiped squad's replacement takes off after this
 
 ## A place on the panoramic screen (group cockpit_objective).
@@ -75,6 +76,7 @@ var _tick := 0.0
 var _collapsed_said := 0
 var _qrf_left := -1.0
 var _qrf2_left := -1.0
+var _spares := -1 # reserve squads still waiting for their turn
 var _last_beam_tick := -1
 var _destroyed_seen := 0
 var _log_path := ""
@@ -130,8 +132,10 @@ func _plan() -> void:
 			s.ri = 0
 		squads.append(s)
 	squads.append({"name": "「%s」快速反应中队" % names.pop_back(), "kind": "qrf", "slots": SQUAD, "units": [], "state": "reserve", "t": 0.0, "lost": 0, "post": BASE})
-	if opening.size() == 1 and rng.randf() < 0.6:
-		squads.append({"name": "「%s」快速反应中队" % names.pop_back(), "kind": "qrf2", "slots": SQUAD, "units": [], "state": "reserve", "t": 0.0, "lost": 0, "post": BASE + Vector3(1500, 0, -600)})
+	var spare := [Vector3(1500, 0, -600)] # 12-24 user: up to four squads, 24 Gustavs
+	if opening.size() == 1 and rng.randf() < 0.6: spare.append(Vector3(-1500, 0, -600))
+	for at in spare:
+		squads.append({"name": "「%s」快速反应中队" % names.pop_back(), "kind": "qrf2", "slots": SQUAD, "units": [], "state": "reserve", "t": 0.0, "lost": 0, "post": BASE + at})
 
 func _pick_buildings(t: Dictionary, n: int) -> Array:
 	var pool: Array = city.buildings.filter(func(b): return b.alive and (int(t.district) < 0 or b.district == int(t.district)) \
@@ -197,7 +201,7 @@ func _restart() -> void:
 	penelope_unit = null
 	pen = {}
 	_qrf_left = -1.0
-	_qrf2_left = -1.0
+	_spares = -1
 	_assigned = false
 	var again: bool = env.tb.player.get_instance_id() != _player_id
 	if again:
@@ -410,6 +414,7 @@ func _tick_flanks(delta: float) -> void:
 				s.t += delta
 				if (s.t > 90.0 or _center(s).distance_to(BASE) < 2500.0) and not _player_near(_center(s), WAKE_M): # in your sight they keep circling
 					s.state = "reserve"
+					s.sent_home = true
 					for u in s.units: if is_instance_valid(u) and u.alive: _park(u, true)
 			"inbound":
 				var p: Node3D = env.tb.player
@@ -419,9 +424,19 @@ func _tick_flanks(delta: float) -> void:
 	if _qrf_left > 0.0:
 		_qrf_left -= delta
 		if _qrf_left <= 0.0: _launch_qrf("qrf")
-	if _qrf2_left > 0.0:
-		_qrf2_left -= delta
-		if _qrf2_left <= 0.0: _launch_qrf("qrf2")
+	_tick_spare(delta)
+
+## Once the first reserve squad is out, however it was called, the ones still waiting follow one at a time.
+## A squad that was sent home stays there.
+func _tick_spare(delta: float) -> void:
+	if not squads.any(func(s): return s.kind == "qrf" and (s.state != "reserve" or s.has("sent_home"))): return
+	var waiting := squads.filter(func(s): return s.kind == "qrf2" and s.state == "reserve" and not s.has("sent_home"))
+	if waiting.size() != _spares: # the first is out, or one of these has just left: count from here
+		_spares = waiting.size()
+		_qrf2_left = rng.randf_range(SPARE_S.x, SPARE_S.y)
+	if waiting.is_empty(): return
+	_qrf2_left -= delta
+	if _qrf2_left <= 0.0: _launch(waiting[0])
 
 func _launch_qrf(kind: String) -> void:
 	for s in squads:
@@ -440,7 +455,7 @@ func _announce(s: Dictionary) -> void:
 func _fighting(s: Dictionary) -> bool:
 	return s.state not in ["reserve", "recalled"] and s.units.any(func(u): return is_instance_valid(u) and u.alive)
 
-## A squad whose wrecks are all gone is replaced in the same slots: at most three squads in the air, so the frame
+## A squad whose wrecks are all gone is replaced in the same slots: at most four squads in the air, so the frame
 ## cost stays that of the opening garrison however long the story runs.
 func _tick_refill(delta: float) -> void:
 	if _refill.is_empty():

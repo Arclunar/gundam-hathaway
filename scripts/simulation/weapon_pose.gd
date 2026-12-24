@@ -138,6 +138,7 @@ func _hand_rifle_geometry(body, hand_bone: int) -> Dictionary:
 	if not g.is_empty(): print("WEAPON_POSE hand rifle: %d points, axis %s, tip %s" % [points.size(), g.axis, g.tip])
 	return g
 
+## get_bone_global_pose brings the bones above it up to date itself; no full refresh is needed between the steps.
 func _world(bone: int) -> Transform3D:
 	return sk.global_transform*sk.get_bone_global_pose(bone)
 
@@ -150,7 +151,6 @@ func _rotate(bone: int, delta: Quaternion) -> void:
 		var compensation := parent_basis.inverse()*(global_pose.basis*_wrist_anchor-wanted*_wrist_anchor)
 		sk.set_bone_pose_position(hand,sk.get_bone_pose_position(hand)+compensation)
 	sk.set_bone_pose_rotation(bone,(parent_basis.inverse()*wanted).orthonormalized().get_rotation_quaternion())
-	if not penelope: sk.force_update_all_bone_transforms()
 
 static func envelope(t: float) -> float:
 	if t < 0.0 or t > 0.45: return 0.0
@@ -183,7 +183,6 @@ func pulse_motion(advance:=0.0) -> Vector3:
 
 func _twist(bone: int, delta: Quaternion) -> void:
 	if bone < 0: return
-	if not penelope: sk.force_update_all_bone_transforms()
 	var before := sk.get_bone_pose_rotation(bone)
 	if _twists.has(bone): before = _twists[bone][0] # stacked twists keep the original base
 	_rotate(bone, delta)
@@ -236,12 +235,10 @@ func evaluate(command, raised: float, target: Vector3, dt: float):
 		head_look = next_head
 		if head_look.length() > 0.0005: _twist(head,Quaternion(by,head_look.x)*Quaternion(bx,head_look.y))
 	if slashing: return result # right-arm IK and gun grip yield to the slash clip
-	if not penelope: sk.force_update_all_bone_transforms()
 	if penelope:
 		# Keep the articulated flight shell out of the Xi torso and recoil layers.
 		for bone in [upper,lower,hand]: sk.reset_bone_pose(bone)
 		for bone in _deployed_arm_parts: sk.reset_bone_pose(bone)
-		# _world resolves each dirty ancestor on demand during the arm solve.
 	var shoulder := _world(upper).origin
 	var elbow := _world(lower).origin
 	var wrist := _world(hand).origin
@@ -295,7 +292,6 @@ func evaluate(command, raised: float, target: Vector3, dt: float):
 	wrist = _world(hand).origin
 	_rotate(lower,Quaternion((wrist-elbow).normalized(),(goal-elbow).normalized()))
 	host._sync_gun_grip()
-	if not penelope: sk.force_update_all_bone_transforms()
 	var barrel := (_world(gun).basis*axis_local).normalized()
 	if penelope:
 		# Preserve the authored hand roll. Use the same final axis for the visible

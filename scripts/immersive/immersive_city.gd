@@ -1158,7 +1158,7 @@ func _tick_landing(delta: float) -> void:
 		return
 	if hit.is_empty():
 		# the roof dropped away faster than the ray: follow the falling building, else just hover
-		if stand_on is Building and (stand_on as Building).collapse_t >= 0.0: return
+		if is_instance_valid(stand_on) and stand_on is Building and (stand_on as Building).collapse_t >= 0.0: return
 		landed = false
 		return
 	stand_on = hit.collider

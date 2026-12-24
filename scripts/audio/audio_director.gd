@@ -1010,6 +1010,11 @@ func play_3d(name: String, pos: Vector3, vol_db := 0.0, pitch := 1.0, max_distan
 	p.play()
 
 
+## Two beam sabers hit each other.
+func play_saber_clash(pos: Vector3, vol_db := 0.0, pitch := 1.0, max_distance := 12000.0) -> void:
+	play_3d("saber_clash_%d" % randi_range(1, 3), pos, vol_db, pitch * randf_range(0.94, 1.06), max_distance)
+
+
 ## 导弹爆炸：按"离听者多远"在近场录音与远场录音之间二选一。
 ##
 ## 需求给的是两版**不同的录音**（`boom_s` 近处 / `boom_m` 远处），

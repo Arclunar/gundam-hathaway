@@ -32,8 +32,9 @@ var swinging := false # draw the after-image of the cut
 var _trail: MeshInstance3D
 static var _trail_mat: StandardMaterial3D
 var _clock := 0.0 # game time, so recordings and slow motion keep the length
-var _marks: Array = [] # [seconds, grip end, bright line, tip]
+var _marks: Array = [] # [seconds, palm seen from the suit, blade direction]
 const TRAIL_S := 0.09
+const TRAIL_STEPS := 5
 
 static func knows(unit) -> bool:
 	return _fists.has(unit.profile.model_path)
@@ -149,23 +150,29 @@ static func trail() -> MeshInstance3D:
 
 func _process(delta: float) -> void:
 	_clock += delta
-	if _marks.is_empty() and not swinging: return
 	while not _marks.is_empty() and _clock - _marks[0][0] > TRAIL_S: _marks.pop_front()
+	if not swinging or _marks.is_empty(): _draw_trail() # else after the pose of this frame, or it hangs one frame behind the blade
+
+func _draw_trail() -> void:
 	var mesh := _trail.mesh as ImmediateMesh
-	mesh.clear_surfaces()
+	if mesh.get_surface_count() > 0: mesh.clear_surfaces()
 	if _marks.size() < 2: return
 	var here: Vector3 = body.global_position # marks ride along with the suit
 	var tint := FX.saber_tint_of(body.profile.saber_beam_color)
+	var length: float = body.profile.saber_blade_front
 	# soft on both edges: nothing at the grip, brightest near the tip, nothing again just past it
-	for band in [[1, 2, 0.0, 1.0], [2, 3, 1.0, 0.0]]:
+	for band in [[2.0, length * 0.8, 0.0, 1.0], [length * 0.8, length + 1.0, 1.0, 0.0]]:
 		mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
-		for i in _marks.size():
-			var m: Array = _marks[i]
-			var a := 0.32 * pow(float(i) / (_marks.size() - 1), 2.0) # nothing at the old end
-			mesh.surface_set_color(Color(tint, a * band[2]))
-			mesh.surface_add_vertex(here + m[band[0]])
-			mesh.surface_set_color(Color(tint, a * band[3]))
-			mesh.surface_add_vertex(here + m[band[1]])
+		for i in _marks.size() - 1:
+			for k in TRAIL_STEPS + int(i == _marks.size() - 2): # an arc between two frames, not a flat slab
+				var t := float(k) / TRAIL_STEPS
+				var a := 0.32 * pow(clampf(1.0 - (_clock - lerpf(_marks[i][0], _marks[i + 1][0], t)) / TRAIL_S, 0.0, 1.0), 2.0)
+				var palm_at: Vector3 = here + (_marks[i][1] as Vector3).lerp(_marks[i + 1][1], t)
+				var dir: Vector3 = (_marks[i][2] as Vector3).slerp(_marks[i + 1][2], t)
+				mesh.surface_set_color(Color(tint, a * band[2]))
+				mesh.surface_add_vertex(palm_at + dir * band[0])
+				mesh.surface_set_color(Color(tint, a * band[3]))
+				mesh.surface_add_vertex(palm_at + dir * band[1])
 		mesh.surface_end()
 
 func _world(sk: Skeleton3D, bone: int) -> Transform3D:
@@ -308,6 +315,5 @@ func _process_modification() -> void:
 		sk.set_bone_pose_rotation(grip_bone, local.basis.orthonormalized().get_rotation_quaternion())
 	if blade != null: blade.global_transform = Transform3D(Basis.looking_at(blade_dir, z if absf(blade_dir.dot(y)) > 0.95 else y), palm)
 	if swinging:
-		var from: Vector3 = palm - body.global_position
-		var length: float = body.profile.saber_blade_front
-		_marks.append([_clock, from + blade_dir * 2.0, from + blade_dir * length * 0.8, from + blade_dir * (length + 1.0)])
+		_marks.append([_clock, palm - body.global_position, blade_dir])
+		_draw_trail()

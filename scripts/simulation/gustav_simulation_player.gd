@@ -138,6 +138,29 @@ func _physics_process(delta: float) -> void:
 		for i in get_slide_collision_count():
 			if get_slide_collision(i).get_normal().y>0.5:
 				thrust_left=thrust_seconds
+	_check_sea()
+
+## 12-24: off the board only land stops the fall, and the sea has no collision. No map has land below CRASH_SEA_Y;
+## what lies under it is sea bed. A board called at the prompt still catches the suit.
+const RECALL_S:=4.5 # to read the prompt, press N and wait for the board (about 2 s, at most 5)
+const PULL_OUT_M:=150.0
+var _sea_warned:=false
+func _check_sea() -> void:
+	if has_pedal():
+		_sea_warned=false
+		return
+	if not alive or not map_has_atmosphere() or not map_has_ground(): return
+	var at:=global_position
+	if at.y<=CRASH_SEA_Y:
+		destroy(null,"坠海")
+		return
+	var fall: float=-dynamics.linear_velocity.y
+	if _sea_warned or not platform_enabled or pedal_inbound() or fall<=0.0 or at.y>fall*RECALL_S+PULL_OUT_M: return
+	var down:=PhysicsRayQueryParameters3D.create(at,Vector3(at.x,CRASH_SEA_Y,at.z),WORLD_LAYER)
+	if not get_world_3d().direct_space_state.intersect_ray(down).is_empty(): return # land below
+	_sea_warned=true
+	last_pedal_message="即将坠海，按 N 呼叫踏板"
+	notice.emit(last_pedal_message,3.0)
 
 func _update_visuals(delta: float) -> void:
 	# Existing per-suit base animation and shoulder constraint; no Xi decals,

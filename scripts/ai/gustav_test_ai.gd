@@ -94,6 +94,7 @@ func incoming_missiles() -> Array[Node]:
 
 ## Set by SuitLod from the camera distance: think and steer every far_tick-th tick (with the time it is owed), glide in between.
 var far_tick := 1
+var thought_tick := 0 # last tick it did; its posture (suit_attitude.gd) keeps the same rhythm
 var _owed := 0.0
 func _physics_process(delta: float) -> void:
 	_owed += delta
@@ -103,6 +104,7 @@ func _physics_process(delta: float) -> void:
 		return
 	var step := _owed
 	_owed = 0.0
+	thought_tick = Engine.get_physics_frames()
 	super._physics_process(step)
 
 ## MEL-003: during a beam-saber exchange MeleeSystem sets this tick's velocity and attitude (_think is paused by `scripted`).

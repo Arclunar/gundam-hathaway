@@ -102,7 +102,7 @@ func _look(f, m: Mind) -> void:
 	var foe = unit._target if f.body else unit.auto_pilot.target
 	if not is_instance_valid(foe) or not foe.alive or not foe.can_process() or not foe.is_hostile_to(unit): return
 	var g = sys.fighter(foe)
-	if g == null or g.safe > 0.0 or foe.has_pedal() or foe.is_carried(): return
+	if g == null or g.safe > 0.0: return # a foe on a board is fair game: it jumps off to parry, or is struck off
 	var lvl := level(unit)
 	var open: bool = g.state in [sys.S.MISS, sys.S.OPEN] # has just swung at nothing or was left standing
 	if g.state != sys.S.IDLE and not open: return
@@ -111,6 +111,7 @@ func _look(f, m: Mind) -> void:
 	var to: Vector3 = foe.global_position - unit.global_position
 	var dist := to.length()
 	if dist < NEAR_M or dist > FAR_M or unit.forward().dot(to / dist) < 0.5: return
+	if (g.dyn.linear_velocity + to / dist * sys.DASH_SPEED).length() > sys.DASH_TOP: return # it would get away
 	if FlightBody.map_has_ground() and minf(unit.global_position.y, foe.global_position.y) < LOW_M: return
 	# a small suit is overpowered as soon as the big one parries: it goes in less often, unless there is an opening
 	var odds := 0.9 if open else (0.5 if sys.is_big(foe) and not sys.is_big(unit) else 0.65)

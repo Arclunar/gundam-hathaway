@@ -448,20 +448,20 @@ static func salvo_split(total: int, k: int) -> Array[int]:
 
 # ============================================================ 每帧
 
+const AI_TICKS := 6 # 12-24: 10 looks a second (was 30)
 var _owed := 0.0
+var _phase := randi() % AI_TICKS
 func _physics_process(delta: float) -> void:
 	if unit == null or not is_instance_valid(unit) or not unit.alive:
 		return
-	# 12-23 perf (36 AI seekers: 1.4 ms a tick): an AI seeker runs every 2nd tick with the time it is owed.
+	# 12-23 perf (36 AI seekers: 1.4 ms a tick): an AI seeker runs every AI_TICKS-th tick with the time it is owed.
 	if not unit.is_player:
 		_owed += delta
-		if (Engine.get_physics_frames() + get_instance_id()) % 2 != 0: return
+		if (Engine.get_physics_frames() + _phase) % AI_TICKS != 0: return
 		delta = _owed
 		_owed = 0.0
 	_add_cd = maxf(_add_cd - delta, 0.0)
-	# 12-22 perf: an AI seeker re-scans (sight lines through smoke, cloud, city) every 4th tick, staggered; the player's every tick.
-	if unit.is_player or (Engine.get_physics_frames() + get_instance_id()) % 4 == 0: _refresh_candidates()
-	else: candidates = candidates.filter(func(c): return is_instance_valid(c) and c.alive and not c.is_unlockable())
+	_refresh_candidates()
 	_validate_group()
 	# 自动接战：**组空**时才发生，且受 `auto_engage_limit` 约束（轮 36）。
 	# `_set_main` 会把接战到的那个人的质量条清零，于是"接战到锁定"仍是完整的一轮 `lock_time`。

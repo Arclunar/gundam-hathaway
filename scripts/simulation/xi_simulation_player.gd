@@ -327,6 +327,9 @@ func _physics_process(delta: float) -> void:
 		command.aim_ray_direction = aim.direction
 	command.speed_scale = lerpf(1.0, CRUISE_SPEED_SCALE, cruise_morph) # cruise form raises the speed limit smoothly
 	command.accel_scale = lerpf(1.0, CRUISE_ACCEL_SCALE, cruise_morph) # 12-10 user
+	if has_pedal(): # 12-24 user: 2.5 times the speed on a flight board, reached in the same time
+		command.speed_scale *= pedal_speed_mult
+		command.accel_scale *= pedal_speed_mult
 	command.turn_scale = lerpf(1.0, CRUISE_TURN_SCALE, cruise_morph) # 12-10 user
 	command.brake_as_reverse = cruise_morph
 	_tick_weapons(delta) # existing vulcan/funnel/shield cooldowns and timers (Classic weapon clocks)
@@ -339,7 +342,9 @@ func _physics_process(delta: float) -> void:
 	if flak_pose != null and flak_pose.advance(delta): _launch_flak()
 	melee_guard.tick(self, delta) # R7-H: FlightBody ticks it in the _physics_process this one replaces (guard card froze at 2.0 s)
 	_tick_threat_mode()
-	targeting.update(self, command.cycle_target and not intercepting())
+	# 12-24 perf: a sight line to every hostile; 20 looks a second, at once for the key or a lost target
+	if command.cycle_target or not is_instance_valid(lock) or not is_instance_valid(lock.target) or (Engine.get_physics_frames() + get_instance_id()) % 3 == 0:
+		targeting.update(self, command.cycle_target and not intercepting())
 	if command.pilot_track > 0: targeting.select(self, command.pilot_track)
 	# R3: Simulation skips PlayerController._think, so refresh the incoming-missile table here (intercept, HUD).
 	_refresh_threats()
@@ -1194,6 +1199,7 @@ var FLAK_COOLDOWN_S: float = Tuning.f("xi.flak_cooldown_s", 1.5)
 var FLAK_RADIUS: float = Tuning.f("xi.flak_radius_m", 60.0)
 var FLAK_SPEED: float = Tuning.f("xi.flak_speed_mps", 1050.0)
 var CRUISE_SPEED_SCALE: float = Tuning.f("xi.cruise_speed_scale", 1.5)
+var pedal_speed_mult: float = FlightPedal.sim_speed_mult()
 var CRUISE_ACCEL_SCALE: float = Tuning.f("xi.cruise_accel_scale", 2.0)
 var CRUISE_TURN_SCALE: float = Tuning.f("xi.cruise_turn_scale", 1.5)
 var MISSILE_TURN_RATE: float = Tuning.f("xi.missile_turn_rate_rad_s", 3.0)

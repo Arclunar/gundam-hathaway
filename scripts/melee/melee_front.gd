@@ -42,7 +42,10 @@ func _ready() -> void:
 	melee.clashed.connect(func(a, b): if tb.player in [a, b]: melee_hud.say("格挡！", Color.WHITE, 0.7))
 	melee.refused.connect(func(u, text): if u == tb.player: melee_hud.say(text, melee_hud.WARN))
 	_enlist(1000) # everybody who is there while the map still loads
-	if "--melee-war" in OS.get_cmdline_user_args():
+	if "--melee-board-test" in OS.get_cmdline_user_args():
+		_test = load("res://scripts/melee/melee_board_test.gd").new()
+		_test.run(self)
+	elif "--melee-war" in OS.get_cmdline_user_args():
 		_test = load("res://scripts/melee/melee_war.gd").new()
 		_test.run(self)
 

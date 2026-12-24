@@ -50,13 +50,14 @@ func launch(host, leader:FlightBody, single:bool) -> void:
 	if get_parent() == null: leader.add_child(self)
 	setup(leader,Kind.GUSTAV_SINGLE if single else Kind.KILCE)
 	leader.pedal=self
-	leader.apply_pedal_flight_bonus()
+	speed_mult=sim_speed_mult()
+	leader._apply_top_speed()
 	crew.append(leader)
 	leader.escort_board=self
 	hull=Hull.new()
 	hull.board=self
 	hull.name="Kessaria"
-	hull.display_name="KESSARIA"
+	hull.display_name="凯萨利亚"
 	hull.team=faction
 	hull.set_meta("sfs",true)
 	hull.collision_layer=FlightBody.UNIT_LAYER
@@ -359,7 +360,7 @@ func _fly(dt: float) -> void:
 		var below := global_position.y < FLOOR_M + course.y * -2.0
 		_climb = 1.0 if below or not get_world_3d().direct_space_state.intersect_ray(ahead).is_empty() else 0.0
 	if _climb > 0.0: goal = (Vector3(goal.x, 0.0, goal.z).normalized() * 0.5 + Vector3.UP).normalized()
-	var speed := move_toward(course.length(), RUN_SPEED, 70.0 * dt)
+	var speed := move_toward(course.length(), RUN_SPEED * speed_mult, 70.0 * speed_mult * dt)
 	var dir := course.normalized() if course.length() > 5.0 else -global_basis.z
 	var before := dir
 	var angle := dir.angle_to(goal)
@@ -422,6 +423,7 @@ func _physics_process(dt:float) -> void:
 	reparent(pilot)
 	basis=Basis.IDENTITY
 	pilot._complete_pedal_mount(self)
+	pilot._apply_top_speed()
 	_align_to_rider(pilot)
 	grace=6.0
 	if survivors.size()>1:

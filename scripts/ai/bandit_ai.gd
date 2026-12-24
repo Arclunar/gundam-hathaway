@@ -325,6 +325,7 @@ func _apply_top_speed() -> void:
 	# ★ 轮 63-9 · D1：本关专属乘子。`1.0` 时是 `x * 1.0` ⇒ **逐位不变**
 	#（IEEE754 里 x*1.0 == x，所以那条 27 组合的不变量表一格都不动）。
 	top *= enemy_speed_mult
+	if has_pedal(): top *= pedal_owner().speed_mult
 	fm.configure(top, top)
 	# ⚠️ **踏板不给最高速加成**（踩过：1.25 倍的最高速当场顶穿
 	# "敌机 ≤ 玩家加力 ×0.92"那条第十四轮的回归门）。

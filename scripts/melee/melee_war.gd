@@ -35,7 +35,7 @@ func run(front) -> void:
 	var secs := float(args[args.find("--melee-secs") + 1]) if "--melee-secs" in args else SECONDS
 	var last := Time.get_ticks_usec()
 	var note := 0.0
-	var foes := [] # awake enemies and those within 3 km of the player, every 10 s
+	var foes := [] # awake enemy suits, awake boards, suits within 3 km of the player, every 10 s
 	var states := {} # Fighter -> state last frame
 	while t < secs:
 		await tree.process_frame
@@ -68,7 +68,8 @@ func run(front) -> void:
 			var pilot = tb.player.auto_pilot
 			# from the game's own list: with --melee-war-off nobody is enlisted
 			var awake: Array = Game.live_hostiles_of(tb.player).filter(func(u): return u.can_process())
-			foes.append([awake.size(), awake.filter(func(u): return far.call(u) < 3000).size()])
+			var boards := awake.filter(func(u): return u.has_meta("sfs")).size() # a flight board counts as a hostile unit too
+			foes.append([awake.size() - boards, boards, awake.filter(func(u): return far.call(u) < 3000 and not u.has_meta("sfs")).size()])
 			log_.call("player %s, height %d m, hull %.0f%%, target %s" % [pilot.state if pilot != null else "-", int(tb.player.global_position.y), tb.player.hp_ratio() * 100.0, pilot.target.name if pilot != null and is_instance_valid(pilot.target) else "none"])
 			for u in near.slice(0, 7):
 				var foe = u.get("_target") if u is BanditAI else (u.auto_pilot.target if u.auto_pilot != null else null)
@@ -77,7 +78,7 @@ func run(front) -> void:
 	print("\n".join(PackedStringArray(book)))
 	print("MELEE_WAR done %.0f s: hits %d parries %d misses %d, up to %d suits at once, %d enlisted, kills %d (allies %d)" % [t, sys.hits, sys.clashes, sys.misses, most, sys.fighters.size(), tb.total_kills, tb.ally_kills])
 	var sum := func(i): return foes.reduce(func(x, y): return x + y[i], 0.0) / maxf(foes.size(), 1.0)
-	print("MELEE_WAR_FOES awake %.1f on average, within 3 km %.1f, over time %s" % [sum.call(0), sum.call(1), foes])
+	print("MELEE_WAR_FOES awake on average: suits %.1f, boards %.1f, suits within 3 km %.1f, over time %s" % [sum.call(0), sum.call(1), sum.call(2), foes])
 	for kind in rows:
 		var mean := func(a): return a.reduce(func(x, y): return x + y, 0.0) / a.size()
 		var sorted: Array = rows[kind][0].duplicate()

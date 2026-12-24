@@ -5565,7 +5565,7 @@ func _begin_clash(other: FlightBody) -> void:
 	if projectile_container != null:
 		var mid := (global_position + other.global_position) * 0.5
 		FX.hit_spark(projectile_container, mid, 2.6)
-		Audio.play_3d("saber_impact", mid, 1.5, randf_range(0.62, 0.72), 12000.0)
+		Audio.play_saber_clash(mid)
 
 
 ## 弹开：沿"远离对方"的方向给速度。

@@ -291,7 +291,8 @@ func _sea_events() -> void:
 			if lb.tick != seen[0] and now >= float(seen[1]):
 				var o: Vector3 = lb.origin
 				var pt: Vector3 = lb.point
-				if city != null and lb.get("collider") is Node and lb.collider.name == "CityGround":
+				var hit = lb.get("collider") # may be destroyed since the shot
+				if city != null and is_instance_valid(hit) and hit.name == "CityGround":
 					FX.beam_impact(tb.projectiles, pt)
 					city._dust(pt, 16, 8.0, 12.0)
 					seen = [lb.tick, now + 0.3]

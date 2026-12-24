@@ -17,6 +17,8 @@ var _want := 0.0
 var _burst := 1.0
 var _fed := 0.0
 var _t := randf() * 10.0
+var _press: AudioStreamPlayer3D # only in a bind (sound())
+var _strain := 0.0
 static var _kept := {} # materials outlive the node, or their shaders are compiled again for the next bind
 
 static func spawn(parent: Node, at: Vector3, tint: Color, size: float) -> Node3D:
@@ -94,8 +96,16 @@ func feed(at: Vector3, strength: float, toward := Vector3.ZERO) -> void:
 	global_position = at
 	_sparks.quaternion = Quaternion(Vector3.UP, (Vector3.UP * 0.6 + toward * 2.0).normalized())
 	_want = strength
+	_strain = minf(toward.length(), 1.0)
 	_fed = 0.05
 	if not _sparks.emitting: _sparks.emitting = true # a long frame may have starved it
+
+## The two blades grind on each other for as long as the light is fed.
+func sound() -> void:
+	_press = Audio.make_loop_3d("saber_bind", 4500.0)
+	if _press.stream == null: return
+	add_child(_press)
+	_press.play(randf() * _press.stream.get_length())
 
 func burst() -> void:
 	_burst = 1.0
@@ -113,6 +123,10 @@ func _process(delta: float) -> void:
 	# uneven crackle, never a steady lamp
 	var crackle := 0.8 + 0.2 * sin(_t * 71.0) * sin(_t * 43.0) + randf_range(-0.12, 0.12)
 	var glow := _level * crackle + _burst * 1.4
+	if _press != null: # sounds as uneven as it looks, and strained when one side gives way
+		_press.volume_db = linear_to_db(maxf(_level * crackle, 0.001)) + 2.0
+		_press.max_db = _press.volume_db
+		_press.pitch_scale = lerpf(_press.pitch_scale, 0.94 + 0.2 * _strain, 1.0 - exp(-6.0 * delta))
 	var cam := get_viewport().get_camera_3d()
 	var clear := smoothstep(14.0, 50.0, cam.global_position.distance_to(global_position)) if cam != null else 1.0 # never washes out the view
 	for s: Sprite3D in [_core, _halo]:

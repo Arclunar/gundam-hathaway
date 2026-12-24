@@ -52,8 +52,12 @@ static func attach(unit: Node3D, by_hand := false) -> Node:
 	a.set_physics_process(not by_hand)
 	return a
 
+var _owed := 0.0
 func _physics_process(delta: float) -> void:
-	step(delta)
+	_owed += delta
+	if "thought_tick" in body and body.far_tick > 1 and body.thought_tick != Engine.get_physics_frames(): return
+	step(_owed)
+	_owed = 0.0
 
 func step(delta: float) -> void:
 	var pivot: Node3D = body.model_pivot

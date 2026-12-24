@@ -50,6 +50,11 @@ const SFX := {
 	# 之前命中复用的是挥刀的 `beam_saber`（只是压低音量），所以"挥"和"砍中"听感一样 ——
 	# 那是这套音效里最后一块缺的。
 	"saber_impact": "saber_impact.mp3",
+	# 12-24 user: beam sabers against each other (synthesised, _src/make_saber_clash.py): the hit, and the loop while they press
+	"saber_clash_1": "saber_clash_1.wav",
+	"saber_clash_2": "saber_clash_2.wav",
+	"saber_clash_3": "saber_clash_3.wav",
+	"saber_bind": "saber_bind.wav",
 	# ---- 引擎循环（循环播放，音量随速度）----
 	"cruise_xi": "cruise_xi.mp3",
 	"cruise_penelope": "cruise_penelope.mp3",
@@ -498,6 +503,10 @@ const SFX_BUS := {
 	"vulcan": "VULCAN",
 	"beam_saber": "SABER",
 	"saber_impact": "SABER",
+	"saber_clash_1": "SABER",
+	"saber_clash_2": "SABER",
+	"saber_clash_3": "SABER",
+	"saber_bind": "SABER",
 	"beam_rifle": "RIFLE",
 	"funnel_fire": "FUNNEL",
 	"xi_beam_rifle": "RIFLE",

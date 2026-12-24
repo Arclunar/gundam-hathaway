@@ -274,6 +274,7 @@ select_contact_9={
 
 [physics]
 
+common/max_physics_steps_per_frame=5
 3d/physics_engine="Jolt Physics"
 
 [rendering]

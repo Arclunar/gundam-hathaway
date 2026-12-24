@@ -14,6 +14,7 @@ const TINY_M := 1500.0 # ~20 px tall at 4K: pose at a third of that rate
 # 12-23 perf (36 suits: AI + flight 5.2 ms a tick): think and steer every 2nd tick beyond this, every 3rd beyond the next.
 const HALF_TICK_M := 500.0
 const THIRD_TICK_M := 2500.0
+const TICKS_MAX := 4 # 12-24: beyond HALF_TICK_M at most once per drawn frame, or a slow frame's extra ticks make the next one slower still
 static var focus := 0 # instance id of the suit in the magnifier: keeps its real parts at any range
 static var _cache := {} # model path -> {mesh, skin}
 var unit: Node3D
@@ -25,6 +26,7 @@ var placeholder: Node3D
 var player: AnimationPlayer
 var _anim_mode := AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_IDLE
 var _anim_wait := 0.0
+var _drawn_tick := 0
 var far := false # merged body shown
 var slow := false # reduced pose rate
 
@@ -82,6 +84,8 @@ func _process(_delta: float) -> void:
 	var cam := get_viewport().get_camera_3d()
 	if cam == null: return
 	var d := cam.global_position.distance_to(unit.global_position)
+	var ticks := Engine.get_physics_frames() - _drawn_tick
+	_drawn_tick = Engine.get_physics_frames()
 	var riding: bool = unit.rider_hidden # on a flight board: the board draws the crew
 	if slow and not riding and is_instance_valid(player):
 		_anim_wait += _delta
@@ -89,7 +93,7 @@ func _process(_delta: float) -> void:
 			player.advance(_anim_wait)
 			_anim_wait = 0.0
 	var fencing: bool = "melee" in unit and unit.melee != null and unit.melee.busy(unit) # MEL-003: every tick, and in reach of the eye every pose, or the blade trails behind
-	if "far_tick" in unit: unit.far_tick = 1 if fencing or focus == unit.get_instance_id() or d < HALF_TICK_M else (2 if d < THIRD_TICK_M else 3)
+	if "far_tick" in unit: unit.far_tick = 1 if fencing or focus == unit.get_instance_id() or d < HALF_TICK_M else clampi(ticks, 2 if d < THIRD_TICK_M else 3, TICKS_MAX)
 	# low_end_60 has its own merged far model (distant_model_lod.gd)
 	var whole := focus != unit.get_instance_id() and not Settings.low_end_60
 	var want := riding or whole and d > MERGE_M * (0.95 if far else 1.0)

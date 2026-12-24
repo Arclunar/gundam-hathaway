@@ -158,6 +158,15 @@ func run(testbed) -> void:
 		print("    dodge %s -> %s, %.0f m" % [side, S.keys()[fa.state], a.global_position.distance_to(b.global_position)])
 		dodged += int(fa.state == S.MISS)
 	check(dodged >= 2, "hard sidestep makes the attacker miss (%d/3)" % dodged)
+	# 6b a target running away at flight-board speed is not caught
+	await stage(500.0)
+	pa.tap = true
+	var fastest := [0.0]
+	var out := await until(func():
+		b.dynamics.linear_velocity = Vector3(0, 0, -1000)
+		fastest[0] = maxf(fastest[0], a.dynamics.linear_velocity.length())
+		return fa.state in [S.MISS, S.FOLLOW], 5.0)
+	check(out and fa.state == S.MISS and fastest[0] <= lab.melee.DASH_TOP + 1.0, "a target at 1000 m/s outruns the dash (%s, attacker up to %.0f m/s)" % [S.keys()[fa.state], fastest[0]])
 	# 7 steady flight does not dodge
 	await stage(650.0)
 	b.dynamics.linear_velocity = Vector3(120, 0, 0)

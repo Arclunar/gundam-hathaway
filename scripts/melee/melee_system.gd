@@ -14,6 +14,7 @@ const Moves := preload("res://scripts/melee/melee_moves.gd")
 const Aim := preload("res://scripts/simulation/aim_controller.gd")
 const DASH_RANGE := 800.0 # m to the locked target
 const DASH_SPEED := 430.0 # m/s closing speed on top of the target's own velocity
+const DASH_TOP := 1100.0 # m/s, whatever the target does: a flight board or a cruising Xi at full speed outruns a dash
 const DASH_RAMP_S := 0.25
 const DASH_MAX_S := 3.0
 ## The attacker commits this long before contact: from here it flies to where the target was heading, and can only
@@ -409,7 +410,7 @@ func _dash(f: Fighter, delta: float) -> void:
 	var left := to.length() - reach
 	var speed := DASH_SPEED * smoothstep(0.0, DASH_RAMP_S, f.t)
 	var want := (Vector3.ZERO if head_on else f.track_vel) + to.normalized() * speed
-	f.vel = f.vel.lerp(want, smoothstep(0.0, DASH_RAMP_S, f.t))
+	f.vel = f.vel.lerp(want.limit_length(DASH_TOP), smoothstep(0.0, DASH_RAMP_S, f.t))
 	_drive(f, delta)
 	_face(f, f.track_pos, 10.0, delta)
 	f.phase = clampf(1.0 - (f.eta * (0.5 if head_on else 1.0)) / SWING_S, 0.0, 1.0)
@@ -507,7 +508,7 @@ func _shake(unit, amount: float) -> void:
 func _flash(f: Fighter, g: Fighter, spark := true) -> void:
 	var at: Vector3 = (f.unit.global_position + g.unit.global_position) * 0.5 + Vector3.UP * chest(g.unit)
 	if spark and is_instance_valid(fx_parent): _spark(at, 0.6, Color(0.85, 0.97, 1.0))
-	Audio.play_3d("saber_impact", at, 1.5, randf_range(0.62, 0.78), 12000.0)
+	Audio.play_saber_clash(at)
 	_shake(f.unit, 0.6)
 	_shake(g.unit, 0.6)
 
@@ -583,12 +584,13 @@ func _advance_bind(b: Bind, delta: float) -> void:
 	var was := b.slip
 	b.slip = strain_of(weak) * pow(maxf(sin(b.t * 5.3) * sin(b.t * 3.1 + 1.0), 0.0), 2.0)
 	if was < 0.3 and b.slip >= 0.3:
-		Audio.play_3d("saber_impact", b.contact, -9.0, randf_range(1.15, 1.35), 8000.0)
+		Audio.play_saber_clash(b.contact, -8.0, 1.25, 8000.0)
 		_shake(b.b if b.lean > 0.0 else b.a, 0.35)
 	b.contact = b.mid + Vector3.UP * lift + b.axis * (b.lean * YIELD + signf(b.lean) * b.slip * 0.05) * minf(b.a.profile.target_height, b.b.profile.target_height) + Vector3(sin(b.t * 41.0), sin(b.t * 53.0), sin(b.t * 47.0)) * 0.12
 	if is_instance_valid(fx_parent) and "glare" not in bench_off:
 		if not is_instance_valid(b.glare):
 			b.glare = preload("res://scripts/melee/clash_glare.gd").spawn(fx_parent, b.contact, FX.saber_tint_of(b.a.profile.saber_beam_color).lerp(FX.saber_tint_of(b.b.profile.saber_beam_color), 0.5), minf(b.a.profile.target_height, b.b.profile.target_height) / 28.0)
+			b.glare.sound()
 		b.glare.feed(b.contact, 1.0, b.axis * b.lean)
 	if b.same:
 		b.bar += BAR_DRIFT * delta
