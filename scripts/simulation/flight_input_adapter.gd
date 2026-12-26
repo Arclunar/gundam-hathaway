@@ -13,6 +13,7 @@ var bindings := {
 	"reload": [KEY_R], "toggle_fire_control": [KEY_C], "toggle_mouse_flight": [KEY_F4], "cycle_aim_mode": [KEY_F5], "toggle_spread_debug": [KEY_F3], "toggle_cockpit_body": [KEY_F2], "toggle_cockpit_console": [KEY_F11],
 }
 var held := {}
+var pad # VR controllers (vr_hands.gd): add their part to every command; null without them
 var mouse_delta := Vector2.ZERO
 var cruise := false # Z toggles; D2: no other input leaves cruise
 var mouse_flight := true
@@ -71,6 +72,7 @@ func clear() -> void:
 	wheel_steps = 0
 	_missile_hold = 0.0
 	aim_delta = Vector2.ZERO
+	if pad != null: pad.clear()
 
 func is_down(action: String) -> bool:
 	for key in bindings.get(action, []):
@@ -199,4 +201,5 @@ func sample(tick_id: int, delta: float, _maximum_rate: float):
 	primary_edge = false
 	primary_release = false
 	reload_edge = false
+	if pad != null: pad.fill(command, self)
 	return command

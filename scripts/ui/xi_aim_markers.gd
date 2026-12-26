@@ -29,6 +29,7 @@ const Y_SCALE := 0.3          # §2.8b; 12-23 user: smaller (was 0.5)
 const MARKER_HALF_4K := 45.0  # target_far triangle half width (80 units at 55.8%), hover hit box
 const SPREAD_TEX_R := 120.0
 static var _cache := {}
+static var zoom := 1.0 # VR draws the marks on a wider picture: keeps their size to the eye (vr_marks.gd)
 static var _locked_ms := -100000
 static var _was_locked := false
 
@@ -46,6 +47,10 @@ static func put(ci: CanvasItem, name: String, at: Vector2, f: float, k := 1.0, r
 	ci.draw_texture(t, -anchor, Color(tint, alpha))
 	ci.draw_set_transform_matrix(Transform2D.IDENTITY)
 
+## Where the thing is drawn in this frame: with physics interpolation (VR) up to a tick behind its position.
+static func drawn(n: Node3D) -> Vector3:
+	return n.get_global_transform_interpolated().origin
+
 static func dist_text(m: float) -> String:
 	return "%.1f km" % (m / 1000.0) if m >= 1000.0 else "%d m" % roundi(m)
 
@@ -54,8 +59,8 @@ static func hovered(camera: Camera3D, player, at: Vector2, f: float):
 	if player.get("targeting") == null: return null
 	for key in player.targeting.tracks:
 		var u = player.targeting.tracks[key].unit.get_ref()
-		if u == null or not u.alive or camera.is_position_behind(u.global_position): continue
-		var d := (camera.unproject_position(u.global_position) - at).abs()
+		if u == null or not u.alive or camera.is_position_behind(drawn(u)): continue
+		var d := (camera.unproject_position(drawn(u)) - at).abs()
 		if maxf(d.x, d.y) <= MARKER_HALF_4K * f: return u
 	return null
 
@@ -139,7 +144,7 @@ static func _label(h, key:int, anchor:Vector2, offset:Vector2, text:String, fs:i
 ## hud._draw_target() for the Simulation player: every track gets a marker; the lock target adds frame + tag.
 static func targets(h) -> void:
 	var p = h.player
-	var f: float = h.size.y / 2160.0
+	var f: float = h.size.y / 2160.0 * zoom
 	var lock = h.lock
 	var tgt = lock.target if lock != null and is_instance_valid(lock.target) and lock.target.alive else null
 	var locked: bool = tgt != null and lock.locked
@@ -166,13 +171,14 @@ static func targets(h) -> void:
 		for key in p.targeting.tracks:
 			var tr: Dictionary = p.targeting.tracks[key]
 			var u = tr.unit.get_ref()
-			if u == null or not u.alive or not h._visible(u.global_position): continue
-			var at: Vector2 = h._project(u.global_position)
+			if u == null or not u.alive or not h._visible(drawn(u)): continue
+			var at: Vector2 = h._project(drawn(u))
 			if not screen.has_point(at): continue
 			layout.avoid.append(Rect2(at-half, half*2.0))
 			if u == tgt: continue
 			put(h, "hover" if u == hover else "far", at, f)
 			projected.append([tr,at])
+		if p.targeting.all_round: _unseen(h, p, tgt, layout, half, f, fs)
 	_primary(h,p,tgt,locked,semi,assist_locked,f,fs)
 	for item in projected:
 		var tr: Dictionary = item[0]
@@ -182,6 +188,17 @@ static func targets(h) -> void:
 	ships(h, p, f, fs)
 	allies(h, p, f, fs)
 	objectives(h, p, f, fs)
+
+## 12-26 user, VR: no enemy without a marker. Those the sensors do not hold (cloud, building, particles, smoke) are
+## faint and without a number; weapons and the lock know nothing of them.
+static func _unseen(h, p, tgt, layout: LabelLayout, half: Vector2, f: float, fs: int) -> void:
+	for u in Game.live_hostiles_of(p):
+		if u == tgt or p.targeting.tracks.has(u.get_instance_id()) or not u.can_process() or not h._visible(drawn(u)): continue
+		var at: Vector2 = h._project(drawn(u))
+		if not Rect2(Vector2.ZERO, h.size).has_point(at): continue
+		layout.avoid.append(Rect2(at - half, half * 2.0))
+		put(h, "far", at, f, 1.0, 0.0, 0.5)
+		_label(h, 8000 + u.get_instance_id() % 100000, at, Vector2(58, 50) * f, "NO SIGNAL  " + dist_text(p.global_position.distance_to(u.global_position)), fs, Color(LABEL, 0.5))
 
 ## 12-21 user: surface ships on the panoramic screen - a hull-and-mast symbol (not the MS triangle), amber hostile /
 ## blue friendly / grey civilian, with hull integrity. Ships join the group "cockpit_ship_contacts" (immersive
@@ -225,7 +242,7 @@ static func _objective_cue(h, c, dist: float, f: float, fs: int) -> void:
 	var local: Vector3 = h.camera.global_basis.inverse() * h.camera.global_position.direction_to(to)
 	var dir := Vector2(local.x, -local.y)
 	dir = dir.normalized() if dir.length_squared() > 0.000001 else Vector2.RIGHT
-	var tip: Vector2 = h.size * 0.5 + dir * h.size.y * 0.31 # inside the red lock-target cue
+	var tip: Vector2 = h.size * 0.5 + dir * h.size.y * 0.31 * zoom # inside the red lock-target cue
 	var side := dir.orthogonal()
 	var s := 2.0 * f
 	var tri := PackedVector2Array([tip, tip - dir * 34.0 * s + side * 17.0 * s, tip - dir * 24.0 * s, tip - dir * 34.0 * s - side * 17.0 * s])
@@ -239,8 +256,8 @@ static func _objective_cue(h, c, dist: float, f: float, fs: int) -> void:
 static func allies(h, p, f: float, fs: int) -> void:
 	if not p is FlightBody: return
 	for u in Game.live_allies_of(p):
-		if not is_instance_valid(u) or not u.visible or not h._visible(u.global_position): continue
-		var at: Vector2 = h._project(u.global_position) - Vector2(0.0, 40.0 * f)
+		if not is_instance_valid(u) or not u.visible or not h._visible(drawn(u)): continue
+		var at: Vector2 = h._project(drawn(u)) - Vector2(0.0, 40.0 * f)
 		if not Rect2(Vector2.ZERO, h.size).has_point(at): continue
 		var col := Color(0.5, 0.82, 1.0, 0.95)
 		var r := 13.0 * f * 2.0
@@ -278,9 +295,9 @@ static func ships(h, p, f: float, fs: int) -> void:
 
 static func _primary(h,p,tgt,locked:bool,semi:bool,assist_locked:bool,f:float,fs:int) -> void:
 	if tgt == null: return
-	var at:Vector2 = h._project(tgt.global_position) if h._visible(tgt.global_position) else Vector2.INF
+	var at:Vector2 = h._project(drawn(tgt)) if h._visible(drawn(tgt)) else Vector2.INF
 	if not Rect2(Vector2.ZERO,h.size).has_point(at):
-		_direction_cue(h,tgt.global_position,locked)
+		_direction_cue(h,drawn(tgt),locked)
 		return
 	put(h, "locked" if locked else "selected", at, f)
 	var name := "UNKNOWN"
@@ -337,11 +354,11 @@ static func incoming(h) -> void:
 			var d: float = m.global_position.distance_to(h.player.global_position)
 			list.append({"missile": m, "tti": d / maxf(float(m.get("speed")), 1.0)})
 	if not list.is_empty(): missiles(h, list, null)
-	var f: float = h.size.y / 2160.0
+	var f: float = h.size.y / 2160.0 * zoom
 	for m in own:
-		if not h._visible(m.global_position): continue
-		var mp: Vector2 = h._project(m.global_position)
-		var ahead: Vector3 = m.global_position - m.global_basis.z * 20.0
+		if not h._visible(drawn(m)): continue
+		var mp: Vector2 = h._project(drawn(m))
+		var ahead: Vector3 = drawn(m) - m.global_basis.z * 20.0
 		var rot := 0.0
 		if h._visible(ahead): rot = (h._project(ahead) - mp).angle()
 		_missile_frame(h,mp,f,rot,false,1.0)
@@ -353,7 +370,8 @@ static func _missile_frame(h:CanvasItem, at:Vector2, f:float, angle:float, track
 	var col := Color(1.0,0.93,0.84,alpha*(0.94 if tracked else 0.76))
 	var width := maxf(1.12/scale,3.6 if tracked else 2.8)
 	h.draw_set_transform(at,angle,Vector2.ONE*scale)
-	h.draw_colored_polygon([Vector2(0,-53),tip,Vector2(0,53)],Color(0.91,0.84,0.79,0.095*alpha))
+	if zoom == 1.0: # 12-26 user: hollow in the headset; blended in linear light this faint fill reads as a solid grey
+		h.draw_colored_polygon([Vector2(0,-53),tip,Vector2(0,53)],Color(0.91,0.84,0.79,0.095*alpha))
 	for pass_id in 2:
 		var ink := Color(0.16,0.12,0.16,0.34*alpha) if pass_id==0 else col
 		var stroke := width+2.0 if pass_id==0 else width
@@ -368,7 +386,7 @@ static func _missile_frame(h:CanvasItem, at:Vector2, f:float, angle:float, track
 
 ## hud._draw_threat_layer() for the Simulation player: warm-white triangle along the missile's screen heading.
 static func missiles(h, threat_list: Array, sel) -> void:
-	var f: float = h.size.y / 2160.0
+	var f: float = h.size.y / 2160.0 * zoom
 	var tracked = sel
 	var best := INF
 	if tracked == null:
@@ -386,13 +404,13 @@ static func missiles(h, threat_list: Array, sel) -> void:
 		if tracked != _icpt_last:
 			_icpt_last = tracked
 			_icpt_ms = Time.get_ticks_msec()
-		if tracked != null and not (h._visible(tracked.global_position) and Rect2(Vector2.ZERO, h.size).has_point(h._project(tracked.global_position))):
-			_direction_cue(h, tracked.global_position, true)
+		if tracked != null and not (h._visible(drawn(tracked)) and Rect2(Vector2.ZERO, h.size).has_point(h._project(drawn(tracked)))):
+			_direction_cue(h, drawn(tracked), true)
 	for th in threat_list:
 		var m = th.get("missile")
-		if m == null or not is_instance_valid(m) or not h._visible(m.global_position): continue
-		var mp: Vector2 = h._project(m.global_position)
-		var ahead: Vector3 = m.global_position - m.global_basis.z * 20.0
+		if m == null or not is_instance_valid(m) or not h._visible(drawn(m)): continue
+		var mp: Vector2 = h._project(drawn(m))
+		var ahead: Vector3 = drawn(m) - m.global_basis.z * 20.0
 		var rot := 0.0
 		if h._visible(ahead): rot = (h._project(ahead) - mp).angle()
 		var is_tracked: bool = m == tracked
@@ -445,7 +463,7 @@ static func _direction_cue(h:Control, world:Vector3, locked:bool) -> void:
 	# At the exact antipode there is no preferred turn direction.
 	if direction.length_squared()<0.000001: direction=Vector2.UP
 	direction=direction.normalized()
-	var span:=minf(h.size.x,h.size.y)
+	var span:=minf(h.size.x,h.size.y)*zoom
 	# Keep the tail clear of the compass terminals and the lower inscription.
 	# Change only the radial distance so the indicated turn remains exact.
 	var radius:=0.415+0.042*pow(absf(direction.x),6.0)

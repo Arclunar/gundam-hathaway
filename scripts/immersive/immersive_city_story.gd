@@ -7,6 +7,8 @@ extends Node
 ##    A wiped squad is replaced from the base after a while.
 ## The Penelope (Circe unit, on loan) is never announced: at a random moment she drops out of the clouds behind you,
 ## breaks off half-way through the fight and comes back later for the end.
+## VR (12-25 user): waves instead of a garrison - one squad of six at a time, the next one takes off once the last wreck
+## is gone, and the Penelope comes along with some of them.
 ## Acts: 潜入 (nobody knows you are here) -> 暴露 (a squad sees you - range, clouds, Minovsky, buildings, beam
 ## flashes, being hit - and reports: it spreads out to flank, half of each other defence squad stays, the patrol
 ## comes, the QRF launches; on a signal they attack together) -> 撤离 (5 km out to sea) -> after-action report.
@@ -40,6 +42,9 @@ const PEN_FIGHT_S := 110.0 # the first fight at most this long
 const CHOICE_S := 180.0
 const CHAPTER_GAP_S := 22.0
 const SPARE_S := Vector2(90.0, 150.0) # between the take-offs of the reserve squads
+const WAVE_GAP_S := Vector2(8.0, 14.0) # VR: the next wave takes off after this
+const WAVE_FROM_M := 7000.0 # VR: a wave starts this far from you on the way from the base, not at the base itself
+const WAVE_PEN := 0.4 # VR: chance that the Penelope comes with a wave
 const REFILL_S := Vector2(25.0, 45.0) # a wiped squad's replacement takes off after this
 
 ## A place on the panoramic screen (group cockpit_objective).
@@ -81,6 +86,9 @@ var _last_beam_tick := -1
 var _destroyed_seen := 0
 var _log_path := ""
 var _ended := false
+var waves := "--vr" in OS.get_cmdline_user_args() or "--vr-preview" in OS.get_cmdline_user_args()
+var wave := 0
+var _pen_with := false # she comes with the wave being prepared
 
 func _ready() -> void:
 	rng.seed = story.seed_ + 501
@@ -114,6 +122,7 @@ func _plan() -> void:
 	var od: int = int(tasks[0].district)
 	# opening garrison: not every story has every kind (user: sometimes only defence and patrol)
 	var opening: Array = [["defend", "patrol"], ["defend"], ["patrol"], ["defend", "patrol"], ["defend", "defend"]][rng.randi() % 5]
+	if waves: opening = []
 	for k in opening.size():
 		var kind: String = opening[k]
 		var s := {"name": "「%s」中队" % names.pop_back(), "kind": kind, "slots": SQUAD, "units": [], "state": "hold", "t": 0.0, "lost": 0}
@@ -132,10 +141,8 @@ func _plan() -> void:
 			s.ri = 0
 		squads.append(s)
 	squads.append({"name": "「%s」快速反应中队" % names.pop_back(), "kind": "qrf", "slots": SQUAD, "units": [], "state": "reserve", "t": 0.0, "lost": 0, "post": BASE})
-	var spare := [Vector3(1500, 0, -600)] # 12-24 user: up to four squads, 24 Gustavs
-	if opening.size() == 1 and rng.randf() < 0.6: spare.append(Vector3(-1500, 0, -600))
-	for at in spare:
-		squads.append({"name": "「%s」快速反应中队" % names.pop_back(), "kind": "qrf2", "slots": SQUAD, "units": [], "state": "reserve", "t": 0.0, "lost": 0, "post": BASE + at})
+	if opening.size() == 1: # 12-24 user: at most three squads, 18 Gustavs
+		squads.append({"name": "「%s」快速反应中队" % names.pop_back(), "kind": "qrf2", "slots": SQUAD, "units": [], "state": "reserve", "t": 0.0, "lost": 0, "post": BASE + Vector3(1500, 0, -600)})
 
 func _pick_buildings(t: Dictionary, n: int) -> Array:
 	var pool: Array = city.buildings.filter(func(b): return b.alive and (int(t.district) < 0 or b.district == int(t.district)) \
@@ -174,15 +181,10 @@ func _assign() -> void:
 			var u = gustavs[i]
 			i += 1
 			_enlist(u, s, k)
-	for u in units.filter(func(u): return _is_pen(u)):
-		penelope_unit = u
-		pilots[u] = Pilots.make_penelope(rng, _used_names)
-		story.cast.rival = pilots[u].name
-		pen = {"state": "away", "at": _tick + rng.randf_range(PEN_FIRST_S.x, PEN_FIRST_S.y), "moment": rng.randi() % 4, "n": 0, "t": 0.0}
-		_connect(u)
-		_hold(u, PEN_STAGE, 0.0)
-		_place(u, PEN_STAGE)
-		_park(u, true)
+	for u in units.filter(func(u): return _is_pen(u)): _enlist_penelope(u)
+	if waves:
+		_qrf_left = 6.0
+		_pen_with = rng.randf() < WAVE_PEN
 	_log("== 驻军 ==")
 	for s in squads:
 		_log("\n%s（%s）" % [s.name, {"defend": "守备 · " + (city.DISTRICTS[s.district].name if s.has("district") else ""), "patrol": "巡逻", "qrf": "快速反应", "qrf2": "快速反应（第二）"}[s.kind]])
@@ -201,6 +203,7 @@ func _restart() -> void:
 	penelope_unit = null
 	pen = {}
 	_qrf_left = -1.0
+	wave = 0
 	_spares = -1
 	_assigned = false
 	var again: bool = env.tb.player.get_instance_id() != _player_id
@@ -219,6 +222,16 @@ func _restart() -> void:
 	_clear_marks()
 	_next_in = 1.0
 	_log("\n== %s ==" % ("重新出击" if again else "驻军重置"))
+
+func _enlist_penelope(u) -> void:
+	penelope_unit = u
+	pilots[u] = Pilots.make_penelope(rng, _used_names)
+	story.cast.rival = pilots[u].name
+	pen = {"state": "away", "at": INF if waves else _tick + rng.randf_range(PEN_FIRST_S.x, PEN_FIRST_S.y), "moment": rng.randi() % 4, "n": 0, "t": 0.0}
+	_connect(u)
+	_hold(u, PEN_STAGE, 0.0)
+	_place(u, PEN_STAGE)
+	_park(u, true)
 
 func _enlist(u, s: Dictionary, k: int) -> void:
 	s.units.append(u)
@@ -250,6 +263,10 @@ func _station(u, s: Dictionary, k: int) -> void:
 			_hold(u, s.route[0] + ring * 0.6, 1500.0)
 			_place(u, s.route[s.route.size() - 1] + ring * 0.6)
 		_: # reserve at the base, 12 km out: parked (AI paused, costs nothing) until the story launches it
+			if waves and k == 0:
+				var at: Vector3 = env.tb.player.global_position
+				s.post = at + ((BASE - at) * Vector3(1, 0, 1)).limit_length(WAVE_FROM_M)
+				s.post.y = maxf(at.y, BASE.y) + 200.0
 			_hold(u, s.post + ring, 0.0)
 			_place(u, s.post + ring)
 			if s.state == "reserve": _park(u, true)
@@ -291,6 +308,7 @@ func _place(u, at: Vector3) -> void:
 	u.global_position = at
 	var dyn = u.get("dynamics")
 	if dyn != null: dyn.position = at
+	u.reset_physics_interpolation() # VR: no streak across the sky
 
 # ================================================================ detection / organised attack
 func _on_hit(u, src) -> void:
@@ -415,10 +433,13 @@ func _tick_flanks(delta: float) -> void:
 				if (s.t > 90.0 or _center(s).distance_to(BASE) < 2500.0) and not _player_near(_center(s), WAKE_M): # in your sight they keep circling
 					s.state = "reserve"
 					s.sent_home = true
+					if waves: _qrf_left = WAVE_GAP_S.y
 					for u in s.units: if is_instance_valid(u) and u.alive: _park(u, true)
 			"inbound":
 				var p: Node3D = env.tb.player
-				if is_instance_valid(p) and _center(s).distance_to(p.global_position) < 3500.0: _flank(s)
+				if is_instance_valid(p) and _center(s).distance_to(p.global_position) < 3500.0:
+					if waves and act == "infiltrate": _detected(s, "目视接触")
+					else: _flank(s)
 				elif is_instance_valid(p):
 					for u in s.units: if is_instance_valid(u) and u.alive: _hold(u, p.global_position + Vector3.UP * 300.0, 0.0)
 	if _qrf_left > 0.0:
@@ -448,6 +469,13 @@ func _launch(s: Dictionary) -> void:
 	_announce(s)
 
 func _announce(s: Dictionary) -> void:
+	if waves:
+		wave += 1
+		_notify("第 %d 波" % wave, "%s正在接近，古斯塔夫 ×%d。" % [s.name, _left(s)], 5.0)
+		_log("[%s] 第 %d 波：%s%s" % [_time(), wave, s.name, "，佩涅罗佩随行" if _pen_with else ""])
+		if _pen_with and pen.get("state", "") == "away": pen.merge({"at": _tick + rng.randf_range(20.0, 45.0), "moment": 0}, true)
+		_pen_with = false
+		return
 	_notify("增援", "%s从内陆基地起飞，正在接近。" % s.name, 5.0)
 	_say(["内陆基地方向，六个推进器的光点升了起来。", "快速反应部队起飞了。留给你的时间不多。", "又一个中队。联邦在这座城里放了比情报说的更多的兵力。"])
 	_log("[%s] %s 起飞" % [_time(), s.name])
@@ -455,7 +483,7 @@ func _announce(s: Dictionary) -> void:
 func _fighting(s: Dictionary) -> bool:
 	return s.state not in ["reserve", "recalled"] and s.units.any(func(u): return is_instance_valid(u) and u.alive)
 
-## A squad whose wrecks are all gone is replaced in the same slots: at most four squads in the air, so the frame
+## A squad whose wrecks are all gone is replaced in the same slots: at most three squads in the air, so the frame
 ## cost stays that of the opening garrison however long the story runs.
 func _tick_refill(delta: float) -> void:
 	if _refill.is_empty():
@@ -464,7 +492,9 @@ func _tick_refill(delta: float) -> void:
 			var units: Array = squads[i].units
 			if units.size() == SQUAD and not units.any(func(u): return is_instance_valid(u)):
 				if _names.is_empty(): _names = Pilots.SQUAD_NAME.map(func(n): return n + "二队")
-				_refill = {"i": i, "t": rng.randf_range(REFILL_S.x, REFILL_S.y), "k": 0, "squad": {"name": "「%s」中队" % _names.pop_back(),
+				var gap := WAVE_GAP_S if waves else REFILL_S
+				if waves: _pen_with = rng.randf() < WAVE_PEN
+				_refill = {"i": i, "t": rng.randf_range(gap.x, gap.y), "k": 0, "squad": {"name": "「%s」中队" % _names.pop_back(),
 					"kind": "qrf", "slots": SQUAD, "units": [], "state": "inbound", "t": 0.0, "lost": 0, "post": BASE}}
 				return
 		return
@@ -474,6 +504,7 @@ func _tick_refill(delta: float) -> void:
 			_refill = {}
 			return
 		env.tb.story_prepare(SQUAD)
+		if _pen_with and not is_instance_valid(penelope_unit): env.tb.story_prepare_sims()
 		_refill.t -= delta
 		if _refill.t > 0.0: return
 		squads[_refill.i] = _refill.squad
@@ -484,6 +515,7 @@ func _tick_refill(delta: float) -> void:
 	if k + 2 < SQUAD: return
 	var s: Dictionary = _refill.squad
 	_refill = {}
+	if _pen_with and not is_instance_valid(penelope_unit): _enlist_penelope(env.tb.story_respawn_sim(squads.size() * SQUAD))
 	_announce(s)
 	for u in s.units: _log(Pilots.text(pilots[u], s.name))
 
@@ -519,7 +551,8 @@ func _tick_penelope(delta: float) -> void:
 				env.overlay.chapter(novel.chapter("《雨中的王牌》", novel.ACE.leave))
 				_log("[%s] 佩涅罗佩脱离" % _time())
 		"leaving":
-			if float(pen.t) > 35.0 or penelope_unit.global_position.distance_to(env.tb.player.global_position) > 7000.0:
+			var gone: float = penelope_unit.global_position.distance_to(env.tb.player.global_position)
+			if (float(pen.t) > 35.0 and gone > 4500.0) or gone > 7000.0: # never taken away before the player's eyes
 				_hold(penelope_unit, PEN_STAGE, 0.0)
 				_place(penelope_unit, PEN_STAGE)
 				_park(penelope_unit, true)
@@ -797,7 +830,7 @@ func _end(success: bool) -> void:
 	_clear_marks()
 	var gus := kills.filter(func(d): return d.suit == "古斯塔夫").size()
 	var pens := kills.size() - gus
-	var body := "%s\n完成任务：%d 项    击坠：古斯塔夫 %d 架%s    城市建筑损毁：%d 栋\n" % ["撤离成功。%s在身后燃烧。" % story.cast.place if success else "柯西没能回来。", tasks_done, gus, "，佩涅罗佩 1 架" if pens > 0 else "", city.destroyed]
+	var body := "%s\n完成任务：%d 项    击坠：古斯塔夫 %d 架%s    城市建筑损毁：%d 栋\n" % ["撤离成功。%s在身后燃烧。" % story.cast.place if success else "柯西没能回来。", tasks_done, gus, "，佩涅罗佩 %d 架" % pens if pens > 0 else "", city.destroyed]
 	var pen_dead: bool = pen.get("state", "") != "" and not (is_instance_valid(penelope_unit) and penelope_unit.alive)
 	if env.allies != null: body += env.allies.report()
 	body += "\n" + "\n".join(novel.ending(pen_dead, int(pen.get("n", 0)) > 0)) + "\n"

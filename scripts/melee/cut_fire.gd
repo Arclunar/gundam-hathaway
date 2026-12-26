@@ -101,10 +101,11 @@ func _process(delta: float) -> void:
 		queue_free()
 		return
 	_t += delta
-	global_position = _unit.global_position
+	var pose := _unit.get_global_transform_interpolated() # where the hull is drawn (VR smooths it between ticks)
+	global_position = pose.origin
 	var cam := get_viewport().get_camera_3d()
 	var eye := cam.global_basis.orthonormalized() if cam != null else Basis.IDENTITY
-	var frame := _unit.global_basis.orthonormalized()
+	var frame := pose.basis.orthonormalized()
 	var line := frame * _line
 	var side := frame * _side
 	var across := line.cross(side).normalized()

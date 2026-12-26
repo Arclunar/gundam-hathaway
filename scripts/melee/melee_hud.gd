@@ -28,11 +28,18 @@ func _process(delta: float) -> void:
 	_tick_bind()
 	queue_redraw()
 
+## The VR hands, once a controller was seen (vr_hands.gd): both pushed forward instead of the repeated key.
+static func _hands(me):
+	var adapter = me.get("input_adapter")
+	return adapter.pad if adapter != null and adapter.pad != null and adapter.pad.seen else null
+
 func _advice(me, threat) -> String:
 	var sys = me.melee
 	if sys.fighter(me).state == sys.S.DASH: return "双方对冲！"
 	if me.has_pedal(): return "踏板上无法格挡 · 按 N 离板"
-	return "按 3 格挡！" if threat.eta < sys.GUARD_S * 0.85 else "敌机近战突入 · 急变速可闪开"
+	return _guard_text(me) if threat.eta < sys.GUARD_S * 0.85 else "敌机近战突入 · 急变速可闪开"
+
+static func _guard_text(me) -> String: return "按 B 格挡！" if _hands(me) != null else "按 3 格挡！"
 
 ## An enemy is dashing in with its saber: tone that quickens until contact.
 func _tick_alarm(delta: float) -> void:
@@ -76,7 +83,30 @@ func _tick_bind() -> void:
 	else:
 		title = "被大型机格挡  %.1f s" % left
 		what = "按住 S 脱离，否则必输"
+	var hands = _hands(me)
+	if hands != null: what = "全推力压制！" if hands.force > 0.5 else "双手握住，一起向前推 · 双手后拉脱离"
 	notes.light(PARRY, notes.Lit.DUEL, title, what, share)
+
+## VR: the struggle in the middle of the view, where the pilot looks. Ours grows from the left and glows with the push.
+func _draw_struggle(me, f, hands, k: float) -> void:
+	var share: float = me.melee.share_of(f.bind, me)
+	var half := 230.0 * k
+	var tall: float = (9.0 + 7.0 * hands.force) * k
+	var c := Vector2(size.x * 0.5, size.y * 0.70)
+	var split: float = c.x - half + 2.0 * half * share
+	draw_rect(Rect2(c.x - half - 3.0 * k, c.y - tall - 3.0 * k, 2.0 * half + 6.0 * k, 2.0 * tall + 6.0 * k), Color(0.02, 0.03, 0.08, 0.7))
+	draw_rect(Rect2(c.x - half, c.y - tall, split - c.x + half, 2.0 * tall), OURS.lerp(Color.WHITE, 0.6 * hands.force))
+	draw_rect(Rect2(split, c.y - tall, c.x + half - split, 2.0 * tall), FOE)
+	draw_rect(Rect2(split - 2.5 * k, c.y - tall * 1.7, 5.0 * k, tall * 3.4), Color.WHITE)
+	for i in 3: # chevrons run with the push
+		if hands.force <= 0.05: break
+		var x: float = split + (14.0 + 20.0 * i + fposmod(Time.get_ticks_msec() * 0.06, 20.0)) * k
+		draw_polyline(PackedVector2Array([Vector2(x, c.y - tall), Vector2(x + tall, c.y), Vector2(x, c.y + tall)]), Color(1, 1, 1, hands.force * (1.0 - 0.28 * i)), 4.0 * k, true)
+	var text := "双手握住，一起向前推！"
+	if hands.force > 0.8: text = "全推力 · 压过去！"
+	elif hands.force > 0.05: text = "再向前推！"
+	elif share < 0.35: text = "被压制！双手向前推！"
+	_line(c.y - tall - 18.0 * k, text, int((26.0 + 6.0 * hands.force) * k), FOE if share < 0.35 and hands.force <= 0.05 else Color.WHITE)
 
 ## Arrow towards an attacker outside the view.
 func _draw_way(threat, k: float) -> void:
@@ -121,5 +151,6 @@ func _draw() -> void:
 				var c := Vector2(size.x * 0.5, y)
 				draw_arc(c, 26.0 * k, 0, TAU, 40, Color.WHITE, 2.0 * k, true)
 				draw_arc(c, 26.0 * k + threat.eta * 64.0 * k, 0, TAU, 56, OURS, 4.0 * k, true)
-				_line(y + 88.0 * k, "按 3 格挡！", int(26 * k), OURS)
+				_line(y + 88.0 * k, _guard_text(me), int(26 * k), OURS)
+	elif _hands(me) != null: _draw_struggle(me, f, _hands(me), k)
 	if _left > 0.0: _line(y + 150.0 * k, _text, int(28 * k), Color(_tint, minf(_left * 3.0, 1.0)))

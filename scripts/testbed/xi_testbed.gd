@@ -109,6 +109,7 @@ func _ready() -> void:
 	Settings.effect_lighting = Settings.EffectLighting.OFF
 	Settings.contact_closeups = false
 	Settings.first_person = true
+	if "--vr" in OS.get_cmdline_user_args() or "--vr-preview" in OS.get_cmdline_user_args(): load("res://scripts/vr/vr_rig.gd").start(self)
 	var args := Replay.launch_args()
 	preload("res://scripts/testbed/combat_warmup.gd").prefetch(args)
 	_from_sortie = "--sortie" in args or _resortie
@@ -624,6 +625,15 @@ func story_respawn(base: int, k: int) -> void:
 	_slot_base = base
 	for i in 2: _spawn_enemy(base + k + i)
 	_slot_base = 0
+
+## The same for a player-stack enemy (Penelope) whose wreck is gone; sims are prepared one step per tick.
+func story_prepare_sims() -> void:
+	_prepare_sims()
+
+func story_respawn_sim(i: int):
+	sim_enemies = sim_enemies.filter(func(e): return is_instance_valid(e)) # same slot, so recordings keep their order
+	_spawn_sim_enemy(i)
+	return sim_enemies.back()
 
 func _spawn_enemy(i: int) -> void:
 		var group := _group_at(i)

@@ -29,6 +29,7 @@ var fps_aim := false
 var automatic_fire_control := true
 ## Accumulated ADS mouse request this tick (x yaw-left rad, y pitch-up rad), world-frame aim.
 var aim_delta := Vector2.ZERO
+var hand_aim := false # VR: the right hand points the gun, the left one keeps steering the hull
 var force_independent := false # RMB + side button
 var aim_mode := 0 # AimController.Mode
 ## False freezes Cruise Heading (thrust reference) while the body turns, e.g. for aim assist.

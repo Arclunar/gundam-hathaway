@@ -1415,7 +1415,9 @@ func break_off(by_break := true) -> Array:
 	# 板空了 ⇒ 按用户的分状态方案换成**空板模型**（载人状态模型会跟着消失）。
 	# ⚠️ 放在这里而不是 `begin_cast_off()` 里：**被打爆**那条路也要变空板
 	#（板会当场隐藏，但状态要一致，免得同一块板两次使用之间留下错误的模型）。
+	var pose := global_transform
 	refresh_state_visual()
+	global_transform = pose # the refresh seats the board on its rider; one flying alone landed at the map origin, blast included
 	if by_break and is_instance_valid(_wreck_source) and is_instance_valid(_model):
 		# Transfer only the empty exterior. The live board and targeting hull retire normally.
 		var drift := wreck_velocity()

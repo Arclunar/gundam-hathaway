@@ -104,6 +104,7 @@ static func spawn(container: Node, shooter: Node3D, from: Vector3, dir: Vector3,
 	if not rifle: fx.visual_width_scale = 1.0
 	fx.fade_s = FADE * (1.0 + 0.5 * (width_mult - 1.0)) # E11: charge afterglow lasts longer (x1.75 at full)
 	fx.length_m = maxf(from.distance_to(end), 1.0)
+	fx.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF # placed every frame in _process
 	container.add_child(fx)
 	fx.global_position = from
 	# Node Y axis = beam direction (shader convention).
@@ -216,7 +217,7 @@ func _process(delta: float) -> void:
 	_smoke_wait -= delta
 	age += delta
 	# D1: hold and afterglow both stay in the shooter's moving frame (translation only).
-	if is_instance_valid(host): global_position = host.global_position + host_offset
+	if is_instance_valid(host): global_position = host.get_global_transform_interpolated().origin + host_offset # VR draws between ticks; elsewhere the plain position
 	if is_instance_valid(_beam): _beam.set_instance_shader_parameter("age", age)
 	(_beam.material_override as ShaderMaterial).set_shader_parameter("root_fade_m", 8.0 if Settings.first_person else 4.0) # spec §10.6: 1P 25 -> 8 m (near end read too dark vs film)
 	if is_instance_valid(_flash):

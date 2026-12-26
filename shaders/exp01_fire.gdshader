@@ -127,7 +127,7 @@ void fragment() {
 	vec2 local = UV - 0.5;
 	float hole = 0.0;
 	if (wake_a.w > 0.0) {
-		vec3 ray = PROJECTION_MATRIX[3][3] == 0.0 ? normalize(VERTEX) : vec3(0.0,0.0,-1.0);
+		vec3 ray = PROJECTION_MATRIX[2][3] != 0.0 ? normalize(VERTEX) : vec3(0.0,0.0,-1.0);
 		vec2 offset_uv = vec2(0.0);
 		displace(cut_start,cut_axis,wake_a.w,wake_b.w,wake_time.x,VERTEX,ray,span,local,offset_uv,hole);
 		if (wake_a2.w > 0.0) {

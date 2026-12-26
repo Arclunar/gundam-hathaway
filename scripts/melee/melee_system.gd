@@ -39,6 +39,12 @@ const BAR_FIRST := 0.60
 const BAR_DRIFT := 0.035 # per s, for the first attacker
 const BAR_PUSH := 0.055 # per key press
 const PUSH_GAP_S := 0.07
+## 12-26 user, VR: both hands pushed forward = full thrust into the locked blades (Fighter.shove, vr_hands.gd). It beats
+## the fastest key presses of any computer pilot (7.5 a second = 0.41), who cannot slip away from it either.
+const SHOVE_BAR := 0.62 # per s
+const SHOVE_SPEED := 110.0 # m/s, both suits along the push
+const SHOVE_KNOCK := 0.6 # the beaten one is thrown this much further
+const SHOVE_HOLDS := 0.8
 const BIND_S := 5.0
 const YIELD := 0.10 # of the smaller suit's height: how far the locked blades are pressed towards the loser
 ## Big attacks small: the parry itself may be smashed; if it holds, the small one is overrun within 1 s unless it
@@ -81,6 +87,7 @@ class Fighter:
 	var body := false # older AI suit (FlightBody without Simulation dynamics), moved through steer_body()
 	var ai := false # decisions come from melee_brain.gd, not from the unit's own command
 	var leave := false # brain: break off now
+	var shove := 0.0 # 0..1, see SHOVE_BAR
 	var dodge := Vector3.ZERO # brain: burst sideways while an attacker closes in
 	var held := false # this system switched the AI's own thinking off
 	var posed := false
@@ -118,6 +125,7 @@ class Bind:
 	var contact := Vector3.ZERO
 	var tick := -1
 	var glare: Node3D # clash_glare.gd
+	var drive := 0.0 # m/s along the axis from a shove
 
 var fighters := {} # unit -> Fighter
 var dashers: Array[Fighter] = [] # those in DASH now, so nobody has to look through all pairs
@@ -235,6 +243,7 @@ func _enter(f: Fighter, state: int) -> void:
 	f.state = state
 	f.t = 0.0
 	f.leave = false
+	f.shove = 0.0
 	if f.body and state != S.IDLE and not f.unit.scripted:
 		f.held = true
 		f.unit.scripted = true # its own AI pauses until the exchange is over
@@ -561,7 +570,7 @@ func _bind(f: Fighter, delta: float) -> void:
 	var b := f.bind
 	var u = f.unit
 	f.back_held = f.back_held + delta if not f.ai and u.command.translation.z > 0.5 else 0.0
-	if (f.leave or f.back_held > 0.1) and b.t > 0.15:
+	if ((f.leave and fighter(f.foe).shove < SHOVE_HOLDS) or f.back_held > 0.1) and b.t > 0.15:
 		_break_off(f)
 		return
 	var now := Engine.get_physics_frames()
@@ -573,10 +582,15 @@ func _bind(f: Fighter, delta: float) -> void:
 	var spot: Vector3 = b.mid + b.axis * sign_ * front(u) + Vector3.DOWN * u.profile.target_height * 0.05 * (f.pose.strain + 0.6 * f.pose.slip if f.pose != null else 0.0)
 	var d = f.dyn
 	d.position = u.global_position.lerp(spot, 1.0 - exp(-22.0 * delta)) + b.vel * delta * exp(-22.0 * delta)
-	d.linear_velocity = b.vel
-	d.thrust_acceleration = Vector3.ZERO
+	d.linear_velocity = b.vel + b.axis * b.drive
+	d.thrust_acceleration = b.axis * -sign_ * 100.0 * f.shove
 	f.vel = b.vel
 	_face(f, u.global_position + b.axis * -sign_ * 100.0, 16.0, delta)
+
+## 0..1, how far `unit` has won this bind; without a parry bar it follows the clock.
+static func share_of(b: Bind, unit) -> float:
+	if b.same: return clampf(b.bar if b.a == unit else 1.0 - b.bar, 0.0, 1.0)
+	return 0.5 + 0.5 * clampf(b.t / b.limit, 0.0, 1.0) * (1.0 if is_big(unit) else -1.0)
 
 ## How hard-pressed a suit looks at this disadvantage (0..1): nothing near the balance, everything well before defeat.
 static func strain_of(weak: float) -> float:
@@ -586,13 +600,17 @@ func _advance_bind(b: Bind, delta: float) -> void:
 	b.t += delta
 	b.vel *= exp(-0.5 * delta)
 	# the one ahead drives the other back; both turn slowly round each other
-	var push := (b.bar - 0.5) * 2.0 if b.same else (1.0 if b.a_big else -0.6)
+	var shove := fighter(b.a).shove - fighter(b.b).shove # > 0: a pushes
+	b.drive = shove * SHOVE_SPEED
+	var against := b.vel.dot(b.axis) * signf(shove)
+	if against < 0.0: b.vel -= b.axis * signf(shove) * against * (1.0 - exp(-8.0 * absf(shove) * delta)) # first stops what comes at it
+	var push := clampf(((b.bar - 0.5) * 2.0 if b.same else (1.0 if b.a_big else -0.6)) + shove * 0.8, -1.0, 1.0)
 	b.lean = lerpf(b.lean, push, 1.0 - exp(-(6.0 if b.same else 2.5) * delta))
 	if int(b.t * 4.0) != int((b.t - delta) * 4.0): # not into a tower while the two push each other along
-		var going := b.vel + b.axis * b.lean * 34.0
+		var going := b.vel + b.axis * (b.lean * 34.0 + b.drive)
 		var way := _clear_way(b.a, going, 1.2)
 		if way != going: b.vel = way
-	b.mid += b.vel * delta + b.axis * b.lean * 34.0 * delta
+	b.mid += (b.vel + b.axis * (b.lean * 34.0 + b.drive)) * delta
 	b.axis = b.axis.rotated(Vector3.UP, b.spin * delta).normalized()
 	b.axis.y = lerpf(b.axis.y, 0.0, 1.0 - exp(-1.5 * delta))
 	b.axis = b.axis.normalized()
@@ -608,16 +626,22 @@ func _advance_bind(b: Bind, delta: float) -> void:
 		if not is_instance_valid(b.glare):
 			b.glare = preload("res://scripts/melee/clash_glare.gd").spawn(fx_parent, b.contact, FX.saber_tint_of(b.a.profile.saber_beam_color).lerp(FX.saber_tint_of(b.b.profile.saber_beam_color), 0.5), minf(b.a.profile.target_height, b.b.profile.target_height) / 28.0)
 			b.glare.sound()
-		b.glare.feed(b.contact, 1.0, b.axis * b.lean)
+		b.glare.feed(b.contact, 1.0 + 0.9 * absf(shove), b.axis * clampf(b.lean + shove, -1.0, 1.0))
 	if b.same:
-		b.bar += BAR_DRIFT * delta
+		b.bar += (BAR_DRIFT + SHOVE_BAR * shove) * delta
 		if b.bar >= 1.0 or b.bar <= 0.0 or b.t >= b.limit:
 			_finish(b, b.bar >= 0.5, "招架条")
 	elif b.a_big:
+		if shove > 0.0: # overruns it sooner, and surely
+			b.t += shove * delta
+			b.last_odds = 0.0
+		else: b.last_odds -= shove * 0.3 * delta # the small one holds out
 		if b.t >= b.fate:
 			if rng.randf() < b.last_odds: _draw(b)
 			else: _finish(b, true, "大型机压制")
-	elif b.t >= b.limit: _finish(b, false, "未及时脱离")
+	else:
+		b.t += maxf(-shove, 0.0) * delta
+		if b.t >= b.limit: _finish(b, false, "未及时脱离")
 
 func _finish(b: Bind, a_wins: bool, why: String) -> void:
 	var win := fighter(b.a if a_wins else b.b)
@@ -625,7 +649,9 @@ func _finish(b: Bind, a_wins: bool, why: String) -> void:
 	win.cut = b.cut
 	win.phase = 0.4
 	win.vel = b.vel
+	var far := (b.axis if a_wins else -b.axis) * KNOCK_SPEED * SHOVE_KNOCK * win.shove
 	_hit(win, lose)
+	lose.vel += far
 	bind_ended.emit(win.unit, lose.unit, why)
 
 ## The small suit lasted: both are thrown apart, nobody is hurt.

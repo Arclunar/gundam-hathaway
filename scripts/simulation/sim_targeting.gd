@@ -7,6 +7,7 @@ const TRACK_TIMEOUT := 5.0 # s without sight before a track is dropped
 var tracks := {} # instance_id -> {id, unit: WeakRef, distance, identified, kind, last_seen}
 var _next_id := 1
 var visible: Array = [] # this tick, nearest first
+var all_round := false # VR: the pilot looks any way, so sight is not limited to the picture ahead of the nose
 ## 12-10 user: console multi-select for the F salvo, track ids in pick order (kept after launch; SALVO CLR clears).
 var salvo_picks: Array[int] = []
 
@@ -15,7 +16,7 @@ func visible_hostiles(player) -> Array:
 	var space: PhysicsDirectSpaceState3D = player.get_world_3d().direct_space_state
 	var result := []
 	for unit in Game.live_hostiles_of(player):
-		if camera != null and not camera.is_position_in_frustum(unit.global_position): continue
+		if not all_round and camera != null and not camera.is_position_in_frustum(unit.global_position): continue
 		var query := PhysicsRayQueryParameters3D.create(player.global_position, unit.global_position)
 		# Only the other members of this mounted assembly share its silhouette.
 		var excluded:Array[RID]=[player.get_rid(),unit.get_rid()]

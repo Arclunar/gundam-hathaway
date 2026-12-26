@@ -645,7 +645,8 @@ static func gain_db(name: String) -> float:
 
 # Apply after recording the base level so existing movies get the same mix.
 static func launch_trim_db(key: String) -> float:
-	return 4.0 if key in MISSILE_THUNDER or key in MISSILE_LAUNCH_NAMES else 0.0
+	# 12-26 user: launches 1.5 times as loud (+3.5 dB)
+	return 7.5 if key in MISSILE_THUNDER or key in MISSILE_LAUNCH_NAMES else 0.0
 
 
 static func is_looping(name: String) -> bool:

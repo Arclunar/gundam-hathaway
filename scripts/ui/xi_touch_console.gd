@@ -3,6 +3,7 @@ extends Node
 var cabin
 var hud
 var window: Window
+var vr_host: SubViewport # VR (vr_rig.gd): the console window is embedded here and shown on a panel in the cabin
 var display: TextureRect
 var page_buttons: Array[Button] = []  # kept for tools/cockpit_lab.gd
 var active := false
@@ -14,6 +15,7 @@ var _main_geometry: Dictionary = {}
 var _layout_revision := 0
 
 func _fit_main() -> void:
+	if vr_host != null: return
 	var root := get_tree().root
 	# Native fullscreen and maximized windows already have OS-managed bounds.
 	if root.mode != Window.MODE_WINDOWED: return
@@ -85,6 +87,7 @@ func set_enabled(enabled: bool) -> void:
 			_settle_single_screen(_layout_revision)
 
 func _place_after_dpi_change() -> void:
+	if vr_host != null: return
 	var revision := _layout_revision
 	# Windows sends WM_DPICHANGED after the native window moves between mixed
 	# DPI monitors. Apply Godot's physical screen bounds after that event settles.
@@ -115,13 +118,17 @@ func _build() -> void:
 	window.borderless = true
 	window.handle_input_locally = true
 	# S0 PoC: with --touch-nofocus the touch window never takes OS focus, so the main window keeps keys.
-	window.unfocusable = "--touch-nofocus" in OS.get_cmdline_user_args()
+	window.unfocusable = vr_host != null or "--touch-nofocus" in OS.get_cmdline_user_args()
 	window.disable_3d = true
-	add_child(window)
-	var screen := lower_screen()
-	window.current_screen = screen
-	window.position = DisplayServer.screen_get_position(screen)
-	window.size = DisplayServer.screen_get_size(screen)
+	if vr_host != null:
+		vr_host.add_child(window)
+		window.position = Vector2i.ZERO
+	else:
+		add_child(window)
+		var screen := lower_screen()
+		window.current_screen = screen
+		window.position = DisplayServer.screen_get_position(screen)
+		window.size = DisplayServer.screen_get_size(screen)
 	window.close_requested.connect(func(): set_enabled(false))
 	window.focus_entered.connect(_on_touch_focus_in)
 	window.focus_exited.connect(_on_touch_focus_out)

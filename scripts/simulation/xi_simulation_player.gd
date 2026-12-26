@@ -323,7 +323,7 @@ func _physics_process(delta: float) -> void:
 	if aim.active:
 		aim.mode = command.aim_mode
 		command.turn_request += aim.update(command.aim_delta, global_basis, delta, command.force_independent)
-		command.heading_follows_body = false # thrust reference stays put while the body turns to aim
+		command.heading_follows_body = command.hand_aim # thrust reference stays put while the body turns to aim
 		command.aim_ray_direction = aim.direction
 	command.speed_scale = lerpf(1.0, CRUISE_SPEED_SCALE, cruise_morph) # cruise form raises the speed limit smoothly
 	command.accel_scale = lerpf(1.0, CRUISE_ACCEL_SCALE, cruise_morph) # 12-10 user
