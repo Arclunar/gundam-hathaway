@@ -1062,6 +1062,7 @@ func _ready() -> void:
 	_font = get_theme_default_font()
 	if _font == null:
 		_font = ThemeDB.fallback_font
+	_font.set_cache_capacity(1024, 16) # PERF: the HUD draws more lines than the default cache holds, so nearly every line was shaped again at each draw
 	# 批 2：告警状态先播种成"全都平安"。第一帧 `_draw_warnings()` 就画不到东西，
 	# 而不是画出五条告警（`bool({}.get(k, false))` 恰好也是 false，
 	# 但依赖那个巧合会把"漏写一个键"变成一条永远不报的告警）。

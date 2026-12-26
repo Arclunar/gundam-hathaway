@@ -23,6 +23,10 @@ const MAX_BUILDINGS := 1250
 const MAX_FIRES := 26
 const VIS_END := 9500.0
 const ROOF_M := 650.0 # rooftop equipment (immersive_city_roofs.gd): one draw per building, so a shorter reach
+## 12-24 CITY-001 A1: wall albedo = texture x concrete detail (MUL, mean below) x WALL_GAIN. 1.7 washed the walls
+## out to chalk under the moon; the far stand-ins (texture average only) get the same factor so the 900 m switch holds.
+const WALL_GAIN := 1.0
+const DETAIL_MEAN := Color(0.637, 0.502, 0.362) # linear mean of concrete_wall_003_diff_2k
 const NEAR_M := 900.0 # full model (~20k triangles, the downloads have almost no LODs) inside, baked box stand-in beyond
 
 ## name -> [footprint width lo, hi] in metres (height follows the model's own proportions)
@@ -123,6 +127,7 @@ func _ready() -> void:
 	_far_mat = ShaderMaterial.new()
 	_far_mat.shader = preload("res://shaders/immersive_city_far.gdshader")
 	_far_mat.set_shader_parameter("ground_y", GROUND_Y)
+	_far_mat.set_shader_parameter("wall_gain", DETAIL_MEAN * WALL_GAIN)
 	_build_ground()
 	_build_hills()
 	_build_buildings()
@@ -131,6 +136,7 @@ func _ready() -> void:
 	_build_street_props()
 	print("[city] street props %d ms" % (Time.get_ticks_msec() - t0))
 	_build_glow()
+	_build_haze()
 	response = Response.new()
 	response.city = self
 	add_child(response)
@@ -166,7 +172,7 @@ func _detailed(base: Material) -> Material:
 	m.uv2_triplanar = true
 	m.uv2_world_triplanar = true
 	m.uv2_scale = Vector3.ONE * 0.22
-	m.albedo_color = Color(1.7, 1.7, 1.7)
+	m.albedo_color = Color.WHITE * WALL_GAIN
 	return m
 
 func _first_mesh(n: Node) -> MeshInstance3D:
@@ -560,6 +566,26 @@ func _build_glow() -> void:
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(mi)
 		_glow.append(mi)
+
+## 12-24 CITY-001 A4: low haze lit by the streets (shaders/immersive_city_haze.gdshader), city-local - the global fog
+## (world_builder.gd) is left alone. One box over the land; blackout / power cuts dim it through `power`.
+func _build_haze() -> void:
+	var lo := Vector3(LAND.position.x, GROUND_Y - 2.0, LAND.position.y)
+	var hi := Vector3(LAND.end.x, 600.0, LAND.end.y) # up to the mean shoreline: the sea stays clear
+	var box := BoxMesh.new()
+	box.size = hi - lo
+	var m := ShaderMaterial.new()
+	m.shader = preload("res://shaders/immersive_city_haze.gdshader")
+	m.set_shader_parameter("box_lo", lo)
+	m.set_shader_parameter("box_hi", hi)
+	m.render_priority = -10 # before the other transparent things (rain, smoke, beams) so they stay on top
+	_power_mats.append(m)
+	var mi := MeshInstance3D.new()
+	mi.mesh = box
+	mi.material_override = m
+	mi.position = (lo + hi) * 0.5
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
 
 ## Red aviation light on a tall roof.
 static var _beacon_mesh: QuadMesh
